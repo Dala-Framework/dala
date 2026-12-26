@@ -1012,6 +1012,7 @@ defmodule Dala.Spark.Dsl do
   end
 
   # Public helper to ensure @extensions is set on a module.
+  @spec ensure_extensions(module()) :: :ok
   def ensure_extensions(module) do
     case Module.get_attribute(module, :extensions) do
       nil ->
@@ -1041,113 +1042,16 @@ defmodule Dala.Spark.Dsl do
 
   defmodule Verifier do
     @moduledoc """
-    Compile-time validation for Dala Spark DSL.
+    Compile-time validation hook for Dala Spark DSL.
 
-    Checks:
-    - All event handler props reference atoms
-    - Attribute types are valid
+    Validation is consolidated in `Dala.Spark.DslVerifier` and reported by
+    `Dala.Spark.DslCompileHook` to avoid duplicate diagnostics.
     """
 
     use Spark.Dsl.Verifier
 
-    @event_props [
-      :on_tap,
-      :on_long_press,
-      :on_double_tap,
-      :on_swipe,
-      :on_swipe_left,
-      :on_swipe_right,
-      :on_swipe_up,
-      :on_swipe_down,
-      :on_press,
-      :on_change,
-      :on_toggle,
-      :on_focus,
-      :on_blur,
-      :on_submit,
-      :on_compose,
-      :on_refresh,
-      :on_end_reached,
-      :on_scroll,
-      :on_dismiss,
-      :on_tab_select,
-      :on_select,
-      :on_action,
-      :on_remove,
-      :on_leading,
-      :on_page_change,
-      :on_error,
-      :on_load
-    ]
-
-    @valid_attr_types [:integer, :string, :boolean, :float, :atom, :list, :map]
-
     @impl true
-    def verify(dsl_state) do
-      attr_errors = verify_attributes(dsl_state)
-      entity_errors = verify_entities(dsl_state)
-
-      case attr_errors ++ entity_errors do
-        [] -> :ok
-        msgs -> {:error, Enum.join(msgs, ";")}
-      end
-    end
-
-    defp verify_attributes(dsl_state) do
-      attributes = Spark.Dsl.Transformer.get_entities(dsl_state, [:attributes])
-
-      Enum.flat_map(attributes, fn attr ->
-        type = Map.get(attr, :type)
-
-        if type in @valid_attr_types do
-          []
-        else
-          ["attribute #{inspect(Map.get(attr, :name))} has invalid type: #{inspect(type)}"]
-        end
-      end)
-    end
-
-    defp verify_entities(dsl_state) do
-      screen_entities = Spark.Dsl.Transformer.get_entities(dsl_state, [:screen])
-      Enum.flat_map(screen_entities, &verify_entity/1)
-    end
-
-    defp verify_entity(%{type: :conditional} = entity) do
-      then_children = Map.get(entity, :then_children, [])
-      else_children = Map.get(entity, :else_children, [])
-      Enum.flat_map(then_children ++ else_children, &verify_entity/1)
-    end
-
-    defp verify_entity(%{type: :list_render} = entity) do
-      children = Map.get(entity, :children, [])
-      Enum.flat_map(children, &verify_entity/1)
-    end
-
-    defp verify_entity(entity) do
-      own_errors =
-        Enum.flat_map(@event_props, fn prop ->
-          case Map.get(entity, prop) do
-            nil ->
-              []
-
-            value when is_atom(value) ->
-              []
-
-            value ->
-              [
-                "#{entity.__struct__ |> Module.split() |> List.last()}.#{prop} must be an atom, got: #{inspect(value)}"
-              ]
-          end
-        end)
-
-      child_errors =
-        case Map.get(entity, :children) do
-          nil -> []
-          children -> Enum.flat_map(children, &verify_entity/1)
-        end
-
-      own_errors ++ child_errors
-    end
+    def verify(_dsl_state), do: :ok
   end
 
   # ── dala/1 macro ────────────────────────────────────────────────────────

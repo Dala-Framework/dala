@@ -114,8 +114,10 @@ defmodule Dala.Spark.DslVerifier do
 
   # ── Attribute verification ──────────────────────────────────────────────────
 
+  @valid_attr_types [:integer, :string, :boolean, :float, :atom, :list, :map]
+
   defp verify_attributes(module, attributes) do
-    valid_types = [:integer, :string, :boolean, :float, :atom, :list, :map]
+    valid_types = @valid_attr_types
 
     Enum.flat_map(attributes, fn attr ->
       name = Map.get(attr, :name, :unknown)
@@ -296,6 +298,14 @@ defmodule Dala.Spark.DslVerifier do
     :on_error,
     :on_load
   ]
+
+  @doc false
+  @spec event_handler_props() :: [atom()]
+  def event_handler_props, do: @event_handler_props
+
+  @doc false
+  @spec valid_attribute_types() :: [atom()]
+  def valid_attribute_types, do: @valid_attr_types
 
   defp verify_props(module, type, props, component, line) do
     valid_props = component.props
@@ -563,6 +573,17 @@ defmodule Dala.Spark.DslVerifier do
   defp find_closest_match(key, valid_props), do: closest_match(key, valid_props)
 
   # ── Raw data verification (for compile-time hook) ──────────────────────────
+
+  @doc """
+  Verify a Spark DSL state (used by the Spark extension verifier).
+  """
+  @spec verify_dsl_state(map()) :: [warning()]
+  def verify_dsl_state(dsl_state) do
+    entities = Spark.Dsl.Transformer.get_entities(dsl_state, [:screen])
+    attributes = Spark.Dsl.Transformer.get_entities(dsl_state, [:attributes])
+    module = Spark.Dsl.Transformer.get_persisted(dsl_state, :module)
+    verify_from_raw(module, entities, attributes, :not_available)
+  end
 
   @doc """
   Verify DSL from raw entity/attribute/handler data (used by compile-time hook).

@@ -156,9 +156,16 @@ defmodule Dala.Plugin.Lifecycle do
   """
   @spec check_dependencies(module()) :: :ok | {:error, term()}
   def check_dependencies(plugin_module) do
-    {:ok, plugin} = Registry.get_plugin(plugin_module)
-    dependencies = plugin.dependencies
+    case Registry.get_plugin(plugin_module) do
+      {:ok, plugin} ->
+        do_check_dependencies(plugin.dependencies)
 
+      {:error, :not_found} ->
+        {:error, {:not_registered, plugin_module}}
+    end
+  end
+
+  defp do_check_dependencies(dependencies) do
     unsatisfied =
       Enum.filter(dependencies, fn {dep_name, version_req} ->
         case Registry.get_plugin(dep_name) do
@@ -199,9 +206,16 @@ defmodule Dala.Plugin.Lifecycle do
   @spec negotiate_capabilities(module(), [atom()]) ::
           {:ok, [atom()]} | {:error, {:missing, [atom()]}}
   def negotiate_capabilities(plugin_module, required_caps) do
-    {:ok, plugin} = Registry.get_plugin(plugin_module)
-    provided = plugin.capabilities
+    case Registry.get_plugin(plugin_module) do
+      {:ok, plugin} ->
+        do_negotiate_capabilities(plugin.capabilities, required_caps)
 
+      {:error, :not_found} ->
+        {:error, {:not_registered, plugin_module}}
+    end
+  end
+
+  defp do_negotiate_capabilities(provided, required_caps) do
     available = Enum.filter(required_caps, &(&1 in provided))
     missing = Enum.filter(required_caps, &(&1 not in provided))
 

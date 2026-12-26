@@ -41,6 +41,8 @@ defmodule Dala.Plugin.Manifest do
   - Android: `assets/dala_plugins/my_plugin/manifest.json`
 
   The Dala runtime auto-discovers and registers plugins at startup.
+
+  Manifest generation is a pure function of normalized `%Dala.Plugin{}` metadata.
   """
 
   alias Dala.Plugin

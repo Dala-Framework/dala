@@ -12,61 +12,16 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.text(text: "Hello")
 
   Both forms produce identical output and are accepted by `Dala.Ui.Renderer`.
+
+  Component metadata source of truth is `Dala.Ui.Component` (names/props/defaults/categories).
+  Shared constructor prop groups/helpers live in `Dala.Ui.Widgets.Helpers`.
   """
 
   # ── Shared prop sets ──────────────────────────────────────────────────────
   # These are used by Map.take to filter props, keeping the serialised tree
   # clean and avoiding typos silently swallowed.
-
-  @typography_props [
-    :text,
-    :text_color,
-    :text_size,
-    :font_weight,
-    :font_family,
-    :text_align,
-    :italic,
-    :line_height,
-    :letter_spacing,
-    :variant,
-    :selectable
-  ]
-
-  @layout_props [
-    :padding,
-    :padding_top,
-    :padding_right,
-    :padding_bottom,
-    :padding_left,
-    :gap,
-    :background,
-    :border_color,
-    :border_width,
-    :corner_radius,
-    :fill_width,
-    :width,
-    :height
-  ]
-
-  @gesture_props [
-    :on_tap,
-    :on_long_press,
-    :on_double_tap,
-    :on_swipe,
-    :on_swipe_left,
-    :on_swipe_right,
-    :on_swipe_up,
-    :on_swipe_down
-  ]
-
-  @accessibility_props [
-    :accessibility_id,
-    :accessibility_label,
-    :accessibility_hint,
-    :accessibility_role,
-    :accessibility_value,
-    :accessibility_hidden
-  ]
+  # Centralized in Dala.Ui.Widgets.Helpers; Dala.Ui.Component remains the
+  # source of truth for component metadata/registry.
 
   # ── Layout containers ─────────────────────────────────────────────────────
 
@@ -92,29 +47,7 @@ defmodule Dala.Ui.Widgets do
       ])
   """
   @spec column(keyword() | map(), list()) :: map()
-  def column(props, children \\ [])
-  def column(props, children) when is_list(props), do: column(Map.new(props), children)
-
-  def column(%{} = props, children) when is_list(children) do
-    # Map friendly names to binary-protocol names
-    props =
-      props
-      |> Map.put_new(:align_items, props[:alignment])
-      |> Map.put_new(:justify_content, props[:justify])
-      |> Enum.filter(fn {_k, v} -> v != nil end)
-      |> Map.new()
-
-    allowed =
-      @layout_props ++
-        @gesture_props ++
-        @accessibility_props ++ [:align_items, :justify_content, :alignment, :justify]
-
-    %{
-      type: :column,
-      props: Map.take(props, allowed),
-      children: children
-    }
-  end
+  defdelegate column(props, children \\ []), to: Dala.Ui.Widgets.Layout
 
   @doc """
   Returns a `:row` container node. Children are laid out horizontally (HStack).
@@ -122,29 +55,7 @@ defmodule Dala.Ui.Widgets do
   Same props as `column/2`.
   """
   @spec row(keyword() | map(), list()) :: map()
-  def row(props, children \\ [])
-  def row(props, children) when is_list(props), do: row(Map.new(props), children)
-
-  def row(%{} = props, children) when is_list(children) do
-    # Map friendly names to binary-protocol names
-    props =
-      props
-      |> Map.put_new(:align_items, props[:alignment])
-      |> Map.put_new(:justify_content, props[:justify])
-      |> Enum.filter(fn {_k, v} -> v != nil end)
-      |> Map.new()
-
-    allowed =
-      @layout_props ++
-        @gesture_props ++
-        @accessibility_props ++ [:align_items, :justify_content, :alignment, :justify]
-
-    %{
-      type: :row,
-      props: Map.take(props, allowed),
-      children: children
-    }
-  end
+  defdelegate row(props, children \\ []), to: Dala.Ui.Widgets.Layout
 
   @doc """
   Returns a `:box` container node. Children are stacked on top of each other (ZStack).
@@ -152,18 +63,7 @@ defmodule Dala.Ui.Widgets do
   Same props as `column/2`. Useful for overlays, badges, and absolute positioning.
   """
   @spec box(keyword() | map(), list()) :: map()
-  def box(props, children \\ [])
-  def box(props, children) when is_list(props), do: box(Map.new(props), children)
-
-  def box(%{} = props, children) when is_list(children) do
-    allowed = @layout_props ++ @gesture_props ++ @accessibility_props
-
-    %{
-      type: :box,
-      props: Map.take(props, allowed),
-      children: children
-    }
-  end
+  defdelegate box(props, children \\ []), to: Dala.Ui.Widgets.Layout
 
   # ── Leaf nodes ────────────────────────────────────────────────────────────
 
@@ -209,28 +109,7 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.text(text: "Title", text_size: :xl, font_weight: "bold", text_color: :on_surface)
   """
   @spec text(keyword() | map()) :: map()
-  def text(props) when is_list(props), do: text(Map.new(props))
-
-  def text(%{} = props) do
-    props = apply_variant_defaults(props)
-    allowed = @typography_props ++ @layout_props ++ @gesture_props ++ @accessibility_props
-
-    %{
-      type: :text,
-      props: Map.take(props, allowed),
-      children: []
-    }
-  end
-
-  @variant_defaults %{
-    display: [text_size: :"4xl", font_weight: "bold"],
-    heading: [text_size: :"2xl", font_weight: "semibold"],
-    title: [text_size: :xl, font_weight: "medium"],
-    body: [text_size: :base, font_weight: "regular"],
-    caption: [text_size: :sm, text_color: :muted],
-    label: [text_size: :xs, font_weight: "medium", text_color: :muted],
-    overline: [text_size: :xs, font_weight: "medium"]
-  }
+  defdelegate text(props), to: Dala.Ui.Widgets.Content
 
   @doc """
   The variant preset map (`variant => default props`) used by `apply_variant_defaults/1`.
@@ -239,17 +118,7 @@ defmodule Dala.Ui.Widgets do
   verification derives its accepted variants from this so the two can't drift.
   """
   @spec variant_presets() :: %{atom() => keyword()}
-  def variant_presets, do: @variant_defaults
-
-  defp apply_variant_defaults(%{variant: variant} = props) when is_atom(variant) do
-    defaults = Map.get(@variant_defaults, variant, [])
-
-    Keyword.merge(defaults, Map.to_list(props))
-    |> Map.new()
-    |> Map.put(:variant, variant)
-  end
-
-  defp apply_variant_defaults(props), do: props
+  defdelegate variant_presets(), to: Dala.Ui.Widgets.Helpers
 
   @doc """
   Returns a `:button` leaf node.
@@ -279,26 +148,7 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.button(title: "OK", on_tap: {self(), :ok}, background: :primary)
   """
   @spec button(keyword() | map()) :: map()
-  def button(props \\ [])
-  def button(props) when is_list(props), do: button(Map.new(props))
-
-  def button(%{} = props) do
-    # Backward compat: :title maps to :text (native side uses node.text)
-    props = Map.put_new(props, :text, props[:title])
-
-    allowed =
-      [:text, :on_tap, :disabled] ++
-        [:text_color, :text_size, :font_weight] ++
-        [:background, :padding, :padding_top, :padding_right, :padding_bottom, :padding_left] ++
-        [:corner_radius, :fill_width, :accessibility_id] ++
-        [:variant, :icon, :elevation]
-
-    %{
-      type: :button,
-      props: Map.take(props, allowed),
-      children: []
-    }
-  end
+  defdelegate button(props \\ []), to: Dala.Ui.Widgets.Content
 
   @doc """
   Returns an `:icon` leaf node. Displays a platform-native icon.
@@ -346,22 +196,7 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.icon(name: "chevron_right", on_tap: {self(), :navigate})
   """
   @spec icon(keyword() | map()) :: map()
-  def icon(props \\ [])
-  def icon(props) when is_list(props), do: icon(Map.new(props))
-
-  def icon(%{} = props) do
-    allowed =
-      [:name, :text_size, :text_color] ++
-        [:padding, :background] ++
-        [:on_tap, :on_long_press] ++
-        @accessibility_props
-
-    %{
-      type: :icon,
-      props: Map.take(props, allowed),
-      children: []
-    }
-  end
+  defdelegate icon(props \\ []), to: Dala.Ui.Widgets.Basic
 
   @doc """
   Returns a `:divider` leaf node. A horizontal or vertical divider line.
@@ -378,22 +213,7 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.divider(thickness: 2, color: :primary)
   """
   @spec divider(keyword() | map()) :: map()
-  def divider(props \\ [])
-  def divider(props) when is_list(props), do: divider(Map.new(props))
-
-  def divider(%{} = props) do
-    props =
-      case props do
-        %{thickness: t} when is_number(t) -> %{props | thickness: t / 1}
-        _ -> props
-      end
-
-    %{
-      type: :divider,
-      props: Map.take(props, [:thickness, :color, :padding]),
-      children: []
-    }
-  end
+  defdelegate divider(props \\ []), to: Dala.Ui.Widgets.Basic
 
   @doc """
   Returns an `:empty_state` leaf node. Placeholder for empty content.
@@ -412,29 +232,7 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.empty_state(icon: "inbox", title: "Nothing here yet", message: "Your items will appear here.", action_label: "Get started", on_action: :start)
   """
   @spec empty_state(keyword() | map()) :: map()
-  def empty_state(props \\ [])
-  def empty_state(props) when is_list(props), do: empty_state(Map.new(props))
-
-  def empty_state(%{} = props) do
-    %{
-      type: :empty_state,
-      props:
-        Map.take(props, [
-          :icon,
-          :title,
-          :message,
-          :action_label,
-          :on_action,
-          :accessibility_id,
-          :accessibility_label,
-          :accessibility_hint,
-          :accessibility_role,
-          :accessibility_value,
-          :accessibility_hidden
-        ]),
-      children: []
-    }
-  end
+  defdelegate empty_state(props \\ []), to: Dala.Ui.Widgets.Basic
 
   @doc """
   Returns a `:spacer` leaf node. Flexible or fixed space.
@@ -449,19 +247,7 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.spacer(size: 20)  # fixed 20pt gap
   """
   @spec spacer(keyword() | map()) :: map()
-  def spacer(props \\ [])
-  def spacer(props) when is_list(props), do: spacer(Map.new(props))
-
-  def spacer(%{} = props) do
-    # Native side reads "fixed_size" from props
-    props = Map.put(props, :fixed_size, Map.get(props, :size))
-
-    %{
-      type: :spacer,
-      props: Map.take(props, [:fixed_size, :size]),
-      children: []
-    }
-  end
+  defdelegate spacer(props \\ []), to: Dala.Ui.Widgets.Extras
 
   @doc """
   Returns a `:text_field` leaf node. A single-line text input.
@@ -487,24 +273,7 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.text_field(keyboard_type: :email, return_key: :next, on_submit: {self(), :next_field})
   """
   @spec text_field(keyword() | map()) :: map()
-  def text_field(props \\ [])
-  def text_field(props) when is_list(props), do: text_field(Map.new(props))
-
-  def text_field(%{} = props) do
-    allowed =
-      [:text, :placeholder, :on_change, :on_focus, :on_blur, :on_submit, :on_compose] ++
-        [:keyboard_type, :return_key] ++
-        [:text_color, :text_size] ++
-        [:background, :padding, :corner_radius] ++
-        @accessibility_props ++
-        [:secure, :max_length, :auto_capitalize, :auto_correct, :min_lines, :max_lines]
-
-    %{
-      type: :text_field,
-      props: Map.take(props, allowed),
-      children: []
-    }
-  end
+  defdelegate text_field(props \\ []), to: Dala.Ui.Widgets.Inputs
 
   @doc """
   Returns a `:toggle` leaf node. A boolean toggle switch.
@@ -523,27 +292,7 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.toggle(value: true, on_change: {self(), :notifications_toggled}, text: "Notifications")
   """
   @spec toggle(keyword() | map()) :: map()
-  def toggle(props \\ [])
-  def toggle(props) when is_list(props), do: toggle(Map.new(props))
-
-  def toggle(%{} = props) do
-    %{
-      type: :toggle,
-      props:
-        Map.take(props, [
-          :value,
-          :on_change,
-          :text,
-          :disabled,
-          :text_color,
-          :text_size,
-          :track_color,
-          :thumb_color,
-          :accessibility_id
-        ]),
-      children: []
-    }
-  end
+  defdelegate toggle(props \\ []), to: Dala.Ui.Widgets.Inputs
 
   @doc """
   Returns a `:slider` leaf node. A continuous range slider.
@@ -562,17 +311,7 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.slider(value: 0.5, min_value: 0, max_value: 100, on_change: {self(), :volume_changed})
   """
   @spec slider(keyword() | map()) :: map()
-  def slider(props \\ [])
-  def slider(props) when is_list(props), do: slider(Map.new(props))
-
-  def slider(%{} = props) do
-    %{
-      type: :slider,
-      props:
-        Map.take(props, [:value, :min_value, :max_value, :on_change, :color, :accessibility_id]),
-      children: []
-    }
-  end
+  defdelegate slider(props \\ []), to: Dala.Ui.Widgets.Inputs
 
   @doc """
   Returns a `:tab_bar` container node. A tab navigation bar.
@@ -596,16 +335,7 @@ defmodule Dala.Ui.Widgets do
       )
   """
   @spec tab_bar(keyword() | map()) :: map()
-  def tab_bar(props \\ [])
-  def tab_bar(props) when is_list(props), do: tab_bar(Map.new(props))
-
-  def tab_bar(%{} = props) do
-    %{
-      type: :tab_bar,
-      props: Map.take(props, [:tabs, :active_tab, :on_tab_select, :accessibility_id]),
-      children: []
-    }
-  end
+  defdelegate tab_bar(props \\ []), to: Dala.Ui.Widgets.Nav
 
   @doc """
   Returns a `:video` leaf node. An inline video player.
@@ -623,30 +353,7 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.video(src: "https://example.com/clip.mp4", autoplay: true, loop: true)
   """
   @spec video(keyword() | map()) :: map()
-  def video(props \\ [])
-  def video(props) when is_list(props), do: video(Map.new(props))
-
-  def video(%{} = props) do
-    src = props[:src] || props[:source] || ""
-    props = Map.put(props, :src, src)
-
-    %{
-      type: :video,
-      props:
-        Map.take(props, [
-          :src,
-          :source,
-          :autoplay,
-          :loop,
-          :muted,
-          :controls,
-          :width,
-          :height,
-          :accessibility_id
-        ]),
-      children: []
-    }
-  end
+  defdelegate video(props \\ []), to: Dala.Ui.Widgets.Media
 
   # ── Existing components (expanded prop support) ───────────────────────────
 
@@ -667,32 +374,7 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.image(src: "https://example.com/photo.jpg", resize_mode: :cover, corner_radius: 12)
   """
   @spec image(keyword() | map()) :: map()
-  def image(props \\ [])
-  def image(props) when is_list(props), do: image(Map.new(props))
-
-  def image(%{} = props) do
-    src = props[:src] || props[:source] || ""
-    props = Map.put(props, :src, src)
-
-    %{
-      type: :image,
-      props:
-        Map.take(props, [
-          :src,
-          :source,
-          :resize_mode,
-          :width,
-          :height,
-          :corner_radius,
-          :background,
-          :placeholder_color,
-          :accessibility_id,
-          :on_error,
-          :on_load
-        ]),
-      children: []
-    }
-  end
+  defdelegate image(props \\ []), to: Dala.Ui.Widgets.Media
 
   @doc """
   Returns an `:avatar` leaf node. Profile image with fallback initials.
@@ -714,31 +396,7 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.avatar(fallback: "AB", background: :primary, text_color: :on_primary, size: 40)
   """
   @spec avatar(keyword() | map()) :: map()
-  def avatar(props \\ [])
-  def avatar(props) when is_list(props), do: avatar(Map.new(props))
-
-  def avatar(%{} = props) do
-    %{
-      type: :avatar,
-      props:
-        Map.take(props, [
-          :src,
-          :fallback,
-          :size,
-          :shape,
-          :background,
-          :text_color,
-          :on_tap,
-          :accessibility_id,
-          :accessibility_label,
-          :accessibility_hint,
-          :accessibility_role,
-          :accessibility_value,
-          :accessibility_hidden
-        ]),
-      children: []
-    }
-  end
+  defdelegate avatar(props \\ []), to: Dala.Ui.Widgets.Media
 
   @doc """
   Returns a `:switch` leaf node. A boolean toggle switch.
@@ -754,26 +412,7 @@ defmodule Dala.Ui.Widgets do
     * `:thumb_color` — color of the draggable thumb
   """
   @spec switch(keyword() | map()) :: map()
-  def switch(props \\ [])
-  def switch(props) when is_list(props), do: switch(Map.new(props))
-
-  def switch(%{} = props) do
-    %{
-      type: :switch,
-      props:
-        Map.take(props, [
-          :value,
-          :on_toggle,
-          :disabled,
-          :text,
-          :text_color,
-          :track_color,
-          :thumb_color,
-          :accessibility_id
-        ]),
-      children: []
-    }
-  end
+  defdelegate switch(props \\ []), to: Dala.Ui.Widgets.Inputs
 
   @doc """
   Returns a `:stepper` leaf node. Multi-step indicator for forms and onboarding.
@@ -792,29 +431,7 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.stepper(steps: ["Account", "Profile", "Done"], current: @step)
   """
   @spec stepper(keyword() | map()) :: map()
-  def stepper(props \\ [])
-  def stepper(props) when is_list(props), do: stepper(Map.new(props))
-
-  def stepper(%{} = props) do
-    %{
-      type: :stepper,
-      props:
-        Map.take(props, [
-          :steps,
-          :current,
-          :color,
-          :connector_color,
-          :completed_icon,
-          :accessibility_id,
-          :accessibility_label,
-          :accessibility_hint,
-          :accessibility_role,
-          :accessibility_value,
-          :accessibility_hidden
-        ]),
-      children: []
-    }
-  end
+  defdelegate stepper(props \\ []), to: Dala.Ui.Widgets.Extras
 
   @doc """
   Returns an `:activity_indicator` leaf node. Displays a circular loading spinner.
@@ -826,16 +443,7 @@ defmodule Dala.Ui.Widgets do
     * `:animating` — whether spinner is animating (default: true)
   """
   @spec activity_indicator(keyword() | map()) :: map()
-  def activity_indicator(props \\ [])
-  def activity_indicator(props) when is_list(props), do: activity_indicator(Map.new(props))
-
-  def activity_indicator(%{} = props) do
-    %{
-      type: :activity_indicator,
-      props: Map.take(props, [:size, :color, :animating, :accessibility_id]),
-      children: []
-    }
-  end
+  defdelegate activity_indicator(props \\ []), to: Dala.Ui.Widgets.Media
 
   @doc """
   Returns a `:skeleton` leaf node. Animated shimmer placeholder for loading content.
@@ -855,29 +463,7 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.skeleton(width: :fill, height: 120, corner_radius: :radius_md)
   """
   @spec skeleton(keyword() | map()) :: map()
-  def skeleton(props \\ [])
-  def skeleton(props) when is_list(props), do: skeleton(Map.new(props))
-
-  def skeleton(%{} = props) do
-    %{
-      type: :skeleton,
-      props:
-        Map.take(props, [
-          :width,
-          :height,
-          :corner_radius,
-          :color,
-          :animate,
-          :accessibility_id,
-          :accessibility_label,
-          :accessibility_hint,
-          :accessibility_role,
-          :accessibility_value,
-          :accessibility_hidden
-        ]),
-      children: []
-    }
-  end
+  defdelegate skeleton(props \\ []), to: Dala.Ui.Widgets.Media
 
   @doc """
   Returns a `:modal` container node. Presents content above the enclosing view.
@@ -895,26 +481,7 @@ defmodule Dala.Ui.Widgets do
       ])
   """
   @spec modal(keyword() | map(), list()) :: map()
-  def modal(props, children \\ [])
-  def modal(props, children) when is_list(props), do: modal(Map.new(props), children)
-
-  def modal(%{} = props, children) when is_list(children) do
-    %{
-      type: :modal,
-      props:
-        Map.take(props, [
-          :visible,
-          :on_dismiss,
-          :presentation_style,
-          :animation,
-          :drag_indicator,
-          :background,
-          :corner_radius,
-          :accessibility_id
-        ]),
-      children: children
-    }
-  end
+  defdelegate modal(props, children \\ []), to: Dala.Ui.Widgets.Containers
 
   @doc """
   Returns a `:refresh_control` leaf node. Adds pull-to-refresh to ScrollView.
@@ -928,16 +495,7 @@ defmodule Dala.Ui.Widgets do
     * `:tint_color` — color of the refresh spinner
   """
   @spec refresh_control(keyword() | map()) :: map()
-  def refresh_control(props \\ [])
-  def refresh_control(props) when is_list(props), do: refresh_control(Map.new(props))
-
-  def refresh_control(%{} = props) do
-    %{
-      type: :refresh_control,
-      props: Map.take(props, [:on_refresh, :refreshing, :tint_color, :accessibility_id]),
-      children: []
-    }
-  end
+  defdelegate refresh_control(props \\ []), to: Dala.Ui.Widgets.Extras
 
   @doc """
   Returns a `:scroll` container node. A scrollable view (ScrollView equivalent).
@@ -957,21 +515,7 @@ defmodule Dala.Ui.Widgets do
       ])
   """
   @spec scroll(keyword() | map(), list()) :: map()
-  def scroll(props, children \\ [])
-  def scroll(props, children) when is_list(props), do: scroll(Map.new(props), children)
-
-  def scroll(%{} = props, children) when is_list(children) do
-    allowed =
-      [:horizontal, :show_indicator, :on_end_reached, :on_scroll] ++
-        [:padding, :background] ++
-        [:paging]
-
-    %{
-      type: :scroll,
-      props: Map.take(props, allowed),
-      children: children
-    }
-  end
+  defdelegate scroll(props, children \\ []), to: Dala.Ui.Widgets.Containers
 
   @doc """
   Returns a `:grid` container node. Grid layout for photo grids, card grids, etc.
@@ -996,39 +540,7 @@ defmodule Dala.Ui.Widgets do
       ])
   """
   @spec grid(keyword() | map(), list()) :: map()
-  def grid(props, children \\ [])
-  def grid(props, children) when is_list(props), do: grid(Map.new(props), children)
-
-  def grid(%{} = props, children) when is_list(children) do
-    allowed =
-      [
-        :columns,
-        :gap,
-        :row_gap,
-        :padding,
-        :padding_top,
-        :padding_right,
-        :padding_bottom,
-        :padding_left,
-        :background,
-        :corner_radius,
-        :fill_width,
-        :on_tap,
-        :on_long_press,
-        :accessibility_id,
-        :accessibility_label,
-        :accessibility_hint,
-        :accessibility_role,
-        :accessibility_value,
-        :accessibility_hidden
-      ]
-
-    %{
-      type: :grid,
-      props: Map.take(props, allowed),
-      children: children
-    }
-  end
+  defdelegate grid(props, children \\ []), to: Dala.Ui.Widgets.Containers
 
   @doc """
   Returns a `:pressable` container node. A pressable wrapper.
@@ -1045,23 +557,7 @@ defmodule Dala.Ui.Widgets do
       ])
   """
   @spec pressable(keyword() | map(), list()) :: map()
-  def pressable(props, children \\ [])
-  def pressable(props, children) when is_list(props), do: pressable(Map.new(props), children)
-
-  def pressable(%{} = props, children) when is_list(children) do
-    %{
-      type: :pressable,
-      props:
-        Map.take(props, [
-          :on_press,
-          :on_long_press,
-          :on_double_tap,
-          :disabled,
-          :accessibility_id
-        ]),
-      children: children
-    }
-  end
+  defdelegate pressable(props, children \\ []), to: Dala.Ui.Widgets.Containers
 
   @doc """
   Returns a `:safe_area` container node. Applies safe area insets.
@@ -1069,28 +565,11 @@ defmodule Dala.Ui.Widgets do
   Renders children within the safe area boundaries (avoiding notches, status bar, etc.).
   """
   @spec safe_area(keyword() | map() | list()) :: map()
-  def safe_area(children_or_props \\ [])
-
-  def safe_area(children) when is_list(children) do
-    %{type: :safe_area, props: %{}, children: children}
-  end
-
-  def safe_area(%{} = props) do
-    safe_area(props, [])
-  end
+  def safe_area(children_or_props \\ []),
+    do: Dala.Ui.Widgets.Containers.safe_area(children_or_props)
 
   @spec safe_area(keyword() | map(), list()) :: map()
-  def safe_area(props, children) when is_list(props) do
-    safe_area(Map.new(props), children)
-  end
-
-  def safe_area(%{} = props, children) when is_list(children) do
-    %{
-      type: :safe_area,
-      props: Map.take(props, [:edges, :background, :accessibility_id]),
-      children: children
-    }
-  end
+  def safe_area(props, children), do: Dala.Ui.Widgets.Containers.safe_area(props, children)
 
   @doc """
   Returns a `:status_bar` leaf node. Controls the status bar appearance.
@@ -1101,16 +580,7 @@ defmodule Dala.Ui.Widgets do
     * `:hidden` — boolean, hides the status bar (default: false)
   """
   @spec status_bar(keyword() | map()) :: map()
-  def status_bar(props \\ [])
-  def status_bar(props) when is_list(props), do: status_bar(Map.new(props))
-
-  def status_bar(%{} = props) do
-    %{
-      type: :status_bar,
-      props: Map.take(props, [:bar_style, :hidden, :background, :accessibility_id]),
-      children: []
-    }
-  end
+  defdelegate status_bar(props \\ []), to: Dala.Ui.Widgets.Extras
 
   @doc """
   Returns a `:progress_bar` leaf node. Displays a progress bar.
@@ -1122,24 +592,7 @@ defmodule Dala.Ui.Widgets do
     * `:color` — progress bar color
   """
   @spec progress_bar(keyword() | map()) :: map()
-  def progress_bar(props \\ [])
-  def progress_bar(props) when is_list(props), do: progress_bar(Map.new(props))
-
-  def progress_bar(%{} = props) do
-    %{
-      type: :progress_bar,
-      props:
-        Map.take(props, [
-          :progress,
-          :indeterminate,
-          :color,
-          :background,
-          :height,
-          :accessibility_id
-        ]),
-      children: []
-    }
-  end
+  defdelegate progress_bar(props \\ []), to: Dala.Ui.Widgets.Media
 
   @doc """
   Returns a `:list` node. A data-driven list (FlatList equivalent).
@@ -1164,31 +617,7 @@ defmodule Dala.Ui.Widgets do
       # Dala.Ui.List.put_renderer(socket, :my_list, fn item -> ... end)
   """
   @spec list(keyword() | map()) :: map()
-  def list(props \\ [])
-  def list(props) when is_list(props), do: list(Map.new(props))
-
-  def list(%{} = props) do
-    items = props[:data] || props[:items] || []
-    list_props = props |> Map.drop([:data]) |> Map.put(:items, items)
-
-    %{
-      type: :list,
-      props:
-        Map.take(list_props, [
-          :id,
-          :items,
-          :data,
-          :on_end_reached,
-          :on_refresh,
-          :refreshing,
-          :empty_text,
-          :separator,
-          :scroll,
-          :accessibility_id
-        ]),
-      children: []
-    }
-  end
+  defdelegate list(props \\ []), to: Dala.Ui.Widgets.Containers
 
   @doc """
   Returns a `:webview` component node. Renders a native web view inline.
@@ -1207,26 +636,7 @@ defmodule Dala.Ui.Widgets do
     * `:width`, `:height` — dimensions in dp/pts; omit to fill parent
   """
   @spec webview(keyword() | map()) :: map()
-  def webview(props \\ [])
-  def webview(props) when is_list(props), do: webview(Map.new(props))
-
-  def webview(%{} = props) do
-    allow_str = (props[:allow] || []) |> Enum.join(",")
-    url = props[:url] || props[:source] || ""
-
-    node_props =
-      %{url: url, allow: allow_str, show_url: props[:show_url] || false}
-      |> then(fn p -> if props[:title], do: Map.put(p, :title, props[:title]), else: p end)
-      |> then(fn p -> if props[:width], do: Map.put(p, :width, props[:width]), else: p end)
-      |> then(fn p -> if props[:height], do: Map.put(p, :height, props[:height]), else: p end)
-      |> then(fn p ->
-        if props[:accessibility_id],
-          do: Map.put(p, :accessibility_id, props[:accessibility_id]),
-          else: p
-      end)
-
-    %{type: :web_view, props: node_props, children: []}
-  end
+  defdelegate webview(props \\ []), to: Dala.Ui.Widgets.Media
 
   @doc """
   Returns a `:camera_preview` component node. Renders a live camera feed inline.
@@ -1240,16 +650,7 @@ defmodule Dala.Ui.Widgets do
     * `:width`, `:height` — dimensions in dp/pts; omit to fill parent
   """
   @spec camera_preview(keyword() | map()) :: map()
-  def camera_preview(props \\ [])
-  def camera_preview(props) when is_list(props), do: camera_preview(Map.new(props))
-
-  def camera_preview(%{} = props) do
-    %{
-      type: :camera_preview,
-      props: Map.take(props, [:facing, :width, :height]),
-      children: []
-    }
-  end
+  defdelegate camera_preview(props \\ []), to: Dala.Ui.Widgets.Media
 
   @doc """
   Returns a `:checkbox` leaf node. A checkbox with an optional label.
@@ -1268,16 +669,7 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.checkbox(value: true, on_change: {self(), :agree_toggled}, label: "I agree")
   """
   @spec checkbox(keyword() | map()) :: map()
-  def checkbox(props \\ [])
-  def checkbox(props) when is_list(props), do: checkbox(Map.new(props))
-
-  def checkbox(%{} = props) do
-    %{
-      type: :checkbox,
-      props: Map.take(props, [:value, :on_change, :label, :color, :enabled, :accessibility_id]),
-      children: []
-    }
-  end
+  defdelegate checkbox(props \\ []), to: Dala.Ui.Widgets.Inputs
 
   @doc """
   Returns a `:radio` leaf node. A radio button within a group.
@@ -1297,25 +689,7 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.radio(selected: true, on_select: {self(), :option_a}, label: "Option A", group: "choices")
   """
   @spec radio(keyword() | map()) :: map()
-  def radio(props \\ [])
-  def radio(props) when is_list(props), do: radio(Map.new(props))
-
-  def radio(%{} = props) do
-    %{
-      type: :radio,
-      props:
-        Map.take(props, [
-          :selected,
-          :on_select,
-          :label,
-          :group,
-          :enabled,
-          :color,
-          :accessibility_id
-        ]),
-      children: []
-    }
-  end
+  defdelegate radio(props \\ []), to: Dala.Ui.Widgets.Inputs
 
   @doc """
   Returns a `:card` container node. A Material-style card with elevation and variants.
@@ -1338,31 +712,7 @@ defmodule Dala.Ui.Widgets do
       ])
   """
   @spec card(keyword() | map(), list()) :: map()
-  def card(props, children \\ [])
-  def card(props, children) when is_list(props), do: card(Map.new(props), children)
-
-  def card(%{} = props, children) when is_list(children) do
-    %{
-      type: :card,
-      props:
-        Map.take(props, [
-          :elevation,
-          :variant,
-          :background,
-          :padding,
-          :padding_top,
-          :padding_right,
-          :padding_bottom,
-          :padding_left,
-          :border_color,
-          :border_width,
-          :corner_radius,
-          :on_tap,
-          :accessibility_id
-        ]),
-      children: children
-    }
-  end
+  defdelegate card(props, children \\ []), to: Dala.Ui.Widgets.Containers
 
   @doc """
   Returns a `:badge` container node. Displays a numeric badge over its children.
@@ -1381,25 +731,7 @@ defmodule Dala.Ui.Widgets do
       ])
   """
   @spec badge(keyword() | map(), list()) :: map()
-  def badge(props, children \\ [])
-  def badge(props, children) when is_list(props), do: badge(Map.new(props), children)
-
-  def badge(%{} = props, children) when is_list(children) do
-    %{
-      type: :badge,
-      props:
-        Map.take(props, [
-          :count,
-          :color,
-          :text_color,
-          :text_size,
-          :position,
-          :visible,
-          :accessibility_id
-        ]),
-      children: children
-    }
-  end
+  defdelegate badge(props, children \\ []), to: Dala.Ui.Widgets.Containers
 
   @doc """
   Returns a `:chip` leaf node. A compact Material Design chip.
@@ -1420,31 +752,7 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.chip(label: "Filter", variant: :filter, selected: true, on_tap: {self(), :chip_tapped})
   """
   @spec chip(keyword() | map()) :: map()
-  def chip(props \\ [])
-  def chip(props) when is_list(props), do: chip(Map.new(props))
-
-  def chip(%{} = props) do
-    %{
-      type: :chip,
-      props:
-        Map.take(props, [
-          :label,
-          :variant,
-          :selected,
-          :on_tap,
-          :icon,
-          :on_remove,
-          :disabled,
-          :enabled,
-          :text_color,
-          :text_size,
-          :background,
-          :corner_radius,
-          :accessibility_id
-        ]),
-      children: []
-    }
-  end
+  defdelegate chip(props \\ []), to: Dala.Ui.Widgets.Inputs
 
   @doc """
   Returns a `:snackbar` leaf node. A transient message bar with an optional action.
@@ -1462,26 +770,7 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.snackbar(message: "Item deleted", action_label: "Undo", on_action: {self(), :undo})
   """
   @spec snackbar(keyword() | map()) :: map()
-  def snackbar(props \\ [])
-  def snackbar(props) when is_list(props), do: snackbar(Map.new(props))
-
-  def snackbar(%{} = props) do
-    %{
-      type: :snackbar,
-      props:
-        Map.take(props, [
-          :message,
-          :action_label,
-          :on_action,
-          :duration,
-          :visible,
-          :text_color,
-          :background,
-          :accessibility_id
-        ]),
-      children: []
-    }
-  end
+  defdelegate snackbar(props \\ []), to: Dala.Ui.Widgets.Extras
 
   @doc """
   Returns a `:bottom_sheet` container node. A slide-up panel anchored to the bottom.
@@ -1502,28 +791,7 @@ defmodule Dala.Ui.Widgets do
       ])
   """
   @spec bottom_sheet(keyword() | map(), list()) :: map()
-  def bottom_sheet(props, children \\ [])
-
-  def bottom_sheet(props, children) when is_list(props),
-    do: bottom_sheet(Map.new(props), children)
-
-  def bottom_sheet(%{} = props, children) when is_list(children) do
-    %{
-      type: :bottom_sheet,
-      props:
-        Map.take(props, [
-          :visible,
-          :on_dismiss,
-          :drag_indicator,
-          :peek_height,
-          :height,
-          :background,
-          :corner_radius,
-          :accessibility_id
-        ]),
-      children: children
-    }
-  end
+  defdelegate bottom_sheet(props, children \\ []), to: Dala.Ui.Widgets.Containers
 
   @doc """
   Returns a `:tooltip` container node. Shows a tooltip over its children.
@@ -1540,23 +808,7 @@ defmodule Dala.Ui.Widgets do
       ])
   """
   @spec tooltip(keyword() | map(), list()) :: map()
-  def tooltip(props, children \\ [])
-  def tooltip(props, children) when is_list(props), do: tooltip(Map.new(props), children)
-
-  def tooltip(%{} = props, children) when is_list(children) do
-    %{
-      type: :tooltip,
-      props:
-        Map.take(props, [
-          :text,
-          :position,
-          :visible,
-          :delay,
-          :accessibility_id
-        ]),
-      children: children
-    }
-  end
+  defdelegate tooltip(props, children \\ []), to: Dala.Ui.Widgets.Containers
 
   @doc """
   Returns a `:fab` leaf node. A Floating Action Button.
@@ -1578,27 +830,7 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.fab(icon: "edit", text: "Compose", on_tap: {self(), :compose})
   """
   @spec fab(keyword() | map()) :: map()
-  def fab(props \\ [])
-  def fab(props) when is_list(props), do: fab(Map.new(props))
-
-  def fab(%{} = props) do
-    %{
-      type: :fab,
-      props:
-        Map.take(props, [
-          :icon,
-          :on_tap,
-          :text,
-          :background,
-          :color,
-          :text_color,
-          :corner_radius,
-          :elevation,
-          :accessibility_id
-        ]),
-      children: []
-    }
-  end
+  defdelegate fab(props \\ []), to: Dala.Ui.Widgets.Extras
 
   @doc """
   Returns a `:icon_button` leaf node. A clickable icon button.
@@ -1618,28 +850,7 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.icon_button(icon: "favorite", on_tap: {self(), :favorite_tapped})
   """
   @spec icon_button(keyword() | map()) :: map()
-  def icon_button(props \\ [])
-  def icon_button(props) when is_list(props), do: icon_button(Map.new(props))
-
-  def icon_button(%{} = props) do
-    %{
-      type: :icon_button,
-      props:
-        Map.take(props, [
-          :icon,
-          :on_tap,
-          :selected,
-          :enabled,
-          :color,
-          :text_color,
-          :background,
-          :size,
-          :disabled,
-          :accessibility_id
-        ]),
-      children: []
-    }
-  end
+  defdelegate icon_button(props \\ []), to: Dala.Ui.Widgets.Extras
 
   @doc """
   Returns a `:segmented_button` leaf node. A segmented control with multiple segments.
@@ -1660,24 +871,7 @@ defmodule Dala.Ui.Widgets do
       )
   """
   @spec segmented_button(keyword() | map()) :: map()
-  def segmented_button(props \\ [])
-  def segmented_button(props) when is_list(props), do: segmented_button(Map.new(props))
-
-  def segmented_button(%{} = props) do
-    %{
-      type: :segmented_button,
-      props:
-        Map.take(props, [
-          :segments,
-          :selected,
-          :on_select,
-          :text_color,
-          :background,
-          :accessibility_id
-        ]),
-      children: []
-    }
-  end
+  defdelegate segmented_button(props \\ []), to: Dala.Ui.Widgets.Inputs
 
   @doc """
   Returns a `:app_bar` leaf node. A top app bar with title and action icons.
@@ -1702,26 +896,7 @@ defmodule Dala.Ui.Widgets do
       )
   """
   @spec app_bar(keyword() | map()) :: map()
-  def app_bar(props \\ [])
-  def app_bar(props) when is_list(props), do: app_bar(Map.new(props))
-
-  def app_bar(%{} = props) do
-    %{
-      type: :app_bar,
-      props:
-        Map.take(props, [
-          :title,
-          :leading_icon,
-          :on_leading,
-          :trailing_actions,
-          :background,
-          :text_color,
-          :elevation,
-          :accessibility_id
-        ]),
-      children: []
-    }
-  end
+  defdelegate app_bar(props \\ []), to: Dala.Ui.Widgets.Nav
 
   @doc """
   Returns a `:nav_bar` leaf node. A bottom navigation bar.
@@ -1742,24 +917,7 @@ defmodule Dala.Ui.Widgets do
       )
   """
   @spec nav_bar(keyword() | map()) :: map()
-  def nav_bar(props \\ [])
-  def nav_bar(props) when is_list(props), do: nav_bar(Map.new(props))
-
-  def nav_bar(%{} = props) do
-    %{
-      type: :nav_bar,
-      props:
-        Map.take(props, [
-          :items,
-          :active,
-          :on_select,
-          :text_color,
-          :background,
-          :accessibility_id
-        ]),
-      children: []
-    }
-  end
+  defdelegate nav_bar(props \\ []), to: Dala.Ui.Widgets.Nav
 
   @doc """
   Returns a `:nav_drawer` leaf node. A side navigation drawer.
@@ -1784,26 +942,7 @@ defmodule Dala.Ui.Widgets do
       )
   """
   @spec nav_drawer(keyword() | map()) :: map()
-  def nav_drawer(props \\ [])
-  def nav_drawer(props) when is_list(props), do: nav_drawer(Map.new(props))
-
-  def nav_drawer(%{} = props) do
-    %{
-      type: :nav_drawer,
-      props:
-        Map.take(props, [
-          :visible,
-          :on_dismiss,
-          :items,
-          :active,
-          :on_select,
-          :header,
-          :background,
-          :accessibility_id
-        ]),
-      children: []
-    }
-  end
+  defdelegate nav_drawer(props \\ []), to: Dala.Ui.Widgets.Nav
 
   @doc """
   Returns a `:nav_rail` leaf node. A side navigation rail (for tablets/desktop).
@@ -1824,24 +963,7 @@ defmodule Dala.Ui.Widgets do
       )
   """
   @spec nav_rail(keyword() | map()) :: map()
-  def nav_rail(props \\ [])
-  def nav_rail(props) when is_list(props), do: nav_rail(Map.new(props))
-
-  def nav_rail(%{} = props) do
-    %{
-      type: :nav_rail,
-      props:
-        Map.take(props, [
-          :items,
-          :active,
-          :on_select,
-          :text_color,
-          :background,
-          :accessibility_id
-        ]),
-      children: []
-    }
-  end
+  defdelegate nav_rail(props \\ []), to: Dala.Ui.Widgets.Nav
 
   @doc """
   Returns a `:menu` leaf node. A popup menu with selectable items.
@@ -1863,25 +985,7 @@ defmodule Dala.Ui.Widgets do
       )
   """
   @spec menu(keyword() | map()) :: map()
-  def menu(props \\ [])
-  def menu(props) when is_list(props), do: menu(Map.new(props))
-
-  def menu(%{} = props) do
-    %{
-      type: :menu,
-      props:
-        Map.take(props, [
-          :items,
-          :visible,
-          :on_dismiss,
-          :on_select,
-          :text_color,
-          :background,
-          :accessibility_id
-        ]),
-      children: []
-    }
-  end
+  defdelegate menu(props \\ []), to: Dala.Ui.Widgets.Nav
 
   @doc """
   Returns a `:date_picker` leaf node. A date selection dialog.
@@ -1905,26 +1009,7 @@ defmodule Dala.Ui.Widgets do
       )
   """
   @spec date_picker(keyword() | map()) :: map()
-  def date_picker(props \\ [])
-  def date_picker(props) when is_list(props), do: date_picker(Map.new(props))
-
-  def date_picker(%{} = props) do
-    %{
-      type: :date_picker,
-      props:
-        Map.take(props, [
-          :visible,
-          :on_select,
-          :on_dismiss,
-          :selected_date,
-          :min_date,
-          :max_date,
-          :title,
-          :accessibility_id
-        ]),
-      children: []
-    }
-  end
+  defdelegate date_picker(props \\ []), to: Dala.Ui.Widgets.Inputs
 
   @doc """
   Returns a `:time_picker` leaf node. A time selection dialog.
@@ -1946,24 +1031,7 @@ defmodule Dala.Ui.Widgets do
       )
   """
   @spec time_picker(keyword() | map()) :: map()
-  def time_picker(props \\ [])
-  def time_picker(props) when is_list(props), do: time_picker(Map.new(props))
-
-  def time_picker(%{} = props) do
-    %{
-      type: :time_picker,
-      props:
-        Map.take(props, [
-          :visible,
-          :on_select,
-          :on_dismiss,
-          :selected_time,
-          :title,
-          :accessibility_id
-        ]),
-      children: []
-    }
-  end
+  defdelegate time_picker(props \\ []), to: Dala.Ui.Widgets.Inputs
 
   @doc """
   Returns a `:search_bar` leaf node. A search input bar with placeholder and callbacks.
@@ -1984,30 +1052,7 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.search_bar(placeholder: "Search...", on_change: {self(), :search_changed}, on_submit: {self(), :search_submitted})
   """
   @spec search_bar(keyword() | map()) :: map()
-  def search_bar(props \\ [])
-  def search_bar(props) when is_list(props), do: search_bar(Map.new(props))
-
-  def search_bar(%{} = props) do
-    %{
-      type: :search_bar,
-      props:
-        Map.take(props, [
-          :placeholder,
-          :text,
-          :on_change,
-          :on_submit,
-          :on_focus,
-          :active,
-          :on_tap,
-          :value,
-          :text_color,
-          :background,
-          :corner_radius,
-          :accessibility_id
-        ]),
-      children: []
-    }
-  end
+  defdelegate search_bar(props \\ []), to: Dala.Ui.Widgets.Inputs
 
   @doc """
   Returns a `:carousel` leaf node. A horizontally scrolling carousel of items.
@@ -2025,27 +1070,7 @@ defmodule Dala.Ui.Widgets do
       Dala.Ui.Widgets.carousel(id: :photo_carousel, data: assigns.photos, on_page_change: {self(), :page_changed})
   """
   @spec carousel(keyword() | map()) :: map()
-  def carousel(props \\ [])
-  def carousel(props) when is_list(props), do: carousel(Map.new(props))
-
-  def carousel(%{} = props) do
-    %{
-      type: :carousel,
-      props:
-        Map.take(props, [
-          :data,
-          :id,
-          :items,
-          :on_page_change,
-          :loop,
-          :autoplay,
-          :autoplay_interval,
-          :peek,
-          :accessibility_id
-        ]),
-      children: []
-    }
-  end
+  defdelegate carousel(props \\ []), to: Dala.Ui.Widgets.Extras
 
   @doc """
   Returns a `:native_view` node that renders a platform-native component.
@@ -2062,10 +1087,5 @@ defmodule Dala.Ui.Widgets do
 
   """
   @spec native_view(module(), keyword() | map()) :: map()
-  def native_view(module, props \\ [])
-  def native_view(module, props) when is_list(props), do: native_view(module, Map.new(props))
-
-  def native_view(module, %{} = props) when is_atom(module) do
-    %{type: :native_view, props: Map.put(props, :module, module), children: []}
-  end
+  defdelegate native_view(module, props \\ []), to: Dala.Ui.Widgets.Extras
 end

@@ -600,64 +600,42 @@ defmodule Dala.Plugin do
       Module.put_attribute(__MODULE__, :__dala_dala_requires, _dala_requires)
 
       _native_modules_map =
-        case Module.get_attribute(__MODULE__, :plugin_block_used) do
-          true ->
-            block_natives = Module.get_attribute(__MODULE__, :plugin_block_natives) || []
-
-            Enum.reduce(block_natives, %{}, fn {platform, module}, acc ->
-              Map.update(acc, platform, [module], fn existing -> existing ++ [module] end)
-            end)
-
-          _ ->
-            decls = Module.get_attribute(__MODULE__, :plugin_native_module_decls) || []
-
-            Enum.reduce(decls, %{}, fn {platform, module}, acc ->
-              Map.update(acc, platform, [module], fn existing -> existing ++ [module] end)
-            end)
-        end
+        Dala.Plugin.Definition.normalize_native_modules(
+          Module.get_attribute(__MODULE__, :plugin_block_used) == true,
+          Module.get_attribute(__MODULE__, :plugin_block_natives) || [],
+          Module.get_attribute(__MODULE__, :plugin_native_module_decls) || []
+        )
 
       Module.register_attribute(__MODULE__, :__dala_native_modules_map, accumulate: false)
       Module.put_attribute(__MODULE__, :__dala_native_modules_map, _native_modules_map)
 
       _permissions_list =
-        case Module.get_attribute(__MODULE__, :plugin_block_used) do
-          true ->
-            block_perms = Module.get_attribute(__MODULE__, :plugin_block_permissions) || []
-            Enum.reverse(block_perms)
-
-          _ ->
-            top_perms = Module.get_attribute(__MODULE__, :plugin_permissions) || []
-            Enum.reverse(top_perms)
-        end
+        Dala.Plugin.Definition.normalize_list(
+          Module.get_attribute(__MODULE__, :plugin_block_used) == true,
+          Module.get_attribute(__MODULE__, :plugin_block_permissions),
+          Module.get_attribute(__MODULE__, :plugin_permissions)
+        )
 
       Module.register_attribute(__MODULE__, :__dala_permissions_list, accumulate: false)
       Module.put_attribute(__MODULE__, :__dala_permissions_list, _permissions_list)
 
       _dependencies_list =
-        case Module.get_attribute(__MODULE__, :plugin_block_used) do
-          true ->
-            block_deps = Module.get_attribute(__MODULE__, :plugin_block_dependencies) || []
-            Enum.reverse(block_deps)
-
-          _ ->
-            top_deps = Module.get_attribute(__MODULE__, :plugin_dependencies) || []
-            Enum.reverse(top_deps)
-        end
+        Dala.Plugin.Definition.normalize_list(
+          Module.get_attribute(__MODULE__, :plugin_block_used) == true,
+          Module.get_attribute(__MODULE__, :plugin_block_dependencies),
+          Module.get_attribute(__MODULE__, :plugin_dependencies)
+        )
 
       Module.register_attribute(__MODULE__, :__dala_dependencies_list, accumulate: false)
       Module.put_attribute(__MODULE__, :__dala_dependencies_list, _dependencies_list)
 
       _platforms_list =
-        case Module.get_attribute(__MODULE__, :plugin_block_used) do
-          true ->
-            block_platforms = Module.get_attribute(__MODULE__, :plugin_block_platforms) || []
-            Enum.reverse(block_platforms)
-
-          _ ->
-            raw = Module.get_attribute(__MODULE__, :plugin_platforms) || []
-            opts_platforms = Module.get_attribute(__MODULE__, :plugin_platforms_from_opts) || []
-            Enum.uniq(raw ++ opts_platforms)
-        end
+        Dala.Plugin.Definition.normalize_list(
+          Module.get_attribute(__MODULE__, :plugin_block_used) == true,
+          Module.get_attribute(__MODULE__, :plugin_block_platforms),
+          Module.get_attribute(__MODULE__, :plugin_platforms),
+          merge: Module.get_attribute(__MODULE__, :plugin_platforms_from_opts) || []
+        )
 
       Module.register_attribute(__MODULE__, :__dala_platforms_list, accumulate: false)
       Module.put_attribute(__MODULE__, :__dala_platforms_list, _platforms_list)
@@ -675,19 +653,15 @@ defmodule Dala.Plugin do
         Module.get_attribute(__MODULE__, :plugin_capabilities_from_opts) || []
 
       _components_map =
-        case Module.get_attribute(__MODULE__, :plugin_components) do
-          nil -> %{}
-          comps -> Enum.into(Enum.reverse(comps), %{}, &{&1.name, &1})
-        end
+        Dala.Plugin.Definition.normalize_components(
+          Module.get_attribute(__MODULE__, :plugin_components)
+        )
 
       Module.register_attribute(__MODULE__, :__dala_components_map, accumulate: false)
       Module.put_attribute(__MODULE__, :__dala_components_map, _components_map)
 
       _all_capabilities =
-        _components_map
-        |> Enum.flat_map(fn {_name, comp} -> comp.capabilities end)
-        |> Enum.concat(_capabilities_from_opts)
-        |> Enum.uniq()
+        Dala.Plugin.Definition.normalize_capabilities(_components_map, _capabilities_from_opts)
 
       Module.register_attribute(__MODULE__, :__dala_all_capabilities, accumulate: false)
       Module.put_attribute(__MODULE__, :__dala_all_capabilities, _all_capabilities)
@@ -760,25 +734,24 @@ defmodule Dala.Plugin do
       # ── Plugin info struct ────────────────────────────────────────────────
       @doc false
       def __plugin_info__ do
-        %Dala.Plugin{
+        Dala.Plugin.Definition.build(%{
           name: @__dala_plugin_name,
-          description: @__dala_description_val,
+          module: __MODULE__,
+          version: @__dala_plugin_version,
+          dala_requires: @__dala_dala_requires,
           schema_version: @plugin_schema_version,
-          plugin_version: @__dala_plugin_version,
           protocol_version: @plugin_protocol_version,
           native_api_version: @plugin_native_api_version,
+          description: @__dala_description_val,
           components: @__dala_components_map,
           permissions: @__dala_permissions_list,
           dependencies: @__dala_dependencies_list,
           platforms: @__dala_platforms_list,
           capabilities: @__dala_all_capabilities,
           events: @__dala_events_map,
-          dala_requires: @__dala_dala_requires,
-          state: nil,
-          status: :registered,
           native_modules: @__dala_native_modules_map,
           metadata: @__dala_metadata
-        }
+        })
       end
 
       # ── Behaviour implementations ─────────────────────────────────────────
