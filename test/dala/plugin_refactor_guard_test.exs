@@ -104,12 +104,12 @@ defmodule Dala.PluginRefactorGuardTest do
       assert BlockPlugin.native_modules(:ios) == [BlockPlugin.IOS]
       assert BlockPlugin.native_modules(:android) == [BlockPlugin.Android]
       assert Enum.sort(BlockPlugin.capabilities()) == Enum.sort(info.capabilities)
-      assert is_map(info.events)
+      assert info.events == %{}
     end
   end
 
   describe "registry/lifecycle/manifest/protocol (task 1.2 guard)" do
-    test "register/lookup/status/dependency/capability/platform flow" do
+    test "register/lookup/init/activate flow" do
       :ok = Registry.register(BasePlugin)
       :ok = Registry.register(DepPlugin)
 
@@ -125,6 +125,15 @@ defmodule Dala.PluginRefactorGuardTest do
       assert :ok = Lifecycle.activate(BasePlugin)
       assert :ok = Lifecycle.activate(DepPlugin)
       assert Registry.get_status(DepPlugin) == :active
+    end
+
+    test "dependency/capability/platform/cleanup flow" do
+      :ok = Registry.register(BasePlugin)
+      :ok = Registry.register(DepPlugin)
+      assert {:ok, nil} = Lifecycle.init(BasePlugin)
+      assert {:ok, nil} = Lifecycle.init(DepPlugin)
+      assert :ok = Lifecycle.activate(BasePlugin)
+      assert :ok = Lifecycle.activate(DepPlugin)
 
       assert Lifecycle.supports_platform?(DepPlugin, :ios)
       refute Lifecycle.supports_platform?(DepPlugin, :android)
@@ -151,7 +160,7 @@ defmodule Dala.PluginRefactorGuardTest do
       assert :gestures in caps or "gestures" in caps
 
       schema = Protocol.generate(TopLevelPlugin.__plugin_info__())
-      assert is_map(schema)
+      assert %{plugin: TopLevelPlugin, field_map: %{"video" => _}} = schema
     end
   end
 end

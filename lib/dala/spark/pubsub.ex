@@ -62,6 +62,7 @@ defmodule Dala.Spark.Pubsub do
   use Spark.Dsl.Extension,
     sections: [@pubsub_section]
 
+  @spec get_subscriptions(term()) :: list()
   def get_subscriptions(dsl_state) do
     Spark.Dsl.Transformer.get_entities(dsl_state, [@subscription])
   end

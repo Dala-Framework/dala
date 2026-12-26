@@ -29,10 +29,8 @@ defmodule Dala.Spark.DslIntegrationTest do
 
       render_result = TestAllComponentsScreen.render(socket.assigns)
 
-      assert is_list(render_result)
-      [column_node] = render_result
+      assert [column_node] = render_result
       assert column_node.type == :column
-      assert is_list(column_node.children)
       assert length(column_node.children) == 2
 
       [text_node, row_node] = column_node.children
@@ -58,7 +56,6 @@ defmodule Dala.Spark.DslIntegrationTest do
       {:ok, socket} = TestSimpleDslScreen.mount(%{}, %{}, Dala.Socket.new(TestSimpleDslScreen))
 
       render_result = TestSimpleDslScreen.render(socket.assigns)
-      assert is_list(render_result)
       assert length(render_result) == 1
       [text_node] = render_result
       assert text_node.type == :text
@@ -91,8 +88,7 @@ defmodule Dala.Spark.DslIntegrationTest do
       assert socket.assigns.count == 0
 
       render_result = TestRefScreen.render(socket.assigns)
-      assert is_list(render_result)
-      [column_node | _] = render_result
+      assert [column_node | _] = render_result
       assert column_node.type == :column
 
       [text_node | _] = column_node.children
@@ -118,7 +114,7 @@ defmodule Dala.Spark.DslIntegrationTest do
       # need the attributes section. This test uses a simple screen without
       # explicit attributes, so we just verify the screen renders.
       render_result = TestAttrScreen.render(socket.assigns)
-      assert is_list(render_result)
+      assert [%{type: :text, props: %{text: "Hello"}}] = render_result
     end
 
     test "all leaf components compile" do
@@ -214,8 +210,7 @@ defmodule Dala.Spark.DslIntegrationTest do
         TestConditionalScreen.mount(%{}, %{}, Dala.Socket.new(TestConditionalScreen))
 
       render_result = TestConditionalScreen.render(socket.assigns)
-      assert is_list(render_result)
-      [column_node] = render_result
+      assert [column_node] = render_result
       assert column_node.type == :column
       # The conditional node should be present in children
       [conditional_node] = column_node.children
@@ -244,8 +239,7 @@ defmodule Dala.Spark.DslIntegrationTest do
 
       {:ok, socket} = TestUnlessScreen.mount(%{}, %{}, Dala.Socket.new(TestUnlessScreen))
       render_result = TestUnlessScreen.render(socket.assigns)
-      assert is_list(render_result)
-      [column_node] = render_result
+      assert [column_node] = render_result
       [conditional_node] = column_node.children
       assert conditional_node.type == :conditional
       # `unless c do X end` desugars to a conditional whose body is the ELSE
@@ -273,8 +267,7 @@ defmodule Dala.Spark.DslIntegrationTest do
 
       {:ok, socket} = TestVariantScreen.mount(%{}, %{}, Dala.Socket.new(TestVariantScreen))
       render_result = TestVariantScreen.render(socket.assigns)
-      assert is_list(render_result)
-      [column_node] = render_result
+      assert [column_node] = render_result
       [heading_node, body_node, caption_node] = column_node.children
       # DSL passes variant through as a prop; variant defaults are applied
       # at the Widgets.text/1 level, not in the DSL render path
@@ -310,8 +303,7 @@ defmodule Dala.Spark.DslIntegrationTest do
         TestNewComponentsScreen.mount(%{}, %{}, Dala.Socket.new(TestNewComponentsScreen))
 
       render_result = TestNewComponentsScreen.render(socket.assigns)
-      assert is_list(render_result)
-      [column_node] = render_result
+      assert [column_node] = render_result
 
       [skeleton_node, empty_state_node, avatar_node, stepper_node, grid_node] =
         column_node.children

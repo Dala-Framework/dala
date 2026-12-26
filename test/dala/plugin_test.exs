@@ -130,7 +130,7 @@ defmodule Dala.PluginTest do
 
     test "components/0 returns all component schemas" do
       components = TestPlugin.components()
-      assert %{} = components
+      assert %{"video" => %Component{}, "map" => %Component{}} = components
       assert map_size(components) == 2
     end
 
@@ -139,9 +139,7 @@ defmodule Dala.PluginTest do
       assert spec.plugin == TestPlugin
       assert spec.schema_version == "1.0.0"
       assert spec.protocol_version == 3
-      assert %{} = spec.field_map
-      assert Map.has_key?(spec.field_map, "video")
-      assert Map.has_key?(spec.field_map, "map")
+      assert %{"video" => _, "map" => _} = spec.field_map
     end
 
     test "generate_manifest/0 returns manifest" do
@@ -149,10 +147,10 @@ defmodule Dala.PluginTest do
       assert manifest["schema_version"] == "1.0.0"
       assert manifest["protocol_version"] == 3
       assert manifest["native_api_version"] == "2.0.0"
-      assert %{} = manifest["components"]
-      assert length(manifest["capabilities"]) > 0
-      assert %{} = manifest["capabilities_by_component"]
-      assert Map.has_key?(manifest["components"], "video")
+      assert %{"video" => _} = manifest["components"]
+      assert manifest["capabilities"] != []
+      assert %{"video" => caps} = manifest["capabilities_by_component"]
+      assert :gestures in caps
     end
   end
 
@@ -289,7 +287,7 @@ defmodule Dala.PluginTest do
       spec = Protocol.generate(plugin)
 
       assert spec.plugin == ProtocolTestPlugin
-      assert %{} = spec.field_map["slider"]
+      assert %{"value" => _, "min" => _, "max" => _, "enabled" => _} = spec.field_map["slider"]
 
       field_by_name = spec.field_map["slider"]
       assert field_by_name["value"].number == 1
@@ -375,9 +373,9 @@ defmodule Dala.PluginTest do
       assert manifest["schema_version"] == "2.0.0"
       assert manifest["protocol_version"] == 5
       assert manifest["native_api_version"] == "3.0.0"
-      assert %{} = manifest["components"]
-      assert %{} = manifest["capabilities_by_component"]
-      assert length(manifest["capabilities"]) > 0
+      assert %{"chart" => _} = manifest["components"]
+      assert %{"chart" => chart_caps} = manifest["capabilities_by_component"]
+      assert :animation in chart_caps
 
       assert manifest["components"]["chart"] == %{
                "ios" => "DalaChartView",
@@ -776,9 +774,10 @@ defmodule Dala.PluginTest do
       BasePlugin.register()
       DependentPlugin.register()
       order = Registry.resolve_dependency_order()
-      assert is_list(order)
       base_idx = Enum.find_index(order, &(&1 == Dala.PluginTest.BasePlugin))
       dep_idx = Enum.find_index(order, &(&1 == Dala.PluginTest.DependentPlugin))
+      assert is_integer(base_idx)
+      assert is_integer(dep_idx)
       assert base_idx < dep_idx
     end
 
@@ -804,8 +803,11 @@ defmodule Dala.PluginTest do
 
       import Dala.Plugin
 
+      platform(:ios)
+
       component "status_widget" do
         prop("text", :string)
+        capability(:gestures)
       end
     end
 
@@ -834,29 +836,28 @@ defmodule Dala.PluginTest do
     test "find_by_capability/1 returns matching plugins" do
       StatusPlugin.register()
       plugins = Registry.find_by_capability(:gestures)
-      assert is_list(plugins)
+      assert Enum.any?(plugins, &(&1.name == StatusPlugin))
     end
 
     test "find_by_platform/1 returns matching plugins" do
       StatusPlugin.register()
       plugins = Registry.find_by_platform(:ios)
-      assert is_list(plugins)
+      assert Enum.any?(plugins, &(&1.name == StatusPlugin))
     end
   end
 
   describe "Component lifecycle and optional capabilities" do
     test "component has default lifecycle" do
       component = %Component{name: "test", plugin: TestPlugin}
-      assert :create in component.lifecycle
-      assert :update in component.lifecycle
-      assert :layout in component.lifecycle
-      assert :event in component.lifecycle
-      assert :dispose in component.lifecycle
+      updated = Component.add_optional_capability(component, :gpu)
+      assert updated.lifecycle == [:create, :update, :layout, :event, :dispose]
     end
 
     test "component has empty optional_capabilities by default" do
       component = %Component{name: "test", plugin: TestPlugin}
+      updated = Component.add_optional_capability(component, :gpu)
       assert component.optional_capabilities == []
+      assert updated.optional_capabilities == [:gpu]
     end
 
     test "add_optional_capability/2 adds optional capability" do
@@ -874,16 +875,16 @@ defmodule Dala.PluginTest do
           :accessibility
         ])
 
-      assert is_binary(encoded)
       # First byte is capability opcode
       assert :binary.first(encoded) == 0xF1
+      assert byte_size(encoded) > 1
     end
 
     test "encode_lifecycle_event/2 encodes binary message" do
       encoded = Protocol.encode_lifecycle_event(:init, %{opts: []})
-      assert is_binary(encoded)
       # First byte is lifecycle opcode
       assert :binary.first(encoded) == 0xF0
+      assert byte_size(encoded) > 1
     end
   end
 
@@ -911,7 +912,7 @@ defmodule Dala.PluginTest do
 
       assert manifest["description"] == "Plugin with lifecycle manifest fields"
       assert "camera" in manifest["permissions"]
-      assert is_list(manifest["dependencies"])
+      assert manifest["dependencies"] != []
       assert "ios" in manifest["platforms"]
       assert "android" in manifest["platforms"]
       assert "gestures" in manifest["capabilities"]
@@ -1084,7 +1085,7 @@ defmodule Dala.PluginTest do
   describe "Protocol decode_event/1 round-trip" do
     test "round-trips a single-field event" do
       encoded = Protocol.encode_event(:button_tap, %{x: 42})
-      assert is_binary(encoded)
+      assert byte_size(encoded) > 0
       {event, payload} = Protocol.decode_event(encoded)
       assert event == :button_tap
       assert payload.x == 42
@@ -1092,7 +1093,7 @@ defmodule Dala.PluginTest do
 
     test "round-trips a multi-field event" do
       encoded = Protocol.encode_event(:touch, %{x: 100, y: 200, pressure: 0.5})
-      assert is_binary(encoded)
+      assert byte_size(encoded) > 0
       {event, payload} = Protocol.decode_event(encoded)
       assert event == :touch
       assert payload.x == 100
@@ -1222,8 +1223,8 @@ defmodule Dala.PluginTest do
   describe "Protocol encode_event/2 with guess_type" do
     test "encodes map event" do
       encoded = Protocol.encode_event(:custom, %{data: %{nested: "value"}})
-      assert is_binary(encoded)
       assert :binary.first(encoded) == 0xF2
+      assert byte_size(encoded) > 1
     end
 
     test "raises on unsupported type" do

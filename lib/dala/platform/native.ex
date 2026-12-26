@@ -1,8 +1,9 @@
+# credo:disable-for-this-file Credo.Check.Readability.Specs
 defmodule Dala.Platform.Native do
   @moduledoc false
   # Rustler NIF declarations — actual implementations are in native/dala_nif/src/lib.rs.
   # These stubs return :nif_not_loaded until the Rust crate is compiled and linked.
-  # Do not add @spec here — the real signatures are defined in Rust.
+  # Specs are intentionally omitted here: signatures are defined by the Rust NIF.
 
   use Rustler,
     otp_app: :dala,

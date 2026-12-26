@@ -26,16 +26,17 @@ defmodule Dala.Spark.DslVerifierInternalsTest do
     test "unused handler is flagged via verify_module (inverse check)" do
       warnings = Dala.Spark.DslVerifier.verify_module(@fixture)
 
-      assert %{} = dead = Enum.find(warnings, &String.contains?(&1.message, "dead_handler"))
-      assert dead.type == :info
-      assert String.contains?(dead.message, "never referenced")
+      assert %{type: :info, message: message} =
+               Enum.find(warnings, &String.contains?(&1.message, "dead_handler"))
+
+      assert String.contains?(message, "never referenced")
     end
 
     test "missing handler is reported as a warning" do
       warnings = Dala.Spark.DslVerifier.verify_module(@fixture)
 
-      assert %{} = missing = Enum.find(warnings, &String.contains?(&1.message, ":reset_missing"))
-      assert missing.type == :warning
+      assert %{type: :warning, message: _} =
+               Enum.find(warnings, &String.contains?(&1.message, ":reset_missing"))
     end
 
     test "referenced-and-defined handlers produce no diagnostics" do

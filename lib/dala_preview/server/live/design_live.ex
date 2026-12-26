@@ -1,3 +1,4 @@
+# credo:disable-for-this-file Credo.Check.Readability.Specs
 defmodule DalaPreview.Server.DesignLive do
   use Phoenix.LiveView, layout: {DalaPreview.Server.Layouts, :app}
   alias DalaPreview.Server.Design

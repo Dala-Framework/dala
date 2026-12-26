@@ -46,6 +46,7 @@ defmodule Dala.Ui.Component do
   # ── Component Definitions ──────────────────────────────────────────────────
 
   @doc false
+  @spec components() :: map()
   def components do
     %{
       # ── Leaf Components ──────────────────────────────────────────────────

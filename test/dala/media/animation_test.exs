@@ -23,7 +23,7 @@ defmodule Dala.Media.AnimationTest do
              })
 
     anims = state(pid).animations
-    assert Map.size(anims) == 1
+    assert map_size(anims) == 1
     anim = Map.get(anims, anim_id)
     # 500ms / 16ms frames → 31 frames (min 1)
     assert anim.duration_frames == div(500, 16)

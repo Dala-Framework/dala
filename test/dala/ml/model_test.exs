@@ -107,8 +107,10 @@ defmodule Dala.ML.Model.Test do
 
   describe "download/2" do
     test "validates URL is a string" do
+      _ = Dala.ML.Model.cache_dir()
+
       assert_raise FunctionClauseError, fn ->
-        Dala.ML.Model.download(123)
+        apply(Dala.ML.Model, :download, [123])
       end
     end
 

@@ -179,7 +179,7 @@ defmodule Dala.RendererPerfTest do
 
       duration = stop - start
       assert duration < 5000, "Wide tree (1000 children) took #{duration}ms"
-      assert is_binary(binary)
+      assert is_binary(binary) and byte_size(binary) > 0
     end
 
     test "mixed component tree performance" do
@@ -211,7 +211,7 @@ defmodule Dala.RendererPerfTest do
 
       duration = stop - start
       assert duration < 5000, "Mixed tree (500 nodes) took #{duration}ms"
-      assert is_binary(binary)
+      assert is_binary(binary) and byte_size(binary) > 0
     end
 
     test "render with large text content" do

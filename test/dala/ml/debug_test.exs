@@ -204,8 +204,8 @@ defmodule Dala.ML.Debug.Test do
 
     test "platform is a valid status map" do
       info = Dala.ML.Debug.environment_info()
-      assert %{} = info.platform
-      assert Map.has_key?(info.platform, :platform)
+      assert %{platform: platform} = info.platform
+      assert platform in [:ios_device, :ios_simulator, :android, :other]
       assert info.platform.platform in [:ios_device, :ios_simulator, :android, :other]
     end
   end

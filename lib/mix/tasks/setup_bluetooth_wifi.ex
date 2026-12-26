@@ -154,11 +154,7 @@ defmodule Mix.Tasks.Dala.SetupBluetoothWifi do
   defp check_ios_prerequisites(color?) do
     ios_dir = "ios"
 
-    unless File.dir?(ios_dir) do
-      warning(color?, "  ⚠ No ios/ directory found")
-      print_ios_manual_instructions(color?)
-      {:error, "iOS directory not found"}
-    else
+    if File.dir?(ios_dir) do
       # Check for Xcode project
       xcode_projects =
         Path.wildcard("#{ios_dir}/**/*.xcodeproj") ++
@@ -171,6 +167,10 @@ defmodule Mix.Tasks.Dala.SetupBluetoothWifi do
       else
         :ok
       end
+    else
+      warning(color?, "  ⚠ No ios/ directory found")
+      print_ios_manual_instructions(color?)
+      {:error, "iOS directory not found"}
     end
   end
 
@@ -217,11 +217,7 @@ defmodule Mix.Tasks.Dala.SetupBluetoothWifi do
   defp check_android_prerequisites(color?) do
     android_dir = "android"
 
-    unless File.dir?(android_dir) do
-      warning(color?, "  ⚠ No android/ directory found")
-      print_android_manual_instructions(color?)
-      {:error, "Android directory not found"}
-    else
+    if File.dir?(android_dir) do
       # Check for AndroidManifest.xml
       manifests = Path.wildcard("#{android_dir}/**/AndroidManifest.xml")
 
@@ -232,6 +228,10 @@ defmodule Mix.Tasks.Dala.SetupBluetoothWifi do
       else
         :ok
       end
+    else
+      warning(color?, "  ⚠ No android/ directory found")
+      print_android_manual_instructions(color?)
+      {:error, "Android directory not found"}
     end
   end
 

@@ -24,7 +24,7 @@ defmodule Dala.Screen do
 
   @doc """
   Start a screen as the root UI screen. Calls mount, renders the component tree
-  via `Dala.Ui.Renderer`, and calls `set_root_binary` on the resulting view.
+  via `Dala.Renderer`, and calls `set_root_binary` on the resulting view.
 
   This is the main entry point for production use. `start_link/3` is for tests
   (no NIF calls).

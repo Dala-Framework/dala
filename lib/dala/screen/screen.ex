@@ -117,7 +117,7 @@ defmodule Dala.Screen.Screen do
   # ── Navigation ────────────────────────────────────────────────────────────
   @doc """
   Start a screen as the root UI screen. Calls mount, renders the component tree
-  via `Dala.Ui.Renderer`, and sends the binary tree to the native side.
+  via `Dala.Renderer`, and sends the binary tree to the native side.
 
   This is the main entry point for production use. `start_link/3` is for tests
   (no NIF calls).
@@ -622,50 +622,52 @@ defmodule Dala.Screen.Screen do
   # ── Render pipeline ───────────────────────────────────────────────────────
 
   defp do_render(module, socket, transition \\ :none) do
-    platform = socket.__dala__.platform
-    list_renderers = Map.get(socket.__dala__, :list_renderers, %{})
     socket = ensure_safe_area(socket)
 
-    # Skip render if nothing changed (except for navigation)
-    changed = socket.__dala__.changed
-    has_changes = MapSet.size(changed) > 0
-    is_navigation = transition != :none
-
-    if has_changes or is_navigation do
-      {tree, active_component_keys} =
-        module.render(socket.assigns)
-        |> Dala.Ui.List.expand(list_renderers, self(), socket.assigns)
-        |> Dala.Ui.NativeView.expand(self(), platform)
-
-      Dala.Ui.NativeView.Registry.reconcile(self(), active_component_keys)
-
-      # Get previous tree from socket metadata
-      old_tree = Dala.Socket.get_dala(socket, :last_tree)
-
-      # Use patch-based rendering — pass the map tree directly to avoid
-      # the intermediate Dala.Node struct allocation. The diff engine
-      # handles both maps and structs.
-      {:ok, _patches} =
-        Dala.Renderer.render_patches(
-          old_tree,
-          tree,
-          platform,
-          Dala.Platform.Native,
-          transition
-        )
-
-      # Store the new tree for next diff — convert to Node only once,
-      # after we know the render succeeded.
-      new_node = Dala.Node.from_map(tree, "root")
-      socket = Dala.Socket.put_dala(socket, :last_tree, new_node)
-      socket = Dala.Socket.clear_changed(socket)
-      Dala.Socket.put_root_view(socket, :rendered)
+    if render_needed?(socket, transition) do
+      render_patch_cycle(module, socket, transition)
     else
-      # Nothing changed, keep existing UI but still clear the changed set
-      # so the next render doesn't incorrectly think something changed
-      socket = Dala.Socket.clear_changed(socket)
-      socket
+      # Nothing changed: keep existing UI but clear changed so stale keys don't leak.
+      Dala.Socket.clear_changed(socket)
     end
+  end
+
+  # Renders when assigns changed or when navigation/hot-reload forces a frame.
+  defp render_needed?(socket, transition) do
+    navigation_forced? = transition != :none
+    assigns_changed? = MapSet.size(socket.__dala__.changed) > 0
+    assigns_changed? or navigation_forced?
+  end
+
+  # Full render cycle using diff/patch dispatch (falls back inside renderer when needed).
+  defp render_patch_cycle(module, socket, transition) do
+    platform = socket.__dala__.platform
+    list_renderers = Map.get(socket.__dala__, :list_renderers, %{})
+
+    {tree, active_component_keys} =
+      module.render(socket.assigns)
+      |> Dala.Ui.List.expand(list_renderers, self(), socket.assigns)
+      |> Dala.Ui.NativeView.expand(self(), platform)
+
+    Dala.Ui.NativeView.Registry.reconcile(self(), active_component_keys)
+
+    old_tree = Dala.Socket.get_dala(socket, :last_tree)
+
+    {:ok, _patches} =
+      Dala.Renderer.render_patches(
+        old_tree,
+        tree,
+        platform,
+        Dala.Platform.Native,
+        transition
+      )
+
+    new_node = Dala.Node.from_map(tree, "root")
+
+    socket
+    |> Dala.Socket.put_dala(:last_tree, new_node)
+    |> Dala.Socket.clear_changed()
+    |> Dala.Socket.put_root_view(:rendered)
   end
 
   @doc """

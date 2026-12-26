@@ -65,8 +65,7 @@ defmodule Dala.Ui.WidgetsRefactorGuardTest do
 
     test "variant presets and accessibility/gesture props pass through" do
       presets = W.variant_presets()
-      assert is_map(presets)
-      assert Map.has_key?(presets, :heading)
+      assert %{heading: _} = presets
 
       node =
         W.column(

@@ -34,6 +34,7 @@ defmodule Dala.Ui.GpuCanvas do
   # use Dala.Ui.Widgets
 
   @doc false
+  @spec props() :: keyword()
   def props do
     [
       width: [type: :integer, default: 256],

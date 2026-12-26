@@ -5,6 +5,7 @@ defmodule Dala.Ui.NativeView.Server do
   # screen gets its own process. Started unlinked (isolated from the screen).
 
   use GenServer
+  require Logger
 
   @doc "Start a component process (not linked to the caller)."
   @spec start(keyword()) :: {:ok, pid()} | {:error, term()}
@@ -125,8 +126,6 @@ defmodule Dala.Ui.NativeView.Server do
         {:noreply, %{state | socket: new_socket, props: new_props}}
 
       {:error, reason} ->
-        require Logger
-
         Logger.warning(
           "Dala.Ui.NativeView.Server: update failed for #{inspect(module)}: #{inspect(reason)}"
         )

@@ -92,7 +92,7 @@ defmodule Dala.Ui.List do
   @doc """
   Walk a render tree and expand all `type: :list` nodes into `lazy_list` nodes.
 
-  Called internally by `Dala.Screen` before passing the tree to `Dala.Ui.Renderer`.
+  Called internally by `Dala.Screen` before passing the tree to `Dala.Renderer`.
   Accepts a single node or the list of root nodes that `render/1` returns.
   `renderers` is the `list_renderers` map from `socket.__dala__`. `pid` is the
   screen process (used as the tap target for row-select events).

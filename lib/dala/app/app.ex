@@ -86,7 +86,7 @@ defmodule Dala.App.App do
         Dala.Platform.NativeLogger.install()
 
         # Compile theme from options passed to `use Dala.App, theme: [...]`
-        # and store it so Dala.Ui.Renderer picks it up on every render.
+        # and store it so Dala.Renderer picks it up on every render.
         # Always called — even with [] this seeds the default theme explicitly.
         Dala.Theme.Theme.set(unquote(theme_opts))
 

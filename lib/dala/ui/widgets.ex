@@ -2,7 +2,7 @@ defmodule Dala.Ui.Widgets do
   @moduledoc """
   UI component constructors for the Dala framework.
 
-  Each function returns a node map compatible with `Dala.Ui.Renderer`. These can
+  Each function returns a node map compatible with `Dala.Renderer`. These can
   be used directly or mixed freely — they produce the same map format.
 
       # Native map literal
@@ -11,7 +11,7 @@ defmodule Dala.Ui.Widgets do
       # Component function (keyword list or map)
       Dala.Ui.Widgets.text(text: "Hello")
 
-  Both forms produce identical output and are accepted by `Dala.Ui.Renderer`.
+  Both forms produce identical output and are accepted by `Dala.Renderer`.
 
   Component metadata source of truth is `Dala.Ui.Component` (names/props/defaults/categories).
   Shared constructor prop groups/helpers live in `Dala.Ui.Widgets.Helpers`.

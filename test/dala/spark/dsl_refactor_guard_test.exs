@@ -1,6 +1,8 @@
 defmodule Dala.Spark.DslRefactorGuardTest do
   use ExUnit.Case, async: true
 
+  alias Dala.Spark.DslVerifier
+
   defp drain_mailbox do
     receive do
       _ -> drain_mailbox()
@@ -102,8 +104,6 @@ defmodule Dala.Spark.DslRefactorGuardTest do
   end
 
   describe "verifier diagnostics (task 1.2 guard)" do
-    alias Dala.Spark.DslVerifier
-
     test "unknown component is reported" do
       entities = [%{type: :unknown_component, name: :colum, props: %{}, children: [], line: 3}]
       warnings = DslVerifier.verify_from_raw(GuardUnknown, entities, [], [])

@@ -8,12 +8,6 @@ defmodule Dala.ML.ONNX.Test do
 
   use ExUnit.Case, async: true
 
-  describe "module loading" do
-    test "ONNX module is available" do
-      assert Code.ensure_loaded?(Dala.ML.ONNX) == true
-    end
-  end
-
   describe "available?/0" do
     test "returns true or false" do
       result = Dala.ML.ONNX.available?()
@@ -46,12 +40,13 @@ defmodule Dala.ML.ONNX.Test do
     end
 
     test "validates argument type" do
+      _ = Dala.ML.ONNX.available?()
       assert_raise FunctionClauseError, fn ->
-        Dala.ML.ONNX.create_session(123)
+        apply(Dala.ML.ONNX, :create_session, [123])
       end
 
       assert_raise FunctionClauseError, fn ->
-        Dala.ML.ONNX.create_session(:atom)
+        apply(Dala.ML.ONNX, :create_session, [:atom])
       end
     end
   end
@@ -66,8 +61,9 @@ defmodule Dala.ML.ONNX.Test do
     end
 
     test "validates argument type" do
+      _ = Dala.ML.ONNX.available?()
       assert_raise FunctionClauseError, fn ->
-        Dala.ML.ONNX.destroy_session("not_an_integer")
+        apply(Dala.ML.ONNX, :destroy_session, ["not_an_integer"])
       end
     end
 
@@ -95,12 +91,13 @@ defmodule Dala.ML.ONNX.Test do
     end
 
     test "validates argument types" do
+      _ = Dala.ML.ONNX.available?()
       assert_raise FunctionClauseError, fn ->
-        Dala.ML.ONNX.run("not_integer", <<1>>)
+        apply(Dala.ML.ONNX, :run, ["not_integer", <<1>>])
       end
 
       assert_raise FunctionClauseError, fn ->
-        Dala.ML.ONNX.run(1, :not_binary)
+        apply(Dala.ML.ONNX, :run, [1, :not_binary])
       end
     end
   end
@@ -112,8 +109,9 @@ defmodule Dala.ML.ONNX.Test do
     end
 
     test "validates argument type" do
+      _ = Dala.ML.ONNX.available?()
       assert_raise FunctionClauseError, fn ->
-        Dala.ML.ONNX.load_model_from_file(123)
+        apply(Dala.ML.ONNX, :load_model_from_file, [123])
       end
     end
   end

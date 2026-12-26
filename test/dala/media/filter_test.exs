@@ -31,8 +31,7 @@ defmodule Dala.Media.FilterTest do
     test "returns shader source for every filter type" do
       for type <- [:blur, :sharpen, :lut, :beauty, :denoise, :edge_detect] do
         source = Filter.shader_source(type)
-        assert is_binary(source)
-        refute source == ""
+        assert byte_size(source) > 0
       end
     end
   end

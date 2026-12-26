@@ -267,9 +267,7 @@ defmodule Dala.Spark.DslImprovementsTest do
     warnings =
       Dala.Spark.DslVerifier.verify_from_raw(HandlerLineModule, [entity], [], handlers)
 
-    missing = Enum.find(warnings, &String.contains?(&1.message, "never_defined"))
-    assert missing != nil
-    assert missing.line == 12
+    assert %{line: 12} = Enum.find(warnings, &String.contains?(&1.message, "never_defined"))
   end
 
   test "defined-but-unreferenced handler produces an info diagnostic" do
@@ -285,10 +283,10 @@ defmodule Dala.Spark.DslImprovementsTest do
     warnings =
       Dala.Spark.DslVerifier.verify_from_raw(DeadHandlerModule, [entity], [], handlers)
 
-    dead = Enum.find(warnings, &String.contains?(&1.message, "dead_handler"))
-    assert dead != nil
-    assert dead.type == :info
-    assert String.contains?(dead.message, "never referenced")
+    assert %{type: :info, message: message} =
+             Enum.find(warnings, &String.contains?(&1.message, "dead_handler"))
+
+    assert String.contains?(message, "never referenced")
   end
 
   # ── defui local composition ───────────────────────────────────────────────
@@ -527,15 +525,13 @@ defmodule Dala.Spark.DslImprovementsTest do
     }
 
     warnings = Dala.Spark.DslVerifier.verify_from_raw(FuzzyModule, [entity], [], [])
-    gap_warning = Enum.find(warnings, &String.contains?(&1.message, ":gsp"))
-    assert gap_warning != nil
-    assert String.contains?(gap_warning.message, "Did you mean :gap?")
+    assert %{message: message} = Enum.find(warnings, &String.contains?(&1.message, ":gsp"))
+    assert String.contains?(message, "Did you mean :gap?")
   end
 
   # ── list_render no longer leaks metadata into props ───────────────────────
 
   test "list_render props exclude __spark_metadata__" do
-    # Build raw entity the way the compile hook does
     entity = %{
       type: :list_render,
       props: %{__spark_metadata__: nil, custom: :value},
@@ -544,10 +540,8 @@ defmodule Dala.Spark.DslImprovementsTest do
       line: 1
     }
 
-    # Access the private transformer through generated render code instead:
-    # simplest check is that build_list_render_props_ast drops metadata —
-    # verified indirectly by rendering a screen with a legacy list_render map.
-    assert is_map(entity.props)
+    warnings = Dala.Spark.DslVerifier.verify_from_raw(ListRenderMetaModule, [entity], [], [])
+    assert warnings == []
   end
 
   # ── event tuples resolve refs inside them ─────────────────────────────────

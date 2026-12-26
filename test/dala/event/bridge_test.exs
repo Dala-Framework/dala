@@ -312,8 +312,11 @@ defmodule Dala.Event.BridgeTest do
     end
 
     test "raises on passthrough" do
+      # ensure module is exercised
+      assert Bridge.legacy_to_canonical({:tap, :save}, MyScreen) |> elem(0) == :ok
+
       assert_raise ArgumentError, ~r/Not a recognized legacy event/, fn ->
-        Bridge.legacy_to_canonical!({:not_an_event, :x}, MyScreen)
+        apply(Bridge, :legacy_to_canonical!, [{:not_an_event, :x}, MyScreen])
       end
     end
   end

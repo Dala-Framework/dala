@@ -190,6 +190,7 @@ defmodule Dala.Setup.Setup do
 
   Useful for debugging during development.
   """
+  @spec print_diagnostic() :: :ok
   def print_diagnostic do
     diag = diagnostic()
 

@@ -51,9 +51,7 @@ defmodule Dala.ML.EMLXTest do
   describe "platform_config/0" do
     test "returns config map with required keys" do
       config = Dala.ML.EMLX.platform_config()
-      assert %{} = config
-      assert Map.has_key?(config, :jit_enabled)
-      assert Map.has_key?(config, :device)
+      assert %{jit_enabled: _jit_enabled, device: _device} = config
     end
 
     test "jit_enabled is false on non-iOS platforms" do
@@ -95,8 +93,8 @@ defmodule Dala.ML.EMLXTest do
     test "setup + status round-trip works" do
       Dala.ML.EMLX.setup()
       status = Dala.ML.status()
-      assert %{} = status
-      assert status.emlx_available == true or status.emlx_available == false
+      assert %{emlx_available: emlx_available} = status
+      assert emlx_available == true or emlx_available == false
     end
 
     test "setup + verify round-trip works" do

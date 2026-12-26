@@ -28,7 +28,7 @@ defmodule Dala.ML.ConfigHelperTest do
     assert net.output_classes == 1000
     assert yolo.name == "yolo_nano_quantized"
     assert yolo.input_size == {416, 416, 3}
-    assert is_binary(note) and byte_size(note) > 0
+    assert byte_size(note) > 0
   end
 
   test "recommended_config/0 disables JIT and selects the EMLX backend" do

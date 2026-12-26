@@ -313,4 +313,154 @@ defmodule Dala.RendererTest do
       assert node_count == 1
     end
   end
+
+  describe "encode helpers (v3)" do
+    test "encode_frame/1 wraps patches with v3 header and frame markers" do
+      patch = {:remove, "node-1"}
+      binary = Renderer.encode_frame([patch])
+
+      <<0xDA::8, 0xA1::8, version::little-16, patch_count::little-16, 0x00::8, rest::binary>> =
+        binary
+
+      assert version == 3
+      assert patch_count == 1
+      # ends with FRAME_END
+      assert :binary.last(rest) == 0xFF
+    end
+
+    test "encode_set_text/2 encodes opcode, hashed id, and utf8 payload" do
+      binary = Renderer.encode_set_text("title", "Hello")
+      <<0x06::8, id::little-64, len::little-16, text::binary-size(len)>> = binary
+      assert id == Dala.Node.stable_id("title")
+      assert text == "Hello"
+    end
+
+    test "encode_register_string/2 encodes opcode, string id, and payload" do
+      binary = Renderer.encode_register_string(42, "hello")
+      <<0x05::8, string_id::little-16, len::little-16, text::binary-size(len)>> = binary
+      assert string_id == 42
+      assert text == "hello"
+    end
+
+    test "encode_event/4 encodes opcode and event envelope" do
+      payload = "{\"x\":1}"
+      binary = Renderer.encode_event("btn", 7, 99, payload)
+
+      <<0x08::8, target_id::little-64, event_type::8, timestamp::little-64, len::little-16,
+        body::binary-size(len)>> = binary
+
+      assert target_id == Dala.Node.stable_id("btn")
+      assert event_type == 7
+      assert timestamp == 99
+      assert body == payload
+    end
+
+    test "encode_patch_node/3 encodes opcode, id, mask, and changed text field" do
+      binary = Renderer.encode_patch_node("n1", 0x0001, %{text: "Updated"})
+
+      <<0x04::8, id::little-64, mask::little-16, 1::8, len::little-16, text::binary-size(len)>> =
+        binary
+
+      assert id == Dala.Node.stable_id("n1")
+      assert mask == 0x0001
+      assert text == "Updated"
+    end
+
+    test "encode_frame/1 encodes update_props patch" do
+      node = Dala.Node.from_map(%{type: :text, props: %{text: "Hi"}, children: []}, "n1")
+      binary = Renderer.encode_frame([{:update_props, node.id, %{text: "Yo"}}])
+
+      <<0xDA::8, 0xA1::8, 3::little-16, 1::little-16, 0x00::8, 0x03::8, id::little-64,
+        _rest::binary>> = binary
+
+      assert id == Dala.Node.stable_id(node.id)
+    end
+
+    test "encode_frame/1 encodes insert patch with node payload" do
+      node = Dala.Node.from_map(%{type: :text, props: %{text: "Hi"}, children: []}, "child")
+      binary = Renderer.encode_frame([{:insert, "root", 0, node}])
+
+      <<0xDA::8, 0xA1::8, 3::little-16, 1::little-16, 0x00::8, 0x01::8, id::little-64,
+        parent::little-64, index::little-32, _type::8, _layout_hash::little-64, _rest::binary>> =
+        binary
+
+      assert id == Dala.Node.stable_id("child")
+      assert parent == Dala.Node.stable_id("root")
+      assert index == 0
+    end
+  end
+
+  describe "token/default resolution paths" do
+    test "colors/0 exposes semantic and base palette entries" do
+      colors = Renderer.colors()
+      assert colors.primary == 0xFF2196F3
+      assert colors.surface == 0xFFFFFFFF
+      assert colors.on_surface == 0xFF212121
+      assert colors.error == 0xFFF44336
+      assert colors.blue_500 == 0xFF2196F3
+      assert colors.gray_900 == 0xFF212121
+      assert colors.transparent == 0x00000000
+    end
+
+    test "text_sizes/0 exposes the expected scale" do
+      sizes = Renderer.text_sizes()
+      assert sizes.xs == 12.0
+      assert sizes.sm == 14.0
+      assert sizes.base == 16.0
+      assert sizes.lg == 18.0
+      assert sizes.xl == 20.0
+      assert sizes[:"2xl"] == 24.0
+      assert sizes[:"3xl"] == 30.0
+    end
+
+    test "resolve_prop/2 evaluates 1-arity functions and passes through values" do
+      assert Renderer.resolve_prop(fn %{n: n} -> n + 1 end, %{n: 1}) == 2
+      assert Renderer.resolve_prop("hello", %{n: 1}) == "hello"
+      assert Renderer.resolve_prop(42, %{}) == 42
+    end
+
+    test "theme default maps resolve semantic tokens and scaled spacing/radius" do
+      theme = Dala.Theme.Theme.default()
+      color_map = Dala.Theme.Theme.color_map(theme)
+      spacing_map = Dala.Theme.Theme.spacing_map(theme)
+      radius_map = Dala.Theme.Theme.radius_map(theme)
+
+      assert color_map.primary == :blue_500
+      assert color_map.on_primary == :white
+      assert color_map.surface == :gray_800
+      assert color_map.on_surface == :gray_100
+      assert color_map.error == :red_500
+
+      assert spacing_map.space_xs == 4
+      assert spacing_map.space_sm == 8
+      assert spacing_map.space_md == 16
+      assert spacing_map.space_lg == 24
+      assert spacing_map.space_xl == 32
+
+      assert radius_map.radius_sm == 6
+      assert radius_map.radius_md == 10
+      assert radius_map.radius_lg == 16
+      assert radius_map.radius_pill == 100
+    end
+
+    test "theme maps respect scale factors" do
+      theme = Dala.Theme.Theme.build(type_scale: 1.5, space_scale: 2.0)
+      spacing_map = Dala.Theme.Theme.spacing_map(theme)
+      line_heights = Dala.Theme.Theme.line_height_map(theme)
+
+      assert spacing_map.space_sm == 16
+      assert spacing_map.space_md == 32
+      assert line_heights.line_height_tight == 1.25
+      assert line_heights.line_height_normal == 1.5
+      assert line_heights.line_height_relaxed == 1.75
+    end
+
+    test "style merge/put composes defaults with overrides" do
+      base = %Dala.Ui.Style{props: %{text_size: :xl, text_color: :white}}
+      merged = Dala.Ui.Style.merge(base, %Dala.Ui.Style{props: %{text_color: :black, padding: 8}})
+
+      assert merged.props == %{text_size: :xl, text_color: :black, padding: 8}
+      assert Dala.Ui.Style.put(base, :padding, 16).props.padding == 16
+    end
+  end
 end

@@ -87,7 +87,7 @@ defmodule Dala.Spark.Transformers.Render.Values do
     do:
       quote(
         do:
-          Dala.Ui.Renderer.resolve_prop(
+          Dala.Renderer.resolve_prop(
             unquote(Macro.escape(value)),
             unquote(Macro.var(:assigns, nil))
           )
@@ -100,8 +100,7 @@ defmodule Dala.Spark.Transformers.Render.Values do
       do: quote(do: Map.get(unquote({var, [], nil}), unquote(field)))
 
   def build_value_ast({:fn, _, _} = fn_ast, _key),
-    do:
-      quote(do: Dala.Ui.Renderer.resolve_prop(unquote(fn_ast), unquote(Macro.var(:assigns, nil))))
+    do: quote(do: Dala.Renderer.resolve_prop(unquote(fn_ast), unquote(Macro.var(:assigns, nil))))
 
   def build_value_ast({a, b}, _key) do
     quote do: {unquote(build_value_ast(a, nil)), unquote(build_value_ast(b, nil))}

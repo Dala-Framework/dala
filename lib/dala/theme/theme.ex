@@ -212,7 +212,7 @@ defmodule Dala.Theme.Theme do
     _ -> :light
   end
 
-  # ── Token maps (used by Dala.Ui.Renderer) ─────────────────────────────────────
+  # ── Token maps (used by Dala.Renderer) ───────────────────────────────────────
 
   @doc false
   @spec color_map(t()) :: %{atom() => color_value()}

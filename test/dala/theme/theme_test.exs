@@ -16,7 +16,7 @@ defmodule Dala.ThemeTest do
   describe "resolve/1" do
     test "resolves color tokens to values" do
       primary = Dala.Theme.resolve(:primary)
-      assert primary != nil
+      assert primary == Dala.Theme.default().primary
     end
 
     test "resolves spacing tokens to pixel values" do
@@ -74,9 +74,9 @@ defmodule Dala.ThemeTest do
   end
 
   describe "prefers_reduced_motion/0" do
-    test "returns a boolean" do
+    test "returns false on host when NIF is unavailable" do
       result = Dala.Theme.prefers_reduced_motion()
-      assert is_boolean(result)
+      assert result == false
     end
   end
 
@@ -150,9 +150,9 @@ defmodule Dala.ThemeTest do
         theme = mod.theme()
         assert %Theme{} = theme
         # primary may be an ARGB integer or a named palette token (:lime_400)
-        assert theme.primary != nil
-        assert theme.background != nil
-        assert theme.on_background != nil
+        assert theme.primary == mod.theme().primary
+        assert theme.background == mod.theme().background
+        assert theme.on_background == mod.theme().on_background
       end
     end
 

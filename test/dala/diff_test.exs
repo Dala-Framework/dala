@@ -338,8 +338,10 @@ defmodule Dala.DiffTest do
 
   describe "Dala.Node.from_map/2 edge cases" do
     test "raises on map without :type key" do
+      assert %Dala.Node{type: :text} = Dala.Node.from_map(%{type: :text, props: %{}}, "root")
+
       assert_raise FunctionClauseError, fn ->
-        Dala.Node.from_map(%{props: %{}}, "root")
+        apply(Dala.Node, :from_map, [%{props: %{}}, "root"])
       end
     end
 

@@ -70,8 +70,10 @@ defmodule Dala.Ui.ListTest do
     end
 
     test "missing :id raises" do
+      assert Dala.Ui.List.expand([], %{}, self(), %{}) == []
+
       assert_raise KeyError, fn ->
-        Dala.Ui.List.expand(%{type: :list, props: %{}, children: []}, %{}, self(), %{})
+        apply(Dala.Ui.List, :expand, [%{type: :list, props: %{}, children: []}, %{}, self(), %{}])
       end
     end
 

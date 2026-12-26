@@ -16,8 +16,7 @@ defmodule Dala.ML.Training.Test do
       assert File.exists?(path)
 
       {:ok, loaded} = Dala.ML.Training.load_params(path)
-      assert %{} = loaded
-      assert Map.has_key?(loaded, :weight)
+      assert %{weight: _weight} = loaded
 
       # Clean up
       File.rm(path)
@@ -131,7 +130,7 @@ defmodule Dala.ML.Training.Test do
           params,
           {data, labels},
           epochs: 1,
-          optimizer: &Polaris.Optimizers.sgd(&1, lr: 0.01)
+          optimizer: fn params -> apply(Polaris.Optimizers, :sgd, [params, [lr: 0.01]]) end
         )
 
       assert match?({:ok, _}, result) or match?({:error, _}, result)

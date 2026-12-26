@@ -8,12 +8,6 @@ defmodule Dala.ML.CoreML.Test do
 
   use ExUnit.Case, async: true
 
-  describe "module loading" do
-    test "CoreML module is available" do
-      assert Code.ensure_loaded?(Dala.ML.CoreML) == true
-    end
-  end
-
   describe "load_model/2" do
     test "returns error for non-existent file" do
       result = Dala.ML.CoreML.load_model("/non/existent/path.mlmodel", "test_model")
@@ -22,32 +16,35 @@ defmodule Dala.ML.CoreML.Test do
     end
 
     test "validates path argument type" do
+      _ = Dala.ML.CoreML.loaded?("__probe__")
       assert_raise FunctionClauseError, fn ->
-        Dala.ML.CoreML.load_model(123, "test")
+        apply(Dala.ML.CoreML, :load_model, [123, "test"])
       end
     end
 
     test "validates identifier argument type" do
+      _ = Dala.ML.CoreML.loaded?("__probe__")
       assert_raise FunctionClauseError, fn ->
-        Dala.ML.CoreML.load_model("path.mlmodel", 123)
+        apply(Dala.ML.CoreML, :load_model, ["path.mlmodel", 123])
       end
     end
 
     test "accepts valid binary arguments" do
       result = Dala.ML.CoreML.load_model("valid_path.mlmodel", "valid_id")
-      assert match?({:error, _}, result) or result == :not_supported
+      assert match?({:error, _}, result) or match?(:not_supported, result)
     end
   end
 
   describe "unload_model/1" do
     test "accepts binary identifier" do
       result = Dala.ML.CoreML.unload_model("some_model")
-      assert result == :ok or result == :not_supported
+      assert result == :ok or match?(:not_supported, result)
     end
 
     test "validates argument type" do
+      _ = Dala.ML.CoreML.loaded?("__probe__")
       assert_raise FunctionClauseError, fn ->
-        Dala.ML.CoreML.unload_model(123)
+        apply(Dala.ML.CoreML, :unload_model, [123])
       end
     end
   end
@@ -64,8 +61,9 @@ defmodule Dala.ML.CoreML.Test do
     end
 
     test "validates argument type" do
+      _ = Dala.ML.CoreML.loaded?("__probe__")
       assert_raise FunctionClauseError, fn ->
-        Dala.ML.CoreML.loaded?(123)
+        apply(Dala.ML.CoreML, :loaded?, [123])
       end
     end
   end
@@ -89,29 +87,32 @@ defmodule Dala.ML.CoreML.Test do
     end
 
     test "validates identifier argument type" do
+      _ = Dala.ML.CoreML.loaded?("__probe__")
       assert_raise FunctionClauseError, fn ->
-        Dala.ML.CoreML.predict(123, %{"input" => 1.0})
+        apply(Dala.ML.CoreML, :predict, [123, %{"input" => 1.0}])
       end
     end
 
     test "validates inputs argument type" do
+      _ = Dala.ML.CoreML.loaded?("__probe__")
       assert_raise FunctionClauseError, fn ->
-        Dala.ML.CoreML.predict("model", "not_a_map")
+        apply(Dala.ML.CoreML, :predict, ["model", "not_a_map"])
       end
     end
 
     test "accepts valid arguments" do
       result = Dala.ML.CoreML.predict("model_id", %{"input" => [1.0, 2.0]})
-      assert match?({:error, _}, result) or result == :not_supported
+      assert match?({:error, _}, result) or match?(:not_supported, result)
     end
   end
 
   describe "predict_with_loaded_model/2" do
     test "returns specific error for unloaded model" do
+      _ = Dala.ML.CoreML.loaded?("__probe__")
       unique = "unloaded_#{:erlang.unique_integer([:positive])}"
-      result = Dala.ML.CoreML.predict_with_loaded_model(unique, %{"input" => 1.0})
+      result = apply(Dala.ML.CoreML, :predict_with_loaded_model, [unique, %{"input" => 1.0}])
 
-      if result == :not_supported do
+      if match?(:not_supported, result) do
         :ok
       else
         assert match?({:error, "Model not loaded: " <> _}, result)
@@ -119,12 +120,13 @@ defmodule Dala.ML.CoreML.Test do
     end
 
     test "validates argument types" do
+      _ = Dala.ML.CoreML.loaded?("__probe__")
       assert_raise FunctionClauseError, fn ->
-        Dala.ML.CoreML.predict_with_loaded_model(123, %{})
+        apply(Dala.ML.CoreML, :predict_with_loaded_model, [123, %{}])
       end
 
       assert_raise FunctionClauseError, fn ->
-        Dala.ML.CoreML.predict_with_loaded_model("model", "not_a_map")
+        apply(Dala.ML.CoreML, :predict_with_loaded_model, ["model", "not_a_map"])
       end
     end
   end
@@ -136,7 +138,7 @@ defmodule Dala.ML.CoreML.Test do
       # Load (may fail on non-existent file)
       load_result = Dala.ML.CoreML.load_model("/non/existent.mlmodel", model_id)
 
-      if load_result == :not_supported do
+      if match?(:not_supported, load_result) do
         :ok
       else
         # loaded? should return a boolean

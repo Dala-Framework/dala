@@ -41,13 +41,15 @@ defmodule Dala.ML.Test do
   describe "status/0" do
     test "returns map with required keys" do
       status = Dala.ML.status()
-      assert %{} = status
-      assert Map.has_key?(status, :platform)
-      assert Map.has_key?(status, :backend)
-      assert Map.has_key?(status, :emlx_available)
-      assert Map.has_key?(status, :coreml_available)
-      assert Map.has_key?(status, :onnx_available)
-      assert Map.has_key?(status, :libraries)
+
+      assert %{
+               platform: _,
+               backend: _,
+               emlx_available: _,
+               coreml_available: _,
+               onnx_available: _,
+               libraries: _
+             } = status
     end
 
     test "platform is a known atom" do
@@ -70,12 +72,7 @@ defmodule Dala.ML.Test do
     test "libraries is a map with expected keys" do
       status = Dala.ML.status()
       libs = status.libraries
-      assert %{} = libs
-      assert Map.has_key?(libs, :nx)
-      assert Map.has_key?(libs, :scholar)
-      assert Map.has_key?(libs, :nx_signal)
-      assert Map.has_key?(libs, :axon)
-      assert Map.has_key?(libs, :emlx)
+      assert %{nx: _, scholar: _, nx_signal: _, axon: _, emlx: _} = libs
     end
 
     test "nx library is always available" do
@@ -100,8 +97,8 @@ defmodule Dala.ML.Test do
   describe "verify/0" do
     test "returns status map" do
       result = Dala.ML.verify()
-      assert %{} = result
-      assert result.status in [:ok, :error]
+      assert %{status: status} = result
+      assert status in [:ok, :error]
     end
 
     test "on success, sum is 6.0" do
