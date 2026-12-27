@@ -125,7 +125,7 @@ defmodule Dala.Media.Scene do
 
   ## Options
 
-    * `:image_id` — The GPU image ID (from `Dala.Gpu.load_image/4`)
+    * `:image_id` — The GPU image ID (from `Dala.Gpu.load_image/5`)
     * `:position` — `{x, y}` tuple (default: `{0, 0}`)
     * `:size` — `{w, h}` tuple (default: `{100, 100}`)
     * `:z_index` — Layer order (default: `0`)

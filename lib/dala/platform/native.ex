@@ -110,7 +110,7 @@ defmodule Dala.Platform.Native do
   def photos_pick(_max, _types), do: :erlang.nif_error(:nif_not_loaded)
 
   # File picker
-  def files_pick(_mime_types), do: :erlang.nif_error(:nif_not_loaded)
+  def files_pick(_mime_types, _caller), do: :erlang.nif_error(:nif_not_loaded)
 
   # Audio
   def audio_start_recording(_opts_json), do: :erlang.nif_error(:nif_not_loaded)
@@ -200,8 +200,8 @@ defmodule Dala.Platform.Native do
 
   # Storage
   def storage_dir(_location), do: :erlang.nif_error(:nif_not_loaded)
-  def storage_save_to_photo_library(_path), do: :erlang.nif_error(:nif_not_loaded)
-  def storage_save_to_media_store(_path, _type), do: :erlang.nif_error(:nif_not_loaded)
+  def storage_save_to_photo_library(_path, _caller), do: :erlang.nif_error(:nif_not_loaded)
+  def storage_save_to_media_store(_path, _type, _caller), do: :erlang.nif_error(:nif_not_loaded)
   def storage_external_files_dir(_type), do: :erlang.nif_error(:nif_not_loaded)
 
   # Background execution
@@ -253,6 +253,9 @@ defmodule Dala.Platform.Native do
   @doc "Save blob to file"
   def blob_to_file(_ref, _path), do: :erlang.nif_error(:nif_not_loaded)
 
+  @doc "Release a blob reference"
+  def blob_release(_ref), do: :erlang.nif_error(:nif_not_loaded)
+
   # Native view components
   def register_component(_pid), do: :erlang.nif_error(:nif_not_loaded)
   def deregister_component(_handle), do: :erlang.nif_error(:nif_not_loaded)
@@ -274,8 +277,20 @@ defmodule Dala.Platform.Native do
   def ax_action_at_xy(_x, _y, _action), do: :erlang.nif_error(:nif_not_loaded)
   def screen_info, do: :erlang.nif_error(:nif_not_loaded)
 
-  # ONNX session management
-  def onnx_session_count(), do: :erlang.nif_error(:nif_not_loaded)
+  # CoreML (iOS only; non-iOS NIFs return :not_supported / false / [])
+  def coreml_load_model(_model_path, _identifier), do: :erlang.nif_error(:nif_not_loaded)
+  def coreml_unload_model(_identifier), do: :erlang.nif_error(:nif_not_loaded)
+  def coreml_is_model_loaded(_identifier), do: :erlang.nif_error(:nif_not_loaded)
+  def coreml_predict(_identifier, _inputs_json), do: :erlang.nif_error(:nif_not_loaded)
+  def coreml_loaded_models, do: :erlang.nif_error(:nif_not_loaded)
+
+  # ONNX Runtime
+  def onnx_create_session(_model_data), do: :erlang.nif_error(:nif_not_loaded)
+  def onnx_destroy_session(_session_id), do: :erlang.nif_error(:nif_not_loaded)
+  def onnx_run(_session_id, _input), do: :erlang.nif_error(:nif_not_loaded)
+  def onnx_load_model_from_file(_path), do: :erlang.nif_error(:nif_not_loaded)
+  def onnx_is_available, do: :erlang.nif_error(:nif_not_loaded)
+  def onnx_session_count, do: :erlang.nif_error(:nif_not_loaded)
 
   # GPU / Media runtime
   def texture_create(_width, _height, _format), do: :erlang.nif_error(:nif_not_loaded)

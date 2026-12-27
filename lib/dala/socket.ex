@@ -17,6 +17,7 @@ defmodule Dala.Socket do
           __dala__: %{
             screen: module() | nil,
             platform: platform(),
+            nif: module(),
             root_view: term(),
             view_tree: map(),
             nav_stack: list(),
@@ -28,6 +29,7 @@ defmodule Dala.Socket do
             __dala__: %{
               screen: nil,
               platform: :android,
+              nif: Dala.Platform.Native,
               root_view: nil,
               view_tree: %{},
               nav_stack: [],
@@ -41,16 +43,19 @@ defmodule Dala.Socket do
 
   Options:
   - `:platform` — `:android` (default) or `:ios`
+  - `:nif` — native bridge module (default `Dala.Platform.Native`)
   """
   @spec new(module(), keyword()) :: t()
   def new(screen, opts \\ []) do
     platform = Keyword.get(opts, :platform, :android)
+    nif = Keyword.get(opts, :nif, Dala.Platform.Native)
 
     %__MODULE__{
       assigns: %{},
       __dala__: %{
         screen: screen,
         platform: platform,
+        nif: nif,
         root_view: nil,
         view_tree: %{},
         nav_stack: [],

@@ -84,14 +84,34 @@ defmodule Dala.Device.Device do
   Accepts a single category atom, a list of categories, or `:all`.
   Default is `#{inspect(@default_categories)}`.
 
+  Options (as a second argument, or as a keyword list instead of categories):
+
+    * `:delivery` - `:raw` (default, existing `{:dala_device, ...}` tuples) or
+      `:envelope` (canonical `{:dala_message, %Dala.Message{}}` envelopes)
+
       Dala.Device.Device.subscribe()
       Dala.Device.Device.subscribe(:thermal)
       Dala.Device.Device.subscribe([:app, :power, :thermal])
       Dala.Device.Device.subscribe(:all)
+      Dala.Device.Device.subscribe(:all, delivery: :envelope)
+      Dala.Device.Device.subscribe(delivery: :envelope)
   """
-  @spec subscribe(category() | [category()] | :all) :: :ok
-  def subscribe(categories \\ @default_categories) do
-    GenServer.call(__MODULE__, {:subscribe, self(), normalize_categories(categories)})
+  @spec subscribe(category() | [category()] | :all | keyword()) :: :ok | {:error, term()}
+  def subscribe(categories \\ @default_categories)
+
+  def subscribe(categories) when is_list(categories) do
+    if Keyword.keyword?(categories) and Keyword.has_key?(categories, :delivery) do
+      do_subscribe(@default_categories, categories)
+    else
+      do_subscribe(categories, [])
+    end
+  end
+
+  def subscribe(categories), do: do_subscribe(categories, [])
+
+  @spec subscribe(category() | [category()] | :all, keyword()) :: :ok | {:error, term()}
+  def subscribe(categories, opts) when is_list(opts) do
+    do_subscribe(categories, opts)
   end
 
   @doc "Unsubscribe the calling process from all categories."
@@ -172,7 +192,12 @@ defmodule Dala.Device.Device do
 
   @impl true
   def handle_call({:subscribe, pid, cats}, _from, state) do
-    state = put_subscriber(state, pid, cats)
+    state = put_subscriber(state, pid, cats, :raw)
+    {:reply, :ok, state}
+  end
+
+  def handle_call({:subscribe, pid, cats, delivery}, _from, state) do
+    state = put_subscriber(state, pid, cats, delivery)
     {:reply, :ok, state}
   end
 
@@ -236,11 +261,27 @@ defmodule Dala.Device.Device do
     end
   end
 
+  defp do_subscribe(categories, opts) do
+    case validate_delivery(Keyword.get(opts, :delivery, :raw)) do
+      {:ok, delivery} ->
+        GenServer.call(
+          __MODULE__,
+          {:subscribe, self(), normalize_categories(categories), delivery}
+        )
+
+      {:error, _} = error ->
+        error
+    end
+  end
+
+  defp validate_delivery(delivery) when delivery in [:raw, :envelope], do: {:ok, delivery}
+  defp validate_delivery(other), do: {:error, {:invalid_delivery, other}}
+
   defp normalize_categories(:all), do: @categories
   defp normalize_categories(cat) when is_atom(cat), do: [cat]
   defp normalize_categories(cats) when is_list(cats), do: Enum.uniq(cats)
 
-  defp put_subscriber(state, pid, cats) do
+  defp put_subscriber(state, pid, cats, delivery) do
     monitors =
       case Map.get(state.monitors, pid) do
         nil -> Map.put(state.monitors, pid, Process.monitor(pid))
@@ -248,7 +289,7 @@ defmodule Dala.Device.Device do
       end
 
     cats = MapSet.new(cats)
-    subscribers = Map.put(state.subscribers, pid, cats)
+    subscribers = Map.put(state.subscribers, pid, %{categories: cats, delivery: delivery})
     %{state | subscribers: subscribers, monitors: monitors}
   end
 
@@ -272,10 +313,30 @@ defmodule Dala.Device.Device do
         p -> {:dala_device, event, p}
       end
 
-    Enum.each(state.subscribers, fn {pid, cats} ->
-      if MapSet.member?(cats, cat), do: send(pid, msg)
+    envelope =
+      case Dala.Message.Ingress.classify(msg) do
+        {:ok, envelope} ->
+          Dala.Message.Trace.broadcast(envelope)
+          envelope
+
+        :passthrough ->
+          nil
+      end
+
+    Enum.each(state.subscribers, fn {pid, %{categories: cats, delivery: delivery}} ->
+      if MapSet.member?(cats, cat) do
+        deliver(pid, msg, envelope, delivery)
+      end
     end)
   end
+
+  defp deliver(pid, msg, _envelope, :raw), do: send(pid, msg)
+
+  defp deliver(pid, _msg, envelope, :envelope) when not is_nil(envelope) do
+    send(pid, {:dala_message, envelope})
+  end
+
+  defp deliver(_pid, _msg, _envelope, :envelope), do: :ok
 
   defp forward_to(mod, msg) do
     case Process.whereis(mod) do

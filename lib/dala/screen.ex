@@ -7,10 +7,15 @@ defmodule Dala.Screen do
 
   @doc """
   Defines a screen module.
+
+  Options:
+    * `:message_delivery` - `:legacy` (default) delivers native/device
+      messages as legacy tuples; `:envelope` opts into canonical
+      `{:dala_message, %Dala.Message{}}` delivery.
   """
-  defmacro __using__(_opts) do
+  defmacro __using__(opts) do
     quote do
-      use Dala.Screen.Screen
+      use Dala.Screen.Screen, unquote(opts)
     end
   end
 

@@ -3,11 +3,14 @@ use std::sync::Mutex;
 
 #[cfg(target_os = "android")]
 mod android;
+mod callbacks;
 mod common;
 #[cfg(target_os = "ios")]
 mod ios;
+mod nifs;
 mod onnx;
 mod protocol;
+mod protocol_generated;
 mod tree;
 
 use common::*;
@@ -19,75 +22,79 @@ lazy_static::lazy_static! {
     static ref TREE: Mutex<Tree> = Mutex::new(Tree::new());
 }
 
-// Global environment for iOS callbacks (BLE events, etc.)
-static mut GLOBAL_ENV: Option<Env<'static>> = None;
-static mut ENV_INITIALIZED: bool = false;
-
 // ============================================================================
 // Helpers
 // ============================================================================
 
-fn atom<'a>(env: Env<'a>, name: &str) -> Term<'a> {
+pub(crate) fn atom<'a>(env: Env<'a>, name: &str) -> Term<'a> {
     rustler::types::atom::Atom::from_str(env, name)
         .unwrap()
         .to_term(env)
 }
 
-fn ok<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
+pub(crate) fn ok<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
     Ok(atom(env, "ok"))
 }
 
-fn term_or_error<'a>(env: Env<'a>, opt: Option<Term<'a>>) -> NifResult<Term<'a>> {
+pub(crate) fn term_or_error<'a>(env: Env<'a>, opt: Option<Term<'a>>) -> NifResult<Term<'a>> {
     match opt {
         Some(t) => Ok(t),
-        None => Ok(atom(env, "error")),
+        None => Ok((atom(env, "error"), "operation failed").encode(env)),
     }
 }
 
-// Cache the Erlang environment for use by ObjC callbacks
-#[rustler::nif]
-fn cache_env<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
-    unsafe {
-        if !ENV_INITIALIZED {
-            // Store the environment for later use by callbacks
-            GLOBAL_ENV = Some(std::mem::transmute::<Env<'a>, Env<'static>>(env));
-            ENV_INITIALIZED = true;
-            // Register Bluetooth callbacks
-            register_bluetooth_callbacks();
-        }
-    }
-    ok(env)
+fn error_tuple<'a>(env: Env<'a>, message: &str) -> Term<'a> {
+    (atom(env, "error"), message.to_string()).encode(env)
 }
 
-// Register Bluetooth callbacks with Objective-C code
 #[cfg(target_os = "ios")]
-fn register_bluetooth_callbacks() {
-    type BluetoothCallback = unsafe extern "C" fn(*const libc::c_char);
+fn c_string(ptr: *const libc::c_char) -> String {
+    if ptr.is_null() {
+        return String::new();
+    }
 
+    unsafe { std::ffi::CStr::from_ptr(ptr) }
+        .to_string_lossy()
+        .into_owned()
+}
+
+// Register Bluetooth callbacks with Objective-C code.
+#[cfg(target_os = "ios")]
+pub(crate) fn register_bluetooth_callbacks() {
     unsafe extern "C" fn device_found_callback(
         identifier: *const libc::c_char,
         name: *const libc::c_char,
         rssi: libc::c_int,
         advertisement_data: *const libc::c_char,
     ) {
-        // Send message to Elixir: {:bluetooth, :device_found, ...}
-        eprintln!("[Dala BLE] Device found callback triggered");
-        // Full implementation would use erl_nif API to send message to Elixir process
+        callbacks::deliver(callbacks::CallbackMessage::BluetoothDeviceFound {
+            identifier: c_string(identifier),
+            name: c_string(name),
+            rssi: rssi as i32,
+            advertisement: c_string(advertisement_data),
+        });
     }
 
     unsafe extern "C" fn device_connected_callback(identifier: *const libc::c_char) {
-        eprintln!("[Dala BLE] Device connected callback triggered");
+        callbacks::deliver(callbacks::CallbackMessage::BluetoothConnected(c_string(
+            identifier,
+        )));
     }
 
     unsafe extern "C" fn device_connect_failed_callback(
         identifier: *const libc::c_char,
         error: *const libc::c_char,
     ) {
-        eprintln!("[Dala BLE] Device connect failed callback triggered");
+        callbacks::deliver(callbacks::CallbackMessage::BluetoothConnectFailed {
+            identifier: c_string(identifier),
+            error: c_string(error),
+        });
     }
 
     unsafe extern "C" fn device_disconnected_callback(identifier: *const libc::c_char) {
-        eprintln!("[Dala BLE] Device disconnected callback triggered");
+        callbacks::deliver(callbacks::CallbackMessage::BluetoothDisconnected(c_string(
+            identifier,
+        )));
     }
 
     // Register callbacks with Objective-C
@@ -120,28 +127,28 @@ fn register_bluetooth_callbacks() {
 }
 
 #[cfg(not(target_os = "ios"))]
-fn register_bluetooth_callbacks() {
+#[allow(dead_code)]
+pub(crate) fn register_bluetooth_callbacks() {
     // No-op on non-iOS platforms
 }
 
 // Deliver webview eval result to Elixir
 #[no_mangle]
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub extern "C" fn dala_deliver_webview_eval_result(json_utf8: *const std::ffi::c_char) {
-    unsafe {
-        if json_utf8.is_null() {
-            return;
-        }
-
-        let json = {
-            let cstr = std::ffi::CStr::from_ptr(json_utf8);
-            match cstr.to_str() {
-                Ok(s) => s.to_string(),
-                Err(_) => return,
-            }
-        };
-
-        eprintln!("[Dala] WebView eval result: {}", json);
+    if json_utf8.is_null() {
+        return;
     }
+
+    let json = {
+        let cstr = unsafe { std::ffi::CStr::from_ptr(json_utf8) };
+        match cstr.to_str() {
+            Ok(s) => s.to_string(),
+            Err(_) => return,
+        }
+    };
+
+    callbacks::deliver(callbacks::CallbackMessage::WebviewEvalResult(json));
 }
 
 // ============================================================================
@@ -190,20 +197,27 @@ fn set_transition<'a>(env: Env<'a>, transition: Term<'a>) -> NifResult<Term<'a>>
     ok(env)
 }
 
-#[rustler::nif]
+fn set_root_transactional<F>(bytes: &[u8], transition: &str, platform: F) -> Result<(), String>
+where
+    F: FnOnce(&[u8], &str) -> Result<(), String>,
+{
+    let decoded_tree = decode_full_tree(bytes).map_err(|err| err.to_string())?;
+    platform(bytes, transition)?;
+
+    let mut tree = TREE.lock().map_err(|_| "tree lock poisoned".to_string())?;
+    *tree = decoded_tree;
+    Ok(())
+}
+
+#[rustler::nif(schedule = "DirtyCpu")]
 fn set_root_binary<'a>(env: Env<'a>, binary: Binary<'a>) -> NifResult<Term<'a>> {
     let bytes = binary.as_slice();
     let transition = get_transition_and_clear();
 
-    let mut tree = TREE
-        .lock()
-        .map_err(|_| rustler::Error::Term(Box::new("tree lock poisoned")))?;
-
-    decode_full_tree(&mut tree, bytes);
-
-    platform_set_root_binary(bytes, &transition);
-
-    ok(env)
+    match set_root_transactional(bytes, &transition, platform_set_root_binary) {
+        Ok(()) => ok(env),
+        Err(reason) => Ok(error_tuple(env, &reason)),
+    }
 }
 
 #[rustler::nif]
@@ -223,13 +237,13 @@ fn clear_taps<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
     ok(env)
 }
 
-#[rustler::nif]
+#[rustler::nif(schedule = "DirtyCpu")]
 fn exit_app<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
     platform_exit_app();
     ok(env)
 }
 
-#[rustler::nif]
+#[rustler::nif(schedule = "DirtyCpu")]
 fn safe_area<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
     let insets = platform_safe_area();
     Ok((insets.top, insets.right, insets.bottom, insets.left).encode(env))
@@ -239,21 +253,30 @@ fn safe_area<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
 // Incremental rendering (patch-based)
 // ============================================================================
 
-#[rustler::nif]
+fn apply_patches_transactional<F>(bytes: &[u8], platform: F) -> Result<(), String>
+where
+    F: FnOnce(&[u8]) -> Result<(), String>,
+{
+    let snapshot = TREE
+        .lock()
+        .map_err(|_| "tree lock poisoned".to_string())?
+        .clone();
+
+    let staged_tree = decode_and_apply(&snapshot, bytes).map_err(|err| err.to_string())?;
+    platform(bytes)?;
+
+    let mut tree = TREE.lock().map_err(|_| "tree lock poisoned".to_string())?;
+    *tree = staged_tree;
+    Ok(())
+}
+
+#[rustler::nif(schedule = "DirtyCpu")]
 fn apply_patches<'a>(env: Env<'a>, binary: Binary<'a>) -> NifResult<Term<'a>> {
     let bytes = binary.as_slice();
-    let mut tree = TREE
-        .lock()
-        .map_err(|_| rustler::Error::Term(Box::new("tree lock poisoned")))?;
-    match decode_and_apply(&mut tree, bytes) {
+
+    match apply_patches_transactional(bytes, platform_apply_patches) {
         Ok(()) => ok(env),
-        Err(msg) => {
-            eprintln!("[Dala] apply_patches error: {}", msg);
-            Err(rustler::Error::Term(Box::new(format!(
-                "apply_patches: {}",
-                msg
-            ))))
-        }
+        Err(reason) => Ok(error_tuple(env, &reason)),
     }
 }
 
@@ -261,27 +284,27 @@ fn apply_patches<'a>(env: Env<'a>, binary: Binary<'a>) -> NifResult<Term<'a>> {
 // Device APIs — Haptic / Clipboard / Share
 // ============================================================================
 
-#[rustler::nif]
+#[rustler::nif(schedule = "DirtyCpu")]
 fn haptic<'a>(env: Env<'a>, _type: Term<'a>) -> NifResult<Term<'a>> {
     let _t: String = _type.decode()?;
     platform_haptic(&_t);
     ok(env)
 }
 
-#[rustler::nif]
+#[rustler::nif(schedule = "DirtyCpu")]
 fn clipboard_put<'a>(env: Env<'a>, text: Term<'a>) -> NifResult<Term<'a>> {
     let s: String = text.decode()?;
     platform_clipboard_put(&s);
     ok(env)
 }
 
-#[rustler::nif]
+#[rustler::nif(schedule = "DirtyCpu")]
 fn clipboard_get<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
     let result = platform_clipboard_get(env);
     term_or_error(env, result)
 }
 
-#[rustler::nif]
+#[rustler::nif(schedule = "DirtyCpu")]
 fn share_text<'a>(env: Env<'a>, text: Term<'a>) -> NifResult<Term<'a>> {
     let s: String = text.decode()?;
     platform_share_text(&s);
@@ -292,7 +315,7 @@ fn share_text<'a>(env: Env<'a>, text: Term<'a>) -> NifResult<Term<'a>> {
 // Wakelock
 // ============================================================================
 
-#[rustler::nif]
+#[rustler::nif(schedule = "DirtyCpu")]
 fn wakelock_enable<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
     #[cfg(target_os = "android")]
     {
@@ -305,7 +328,7 @@ fn wakelock_enable<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
     ok(env)
 }
 
-#[rustler::nif]
+#[rustler::nif(schedule = "DirtyCpu")]
 fn wakelock_disable<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
     #[cfg(target_os = "android")]
     {
@@ -318,7 +341,7 @@ fn wakelock_disable<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
     ok(env)
 }
 
-#[rustler::nif]
+#[rustler::nif(name = "wakelock_enabled?", schedule = "DirtyCpu")]
 fn wakelock_enabled<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
     #[cfg(target_os = "android")]
     {
@@ -343,7 +366,7 @@ fn wakelock_enabled<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
 // Motion Sensors (Accelerometer / Gyroscope)
 // ============================================================================
 
-#[rustler::nif]
+#[rustler::nif(schedule = "DirtyCpu")]
 fn motion_available<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
     #[cfg(target_os = "ios")]
     let available = ios::motion_available();
@@ -358,7 +381,7 @@ fn motion_available<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
     }
 }
 
-#[rustler::nif]
+#[rustler::nif(schedule = "DirtyCpu")]
 fn motion_start<'a>(env: Env<'a>, sensors: Term<'a>, interval: Term<'a>) -> NifResult<Term<'a>> {
     let sensors_list: Vec<String> = sensors.decode()?;
     let interval_ms: u64 = interval.decode()?;
@@ -374,7 +397,7 @@ fn motion_start<'a>(env: Env<'a>, sensors: Term<'a>, interval: Term<'a>) -> NifR
     ok(env)
 }
 
-#[rustler::nif]
+#[rustler::nif(schedule = "DirtyCpu")]
 fn motion_stop<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
     #[cfg(target_os = "ios")]
     ios::motion_stop();
@@ -389,7 +412,7 @@ fn motion_stop<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
 // NFC
 // ============================================================================
 
-#[rustler::nif]
+#[rustler::nif(schedule = "DirtyCpu")]
 fn nfc_available<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
     #[cfg(target_os = "ios")]
     let available = ios::nfc_available();
@@ -404,7 +427,7 @@ fn nfc_available<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
     }
 }
 
-#[rustler::nif]
+#[rustler::nif(schedule = "DirtyCpu")]
 fn nfc_start_scan<'a>(env: Env<'a>, message: Term<'a>) -> NifResult<Term<'a>> {
     let msg: String = message.decode()?;
     #[cfg(target_os = "ios")]
@@ -416,7 +439,7 @@ fn nfc_start_scan<'a>(env: Env<'a>, message: Term<'a>) -> NifResult<Term<'a>> {
     ok(env)
 }
 
-#[rustler::nif]
+#[rustler::nif(schedule = "DirtyCpu")]
 fn nfc_stop_scan<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
     #[cfg(target_os = "ios")]
     ios::nfc_stop_scan();
@@ -625,17 +648,17 @@ fn onnx_load_model_from_file<'a>(env: Env<'a>, path: String) -> NifResult<Term<'
 // Locale / Language / Region
 // ============================================================================
 
-#[rustler::nif]
+#[rustler::nif(schedule = "DirtyCpu")]
 fn device_locale<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
     Ok(platform_device_locale(env))
 }
 
-#[rustler::nif]
+#[rustler::nif(schedule = "DirtyCpu")]
 fn device_language<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
     Ok(platform_device_language(env))
 }
 
-#[rustler::nif]
+#[rustler::nif(schedule = "DirtyCpu")]
 fn device_region<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
     Ok(platform_device_region(env))
 }
@@ -643,5 +666,43 @@ fn device_region<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
 // ============================================================================
 // NIF initialization
 // ============================================================================
+
+#[cfg(test)]
+mod protocol_edge_tests;
+
+#[cfg(test)]
+mod render_lock_tests {
+    use super::*;
+
+    fn empty_full_tree() -> Vec<u8> {
+        vec![0xDA, 0xA1, 4, 0, 0, 0, 1, 0, 0, 0, 0, 0]
+    }
+
+    fn empty_patch_frame() -> Vec<u8> {
+        vec![0xDA, 0xA1, 4, 0, 0, 0, 2, 0, 0, 0, 0, 0]
+    }
+
+    #[test]
+    fn platform_dispatch_can_reenter_tree_lock_during_set_root() {
+        let bytes = empty_full_tree();
+        let result = set_root_transactional(&bytes, "none", |_bytes, _transition| {
+            match TREE.try_lock() {
+                Ok(_guard) => Ok(()),
+                Err(_) => Err("tree lock held during platform callback".to_string()),
+            }
+        });
+        assert!(result.is_ok(), "{:?}", result);
+    }
+
+    #[test]
+    fn platform_dispatch_can_reenter_tree_lock_during_apply_patches() {
+        let bytes = empty_patch_frame();
+        let result = apply_patches_transactional(&bytes, |_bytes| match TREE.try_lock() {
+            Ok(_guard) => Ok(()),
+            Err(_) => Err("tree lock held during platform callback".to_string()),
+        });
+        assert!(result.is_ok(), "{:?}", result);
+    }
+}
 
 rustler::init!("Elixir.Dala.Platform.Native");

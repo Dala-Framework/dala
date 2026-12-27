@@ -15,7 +15,7 @@ defmodule Dala.Event.Event do
 
   This module is the **single doorway** between native event sources and
   user-level handler code. Every emitter (taps, gestures, lifecycle, custom
-  components) eventually calls `Dala.Event.emit/4` (or `dispatch/4`, for
+  components) eventually calls `Dala.Event.emit/5` (or `dispatch/4`, for
   pre-resolved pids).
   """
 

@@ -86,15 +86,38 @@ import SwiftUI
     }
 
     /// Parse binary data and update root. Called from Rust NIF via ObjC bridge.
-    @objc public func setRootFromBinary(_ data: Data, transition: String) {
-        let bytes = data.withUnsafeBytes { ptr -> [UInt8] in
-            Array(ptr.bindMemory(to: UInt8.self))
-        }
-        guard let node = DalaNode.fromBinary(bytes, length: UInt(bytes.count)) else {
+    /// Returns false if the payload is malformed or an unsupported version.
+    @objc public func setRootFromBinary(_ data: Data, transition: String) -> Bool {
+        guard let node = DalaNode.decodeBinaryData(data) else {
             NSLog("[Dala] Failed to decode binary tree")
-            return
+            return false
         }
         setRoot(node, transition: transition)
+        return true
+    }
+
+    /// Apply a v4 patch frame to the retained tree. Called from Rust NIF.
+    /// Returns false if patching failed so the renderer can fall back to a full tree.
+    @objc public func applyPatches(_ data: Data) -> Bool {
+        var success = false
+        let work = {
+            guard let current = self.root,
+                  let updated = DalaNode.applyPatchesData(data, toRoot: current) else {
+                return
+            }
+            self.root = updated
+            self.rootVersion += 1
+            if self.transition != "none" {
+                self.navVersion += 1
+            }
+            success = true
+        }
+        if Thread.isMainThread {
+            work()
+        } else {
+            DispatchQueue.main.sync(execute: work)
+        }
+        return success
     }
 
     @objc public func setStartupPhase(_ phase: String) {

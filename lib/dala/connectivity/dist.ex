@@ -8,7 +8,11 @@ defmodule Dala.Dist do
   defdelegate cookie_from_env(env_var, app_name), to: Dala.Connectivity.Dist
   defdelegate ensure_started(opts), to: Dala.Connectivity.Dist
   defdelegate stop(), to: Dala.Connectivity.Dist
+
+  @doc false
   defdelegate release_mode?(), to: Dala.Connectivity.Dist
+
+  @doc false
   defdelegate apply_suffix(base_node, suffix), to: Dala.Connectivity.Dist
 end
 

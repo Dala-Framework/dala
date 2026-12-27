@@ -103,8 +103,6 @@ result = Nx.dot(a, b)  # Runs on GPU via EMLX
 2. **Metal GPU available** - EMLX uses MLX with Metal on iOS devices and simulator.
 3. **Unified memory** - Apple Silicon's shared CPU/GPU memory makes EMLX efficient.
 4. **No 64-bit floats** - Metal doesn't support them. Use 32-bit floats.
-result = Nx.dot(a, b)  # Runs on GPU via EMLX
-```
 
 ## Repository Analysis Summary
 

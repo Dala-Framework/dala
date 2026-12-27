@@ -35,10 +35,26 @@ defmodule Dala.Storage.Android do
   Returns `nil` if external storage is not available on this device.
   """
   @spec external_files_dir(atom()) :: String.t() | nil
-  def external_files_dir(type \\ :documents) do
-    case Dala.Platform.Native.storage_external_files_dir(type) do
-      nil -> nil
-      path -> IO.iodata_to_binary(path)
+  def external_files_dir(type \\ :documents) when is_atom(type) do
+    try do
+      case Dala.Platform.Native.storage_external_files_dir(Atom.to_string(type)) do
+        path when is_binary(path) ->
+          path
+
+        path when is_list(path) ->
+          try do
+            IO.iodata_to_binary(path)
+          rescue
+            _ -> nil
+          end
+
+        _other ->
+          nil
+      end
+    rescue
+      _ -> nil
+    catch
+      _, _ -> nil
     end
   end
 
@@ -46,12 +62,15 @@ defmodule Dala.Storage.Android do
   Save a file to the MediaStore so it appears in the system Gallery,
   Music, or Files app.
 
-  `type` is `:image`, `:video`, or `:audio`. Defaults to `:auto`, which
-  infers the type from the file extension.
+  `type` is `:image`, `:video`, `:audio`, or `:auto` (infers from extension).
+  Results arrive asynchronously for the calling screen:
+  `{:storage, :saved_to_library, path}` or
+  `{:storage, :error, :save_to_library, reason}`.
   """
   @spec save_to_media_store(Dala.Socket.t(), String.t(), atom()) :: Dala.Socket.t()
-  def save_to_media_store(socket, path, type \\ :auto) do
-    Dala.Platform.Native.storage_save_to_media_store(path, type)
+  def save_to_media_store(socket, path, type \\ :auto)
+      when is_binary(path) and is_atom(type) do
+    Dala.Storage.Async.save_to_media_store(path, Atom.to_string(type))
     socket
   end
 end

@@ -11,7 +11,8 @@ defmodule Dala.PubSub do
       # You can write:
       Dala.PubSub.subscribe(pubsub, "topic")
 
-  See `Dala.Platform.PubSub` for full documentation.
+  See `Dala.Platform.PubSub` for full documentation, including typed topics
+  and contract-aware envelope delivery.
   """
 
   alias Dala.Platform.PubSub
@@ -25,6 +26,9 @@ defmodule Dala.PubSub do
   @doc "See `Dala.Platform.PubSub.subscribe/2`"
   defdelegate subscribe(pubsub, topic), to: PubSub
 
+  @doc "See `Dala.Platform.PubSub.subscribe/3`"
+  defdelegate subscribe(pubsub, topic, opts), to: PubSub
+
   @doc "See `Dala.Platform.PubSub.unsubscribe/2`"
   defdelegate unsubscribe(pubsub, topic), to: PubSub
 
@@ -33,6 +37,15 @@ defmodule Dala.PubSub do
 
   @doc "See `Dala.Platform.PubSub.broadcast_from/4`"
   defdelegate broadcast_from(pubsub, from, topic, message), to: PubSub
+
+  @doc "See `Dala.Platform.PubSub.publish/3`"
+  defdelegate publish(pubsub, topic, event), to: PubSub
+
+  @doc "See `Dala.Platform.PubSub.publish/4`"
+  defdelegate publish(pubsub, topic, event, payload), to: PubSub
+
+  @doc "See `Dala.Platform.PubSub.publish/5`"
+  defdelegate publish(pubsub, topic, event, payload, opts), to: PubSub
 
   @doc "See `Dala.Platform.PubSub.topics/1`"
   defdelegate topics(pubsub), to: PubSub

@@ -91,11 +91,11 @@ Switch to `Logger` once the screen is running and you see "Dala.App started" in 
 
 ## `Path.expand` crashes on Android — default args evaluate eagerly
 
-**Symptom:** App crashes on Android with `System.user_home!/1` error.
+**Symptom:** App crashes on Android with `System.user_home!/0` error.
 
 **Cause:** Code like `System.get_env("ROOTDIR", Path.expand("~/..."))` evaluates
 `Path.expand` *every call*, regardless of whether `ROOTDIR` is set. On Android,
-`HOME` env var isn't set, so `Path.expand` calls `System.user_home!()` which raises.
+`HOME` env var isn't set, so `Path.expand` calls `System.user_home!/0` which raises.
 (Agents.md rule 1)
 
 **Fix:** Use `case` or `||` to defer expansion:

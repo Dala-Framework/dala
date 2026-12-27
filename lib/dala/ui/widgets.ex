@@ -14,7 +14,7 @@ defmodule Dala.Ui.Widgets do
   Both forms produce identical output and are accepted by `Dala.Renderer`.
 
   Component metadata source of truth is `Dala.Ui.Component` (names/props/defaults/categories).
-  Shared constructor prop groups/helpers live in `Dala.Ui.Widgets.Helpers`.
+  Shared constructor prop groups/helpers live in the internal widgets helpers module.
   """
 
   # ── Shared prop sets ──────────────────────────────────────────────────────

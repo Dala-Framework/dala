@@ -363,7 +363,17 @@ model = Dala.ML.Burn.compile(axon_model, optimizer: :adam)
 trained = Dala.ML.Burn.fit(model, data, epochs: 5, batch_size: 16)
 ```
 
-See the [ExBurn Integration Guide](./ex_burn.md) for full documentation.
+For a backend-agnostic workflow, `Dala.ML.Training.train/3` accepts Axon and
+ExBurn models, `Dala.ML.Dataset` values, progress callbacks, validation data,
+evaluation metrics, and checkpoints. Modality-specific data pipelines prepare
+trainable datasets:
+
+- `Dala.ML.Vision` — image folders/pairs, decoding, preprocessing, augmentation, CNN preset
+- `Dala.ML.Text` — vocabulary/tokenizer, sequence padding/masks, CSV/JSONL ingestion, text classifier preset
+- `Dala.ML.Unstructured` — maps/CSV/JSON/JSONL ingestion, schema inference, fitted feature encoders, tabular classification/regression presets
+
+See the [ML Training Guide](./ml_training.md) for examples and the
+[ExBurn Integration Guide](./ex_burn.md) for ExBurn-specific APIs.
 
 ## See Also
 
@@ -372,6 +382,6 @@ See the [ExBurn Integration Guide](./ex_burn.md) for full documentation.
 - [Axon Documentation](https://hexdocs.pm/axon)
 - [MLX GitHub](https://github.com/ml-explore/mlx)
 - [ONNX Runtime Setup](../native/ONNX_RUNTIME_SETUP.md)
-- [ML Integration Summary](../dala/ML_INTEGRATION_SUMMARY.md)
+- [ML Integration Summary](../docs/reference/ML_INTEGRATION_SUMMARY.md)
 - [ExBurn Integration Guide](./ex_burn.md)
 - [ExBurn GitHub](https://github.com/ohhi-vn/ex_burn)

@@ -34,15 +34,34 @@ defmodule Dala.Screen.Screen do
   # Set up Spark DSL - use Dala.Spark.Dsl which registers itself as an extension
 
   # The __using__ macro now just needs to call `use Dala.Screen`
-  defmacro __using__(_opts) do
+  defmacro __using__(opts) do
+    delivery = Keyword.get(opts, :message_delivery, :legacy)
+
+    unless delivery in [:legacy, :envelope] do
+      raise ArgumentError,
+            "invalid :message_delivery option #{inspect(delivery)}; expected :legacy or :envelope"
+    end
+
     quote do
       use Dala.Spark.Dsl
       require Dala.Spark.Dsl
       import Dala.Spark.Dsl
       @behaviour Dala.Screen
 
+      @doc false
+      def __dala_message_delivery__, do: unquote(delivery)
+
       # Default handle_info implementation
-      def handle_info(_message, socket), do: {:noreply, socket}
+      def handle_info(message, socket) do
+        if function_exported?(__MODULE__, :__dala_pubsub_handle__, 2) do
+          case apply(__MODULE__, :__dala_pubsub_handle__, [message, socket]) do
+            {:handled, reply} -> reply
+            :passthrough -> {:noreply, socket}
+          end
+        else
+          {:noreply, socket}
+        end
+      end
 
       def terminate(_reason, _socket), do: :ok
 
@@ -66,7 +85,15 @@ defmodule Dala.Screen.Screen do
   """
   @spec start_link(module(), map(), keyword()) :: GenServer.on_start()
   def start_link(screen_module, params, opts \\ []) do
-    GenServer.start_link(__MODULE__, {screen_module, params, :no_render, :android, nil}, opts)
+    {dala_opts, gen_opts} = Keyword.split(opts, [:platform, :nif])
+    platform = Keyword.get(dala_opts, :platform, :android)
+    nif = Keyword.get(dala_opts, :nif, Dala.Platform.Native)
+
+    GenServer.start_link(
+      __MODULE__,
+      {screen_module, params, :no_render, platform, nif},
+      gen_opts
+    )
   end
 
   @doc """
@@ -98,8 +125,7 @@ defmodule Dala.Screen.Screen do
       MyApp.MyScreen.dispatch(123, {:update, data})
       MyApp.MyScreen.dispatch(pid, {:update, data})
   """
-  @spec dispatch(identifier :: pid | atom | integer, message :: term) ::
-          :ok | {:error, :not_found}
+  @spec dispatch(identifier :: pid | atom | integer, message :: term) :: :ok | {:error, term}
   def dispatch(identifier, message) do
     Dala.Screen.Manager.dispatch(identifier, message)
   end
@@ -124,8 +150,15 @@ defmodule Dala.Screen.Screen do
   """
   @spec start_root(module(), map(), keyword()) :: GenServer.on_start()
   def start_root(screen_module, params \\ %{}, opts \\ []) do
-    platform = Dala.Platform.Native.platform()
-    GenServer.start_link(__MODULE__, {screen_module, params, :render, platform, nil}, opts)
+    {dala_opts, gen_opts} = Keyword.split(opts, [:platform, :nif])
+    platform = Keyword.get(dala_opts, :platform) || Dala.Platform.Native.platform()
+    nif = Keyword.get(dala_opts, :nif, Dala.Platform.Native)
+
+    GenServer.start_link(
+      __MODULE__,
+      {screen_module, params, :render, platform, nif},
+      gen_opts
+    )
   end
 
   @doc """
@@ -149,8 +182,8 @@ defmodule Dala.Screen.Screen do
   # ── GenServer callbacks ───────────────────────────────────────────────────
 
   @impl GenServer
-  def init({screen_module, params, render_mode, platform, _screen_id}) do
-    socket = Dala.Socket.new(screen_module, platform: platform)
+  def init({screen_module, params, render_mode, platform, nif}) do
+    socket = Dala.Socket.new(screen_module, platform: platform, nif: nif)
 
     # Register under :dala_screen so C-layer dala_handle_back() can find us.
     # Only in :render mode (production); tests use :no_render and run without a NIF.
@@ -165,14 +198,18 @@ defmodule Dala.Screen.Screen do
 
     case screen_module.mount(params, %{}, socket) do
       {:ok, mounted_socket} ->
+        maybe_pubsub_subscribe(screen_module)
+
         final_socket =
           if render_mode == :render do
             # Check for a notification that launched the app from a killed state.
             # Send it to self() so it arrives via handle_info after init returns,
             # consistent with foreground notification delivery.
-            case Dala.Platform.Native.take_launch_notification() do
-              :none -> :ok
-              json -> send(self(), {:dala_launch_notification, json})
+            if function_exported?(nif, :take_launch_notification, 0) do
+              case nif.take_launch_notification() do
+                :none -> :ok
+                json -> send(self(), Dala.Message.Internal.launch_notification(json))
+              end
             end
 
             do_render(screen_module, mounted_socket)
@@ -205,6 +242,7 @@ defmodule Dala.Screen.Screen do
 
   @impl GenServer
   def terminate(reason, {module, socket, _nav_history, _render_mode, _screen_id}) do
+    maybe_pubsub_unsubscribe(module)
     Dala.Screen.Manager.unregister(self())
     module.terminate(reason, socket)
   end
@@ -324,75 +362,12 @@ defmodule Dala.Screen.Screen do
     {:noreply, {module, new_socket, nav_history, render_mode, screen_id}}
   end
 
-  @impl GenServer
-  def handle_info(
-        {:dala_launch_notification, json},
-        {module, socket, nav_history, render_mode, screen_id}
-      ) do
-    notif = decode_notification_json(json)
-    handle_info({:notification, notif}, {module, socket, nav_history, render_mode, screen_id})
-  end
-
-  # Android file/camera/photo/scan results arrive as {:dala_file_result, event, sub, json_binary}.
-  # Decode the JSON and re-dispatch as the user-facing event tuple.
-  def handle_info(
-        {:dala_file_result, event, sub, json_binary},
-        {module, socket, nav_history, render_mode, screen_id}
-      ) do
-    event_atom = to_atom_safe(event)
-    sub_atom = to_atom_safe(sub)
-
-    items =
-      case :json.decode(json_binary) do
-        list when is_list(list) ->
-          Enum.map(list, fn item when is_map(item) ->
-            Map.new(item, fn {k, v} -> {String.to_existing_atom(k), v} end)
-          end)
-
-        _ ->
-          []
-      end
-
-    msg =
-      case {event_atom, sub_atom} do
-        {:camera, :photo} ->
-          {:camera, :photo, List.first(items) || %{}}
-
-        {:camera, :video} ->
-          {:camera, :video, List.first(items) || %{}}
-
-        {:camera, :cancelled} ->
-          {:camera, :cancelled}
-
-        {:photos, :picked} ->
-          {:photos, :picked, items}
-
-        {:files, :picked} ->
-          {:files, :picked, items}
-
-        {:audio, :recorded} ->
-          {:audio, :recorded, List.first(items) || %{}}
-
-        {:storage, :saved_to_library} ->
-          item = List.first(items) || %{}
-          {:storage, :saved_to_library, item[:path]}
-
-        {:scan, :result} ->
-          item = List.first(items) || %{}
-          {:scan, :result, %{type: item[:type] |> to_atom_safe(), value: item[:value]}}
-
-        _ ->
-          {event_atom, sub_atom, items}
-      end
-
-    handle_info(msg, {module, socket, nav_history, render_mode, screen_id})
-  end
-
   # System back gesture (Android hardware/swipe, iOS edge-pan).
   # Handled here — before the user's handle_info — so every screen gets back
   # navigation for free without implementing anything.
   # If a WebView is present and has internal history, navigate within it first
   # before popping the Dala nav stack.
+  @impl GenServer
   def handle_info({:dala, :back}, {module, socket, nav_history, render_mode, screen_id}) do
     if render_mode == :render && Dala.Platform.Native.webview_can_go_back() do
       Dala.Platform.Native.webview_go_back()
@@ -450,7 +425,7 @@ defmodule Dala.Screen.Screen do
       ) do
     new_socket =
       if render_mode == :render do
-        do_render(module, socket)
+        do_render(module, socket, :component_changed)
       else
         socket
       end
@@ -459,8 +434,52 @@ defmodule Dala.Screen.Screen do
   end
 
   def handle_info(message, {module, socket, nav_history, render_mode, screen_id}) do
-    {:noreply, new_socket} = module.handle_info(message, socket)
+    case maybe_pubsub_handle(module, message, socket) do
+      {:handled, {:noreply, new_socket}} ->
+        handle_info_result(module, new_socket, nav_history, render_mode, screen_id)
 
+      :passthrough ->
+        payload = inbound_payload(module, message)
+        {:noreply, new_socket} = module.handle_info(payload, socket)
+        handle_info_result(module, new_socket, nav_history, render_mode, screen_id)
+    end
+  end
+
+  defp inbound_payload(_module, {:dala_message, %Dala.Message{}} = envelope), do: envelope
+
+  defp inbound_payload(module, message) do
+    case message_delivery(module) do
+      :envelope ->
+        case Dala.Message.Ingress.classify(message) do
+          {:ok, envelope} ->
+            Dala.Message.Trace.broadcast(envelope)
+            {:dala_message, envelope}
+
+          :passthrough ->
+            Dala.Message.Ingress.legacy_message(message)
+        end
+
+      _legacy ->
+        if Dala.Message.Trace.enabled?() do
+          case Dala.Message.Ingress.classify(message) do
+            {:ok, envelope} -> Dala.Message.Trace.broadcast(envelope)
+            :passthrough -> :ok
+          end
+        end
+
+        Dala.Message.Ingress.legacy_message(message)
+    end
+  end
+
+  defp message_delivery(module) do
+    if function_exported?(module, :__dala_message_delivery__, 0) do
+      module.__dala_message_delivery__()
+    else
+      :legacy
+    end
+  end
+
+  defp handle_info_result(module, new_socket, nav_history, render_mode, screen_id) do
     {module, new_socket, nav_history, transition} =
       apply_nav_action(module, new_socket, nav_history)
 
@@ -474,15 +493,29 @@ defmodule Dala.Screen.Screen do
     {:noreply, {module, new_socket, nav_history, render_mode, screen_id}}
   end
 
-  defp to_atom_safe(nil), do: :unknown
-
-  defp to_atom_safe(s) when is_binary(s) do
-    String.to_existing_atom(s)
-  rescue
-    ArgumentError -> :unknown
+  defp maybe_pubsub_handle(module, message, socket) do
+    if function_exported?(module, :__dala_pubsub_handle__, 2) do
+      module.__dala_pubsub_handle__(message, socket)
+    else
+      :passthrough
+    end
   end
 
-  defp to_atom_safe(a) when is_atom(a), do: a
+  defp maybe_pubsub_subscribe(module) do
+    if function_exported?(module, :__dala_pubsub_subscribe__, 0) do
+      module.__dala_pubsub_subscribe__()
+    end
+
+    :ok
+  end
+
+  defp maybe_pubsub_unsubscribe(module) do
+    if function_exported?(module, :__dala_pubsub_unsubscribe__, 0) do
+      module.__dala_pubsub_unsubscribe__()
+    end
+
+    :ok
+  end
 
   # ── Navigation ────────────────────────────────────────────────────────────
 
@@ -586,39 +619,6 @@ defmodule Dala.Screen.Screen do
     Dala.Socket.put_dala(socket, :nav_action, nil)
   end
 
-  # ── Helpers ───────────────────────────────────────────────────────────────
-
-  defp decode_notification_json(json) when is_binary(json) do
-    case :json.decode(json) do
-      map when is_map(map) ->
-        source =
-          case Map.get(map, "source", "local") do
-            "push" -> :push
-            _ -> :local
-          end
-
-        data =
-          case Map.get(map, "data") do
-            d when is_map(d) ->
-              Map.new(d, fn {k, v} -> {to_atom_safe(k), v} end)
-
-            _ ->
-              %{}
-          end
-
-        %{
-          id: Map.get(map, "id"),
-          title: Map.get(map, "title"),
-          body: Map.get(map, "body"),
-          data: data,
-          source: source
-        }
-
-      _ ->
-        %{source: :local, data: %{}}
-    end
-  end
-
   # ── Render pipeline ───────────────────────────────────────────────────────
 
   defp do_render(module, socket, transition \\ :none) do
@@ -652,13 +652,14 @@ defmodule Dala.Screen.Screen do
     Dala.Ui.NativeView.Registry.reconcile(self(), active_component_keys)
 
     old_tree = Dala.Socket.get_dala(socket, :last_tree)
+    nif = Map.get(socket.__dala__, :nif, Dala.Platform.Native)
 
     {:ok, _patches} =
       Dala.Renderer.render_patches(
         old_tree,
         tree,
         platform,
-        Dala.Platform.Native,
+        nif,
         transition
       )
 

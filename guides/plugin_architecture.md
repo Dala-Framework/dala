@@ -105,15 +105,18 @@ Plugins interpret semantics. Core stays tiny.
 
 ### 4. Versioned Schema ABI
 
-Plugins MUST declare versions for compatibility:
+Plugins declare versions for compatibility. `protocol_version` defaults to the
+runtime's current UI protocol version when omitted:
 
 ```elixir
 schema_version "1.0.0"
-protocol_version 3
+protocol_version 4
 native_api_version "2.0.0"
 ```
 
-Otherwise ecosystem explodes later.
+Explicit protocol versions are accepted in generated metadata, while manifest
+registration rejects manifests whose protocol version is incompatible with the
+runtime.
 
 ### 5. Host/Runtime Separation
 
@@ -168,10 +171,14 @@ my_plugin/
 
 ```elixir
 defmodule MyApp.MyPlugin do
-  use Dala.Plugin,
-    schema_version: "1.0.0",
-    protocol_version: 3,
-    native_api_version: "2.0.0"
+  use Dala.Plugin
+  import Dala.Plugin
+
+  schema_version "1.0.0"
+  protocol_version 4
+  native_api_version "2.0.0"
+
+  description "Example plugin"
 
   component "my_component" do
     # Define properties
@@ -240,14 +247,23 @@ event "completed", payload: %{percentage: :f32, time: :integer}
 
 ### Registration
 
-Register your plugin at application startup:
+`use Dala.Plugin` gives the module the `Dala.Plugin` behaviour, which
+`Dala.App.start/0` auto-registers at startup (via `Dala.Plugin.auto_register/0`).
+Auto-registration can be configured with
+`config :dala, :auto_register_plugins, ...`:
+
+- `true` (default) — discover modules implementing `Dala.Plugin` from loaded applications
+- `false` — disable automatic registration
+- a list of modules — register only those plugin modules
+
+You can also register explicitly:
 
 ```elixir
 defmodule MyApp do
   use Dala.App
 
   def on_start do
-    # Register plugins
+    # Optional explicit registration (or rely on auto-registration)
     MyApp.VideoPlugin.register()
     MyApp.MapPlugin.register()
     MyApp.ChartPlugin.register()
@@ -257,6 +273,44 @@ defmodule MyApp do
   end
 end
 ```
+
+Plugins are identified canonically by their module; `use Dala.Plugin, name:
+:video_plugin` adds a lookup alias without changing the canonical module
+identity. Registration validates component/name conflicts atomically and
+returns `{:error, reason}` on conflict.
+
+### Lifecycle and dependencies
+
+Lifecycle functions accept a module, name alias, or manifest identity:
+
+```elixir
+{:ok, state} = Dala.Plugin.Lifecycle.init(MyApp.VideoPlugin, [])
+:ok = Dala.Plugin.Lifecycle.activate(MyApp.VideoPlugin)
+:ok = Dala.Plugin.Lifecycle.deactivate(MyApp.VideoPlugin)
+:ok = Dala.Plugin.Lifecycle.cleanup(MyApp.VideoPlugin)
+```
+
+Transitions follow `:registered → :initialized → :active → :registered` and
+`:unloaded` after cleanup. Unregistered plugins return
+`{:error, :not_registered}`; invalid transitions return
+`{:error, {:invalid_transition, from, to}}`. Activation checks declared
+dependencies for registration and version compatibility. `Dala.Plugin.Registry`
+also provides deterministic `resolve_dependency_order/0`, `init_all/0`, and
+`cleanup_all/0` with cycle/failure reporting.
+
+### Plugin component events
+
+A plugin component node uses the component type string and requires an `:id`:
+
+```elixir
+%{type: "video", props: %{id: :player, source: "video.mp4"}, children: []}
+```
+
+When a native component event arrives, the runtime dispatches it to the owning
+plugin's `handle_event/3` with the plugin's current registry state, persists a
+successful `{:ok, new_state}` in the registry, and notifies the screen via the
+normal `component_changed` path. Failing handlers are logged and components
+remain alive with their previous state.
 
 ### In Screens
 
@@ -325,10 +379,17 @@ protocol = MyApp.VideoPlugin.generate_protocol()
 # Generate manifest
 manifest = MyApp.VideoPlugin.generate_manifest()
 
+# Validate a manifest map
+:ok = Dala.Plugin.Manifest.validate(manifest)
+
 # Write to file
-MyApp.VideoPlugin.generate_manifest()
-|> MyApp.VideoPlugin.write_to_file("priv/manifest.json")
+Dala.Plugin.Manifest.write_to_file(MyApp.VideoPlugin.__plugin_info__(), "priv/manifest.json")
 ```
+
+Protocol specs report the runtime protocol version (`Protocol.current_version/0`)
+and compatibility (`Protocol.compatible?/1`). Event/value decoders
+bounds-check input and return structured `{:error, reason}` results for
+malformed, truncated, or unknown data without creating atoms from wire strings.
 
 ### Field Numbering
 
@@ -423,11 +484,17 @@ dalaNativeViewRegistry.register("video") { props, send ->
 
 ## Plugin Registry
 
-The plugin registry manages all registered plugins:
+The plugin registry manages all registered plugins with canonical module
+identity, optional name aliases, unique deterministic component/capability
+indexes, and lifecycle status/state:
 
 ```elixir
 # Look up a component's plugin
 {:ok, plugin} = Dala.Plugin.Registry.lookup_component("video")
+
+# Look up by module or name alias
+{:ok, plugin} = Dala.Plugin.Registry.get_plugin(MyApp.VideoPlugin)
+{:ok, plugin} = Dala.Plugin.Registry.get_plugin(:video_plugin_alias)
 
 # List all components
 Dala.Plugin.Registry.list_components()
@@ -444,21 +511,33 @@ Dala.Plugin.Registry.components_with_capability(:gestures)
 # List all capabilities
 Dala.Plugin.Registry.list_capabilities()
 # → [:gestures, :accessibility, :animation, ...]
+
+# Unregister (removes only components owned by this plugin)
+:ok = Dala.Plugin.Registry.unregister(MyApp.VideoPlugin)
 ```
+
+Registration conflicts (component already owned by another plugin or name alias
+collision) return `{:error, reason}` without changing the registry.
 
 ## Dynamic Plugin Loading
 
-Plugins can be loaded dynamically at runtime:
+Plugins can be loaded dynamically from validated manifests:
 
 ```elixir
-# Load manifest from JSON
-{:ok, manifest} = File.read!("priv/plugins/video.json")
-|> JSON.decode!()
-|> Dala.Plugin.Manifest.from_json()
+# Load and validate manifest from JSON
+{:ok, manifest} =
+  File.read!("priv/plugins/video.json")
+  |> Dala.Plugin.Manifest.from_json()
 
-# Register all components
-Dala.Plugin.Manifest.register_from_manifest(manifest)
+# Register one plugin from the manifest
+:ok = Dala.Plugin.Manifest.register_from_manifest(manifest)
 ```
+
+Manifest decoding/registration validates required fields, SemVer versions,
+runtime-compatible protocol versions, known platforms/capabilities/permissions,
+component/native mapping shapes, and dependency requirements. Invalid manifests
+return `{:error, reason}` and leave the registry unchanged; untrusted manifest
+strings never create atoms.
 
 ## Best Practices
 

@@ -4,7 +4,7 @@ Dala integrates [ExBurn](https://github.com/ohhi-vn/ex_burn), a bridge between N
 
 ## Status
 
-**v0.5.0** — Full Nx backend, defn compiler, training loop, serving, model management. Uses Burn 0.21 with real Autodiff<CubeCL> gradients (not numerical). Key improvements:
+**v0.7.0** — Full Nx backend, defn compiler, training loop, serving, model management (via ex_burn 0.7.0 / Burn 0.21). Key improvements:
 
 - **Autodiff gradients**: Burn Autodiff<CubeCL> backward pass for exact gradient computation (no numerical fallback needed)
 - **GPU forward pass**: `Nx.Defn.jit_apply` + `ExBurn.Defn.Compiler` for GPU-accelerated inference
@@ -191,6 +191,32 @@ trained = Dala.ML.Burn.fit(model, {inputs, targets},
   batch_size: 32
 )
 ```
+
+### Unified Training and Modality Pipelines
+
+`Dala.ML.Training.train/3` provides a backend-agnostic entry point that dispatches
+`%ExBurn.Model{}` (as well as Axon models) and returns a normalized result map
+with `:backend`, `:model`, `:history`, and `:metrics`:
+
+```elixir
+{:ok, result} =
+  Dala.ML.Training.train(model, dataset_or_tuple,
+    epochs: 10,
+    batch_size: 32,
+    validation_data: validation_data,
+    progress: fn epoch, metrics -> IO.puts("Epoch #{epoch}: loss=#{metrics.loss}") end
+  )
+```
+
+`Dala.ML.Training.evaluate/4` supports selectable metrics, and
+`save_checkpoint/3` / `load_checkpoint/1` persist model data with metadata.
+`Dala.ML.Burn.compile/2` accepts both Axon model graphs and `Axon.ModelState`
+values.
+
+Prepare modality datasets with `Dala.ML.Vision`, `Dala.ML.Text`, and
+`Dala.ML.Unstructured`; each returns a `Dala.ML.Dataset` that converts to the
+`{inputs, targets}` tuple consumed by `Dala.ML.Burn.fit/3`. See the
+[ML Training Guide](./ml_training.md) for modality workflow examples.
 
 ### Training with Validation
 
@@ -581,6 +607,7 @@ raise ExBurn.Error,
 - [ExBurn GitHub](https://github.com/ohhi-vn/ex_burn)
 - [Burn Framework](https://burn.dev)
 - [iOS ML Support](./ios_ml_support.md)
+- [ML Training Guide](./ml_training.md)
 - [GPU Compute](./gpu_compute.md)
 - [Nx Documentation](https://hexdocs.pm/nx)
 - [Axon Documentation](https://hexdocs.pm/axon)

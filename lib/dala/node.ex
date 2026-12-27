@@ -145,36 +145,15 @@ defmodule Dala.Node do
   end
 
   @doc """
-  Compute the layout hash for a node.
+  Compute the canonical layout hash for a node.
 
-  The layout hash is computed from the node type, layout-relevant props
-  (width, height, padding, flex_grow, flex_direction, justify_content, align_items),
-  and the number of children. Uses SHA-256 and takes the first 8 bytes as
-  a big-endian unsigned 64-bit integer.
+  The v4 protocol defines a deterministic 64-bit FNV-1a hash over the node
+  kind, layout-relevant props (width, height, padding, flex_grow,
+  flex_direction, justify_content, align_items), and child count. The same
+  recipe is implemented in Rust and pinned by shared golden vectors.
   """
   @spec compute_layout_hash(t()) :: non_neg_integer()
   def compute_layout_hash(%__MODULE__{type: type, props: props, children: children}) do
-    layout_props = [
-      to_string(type),
-      format_layout_prop(:width, props),
-      format_layout_prop(:height, props),
-      format_layout_prop(:padding, props),
-      format_layout_prop(:flex_grow, props),
-      format_layout_prop(:flex_direction, props),
-      format_layout_prop(:justify_content, props),
-      format_layout_prop(:align_items, props),
-      to_string(length(children))
-    ]
-
-    data = Enum.join(layout_props, "|")
-    <<hash::unsigned-64-big, _rest::binary>> = :crypto.hash(:sha256, data)
-    hash
-  end
-
-  defp format_layout_prop(key, props) do
-    case Map.get(props, key) do
-      nil -> ""
-      val -> to_string(val)
-    end
+    Dala.Protocol.Hash.layout_hash(type, props, children)
   end
 end

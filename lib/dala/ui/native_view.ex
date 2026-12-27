@@ -9,7 +9,7 @@ defmodule Dala.Ui.NativeView do
   ## Lifecycle
 
   1. The parent screen declares `Dala.Ui.Widgets.native_view(MyComponent, id: :my_id, ...)`
-  2. On first render, a `Dala.Ui.NativeView.Server` process is started and `mount/2` is called
+  2. On first render, a native-view server process is started and `mount/2` is called
   3. `render/1` is called to get the props map forwarded to the native factory
   4. On subsequent renders, `update/2` is called with new props from the parent
   5. When the native view fires an event, `handle_event/3` is called
@@ -100,9 +100,19 @@ defmodule Dala.Ui.NativeView do
 
   @optional_callbacks [update: 2, handle_event: 3, handle_info: 2, terminate: 2]
 
-  defmacro __using__(_opts) do
+  defmacro __using__(opts) do
+    delivery = Keyword.get(opts, :message_delivery, :legacy)
+
+    unless delivery in [:legacy, :envelope] do
+      raise ArgumentError,
+            "invalid :message_delivery option #{inspect(delivery)}; expected :legacy or :envelope"
+    end
+
     quote do
       @behaviour Dala.Ui.NativeView
+
+      @doc false
+      def __dala_message_delivery__, do: unquote(delivery)
 
       def mount(props, socket), do: {:ok, socket}
 

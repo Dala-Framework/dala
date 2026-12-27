@@ -4,7 +4,7 @@
 
 #[cfg(target_os = "android")]
 use jni::JNIEnv;
-use rustler::{Env, Term};
+use rustler::{Encoder, Env, Term};
 use std::sync::Mutex;
 
 // Helper: create an atom term
@@ -32,15 +32,9 @@ lazy_static::lazy_static! {
 // Tap handle registry
 const MAX_TAP_HANDLES: usize = 256;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct TapHandle {
     active: bool,
-}
-
-impl Default for TapHandle {
-    fn default() -> Self {
-        TapHandle { active: false }
-    }
 }
 
 lazy_static::lazy_static! {
@@ -52,15 +46,9 @@ lazy_static::lazy_static! {
 // Component handle registry
 const MAX_COMPONENT_HANDLES: usize = 64;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct ComponentHandle {
     active: bool,
-}
-
-impl Default for ComponentHandle {
-    fn default() -> Self {
-        ComponentHandle { active: false }
-    }
 }
 
 lazy_static::lazy_static! {
@@ -90,16 +78,39 @@ pub fn get_transition_and_clear() -> String {
 // Public functions — Binary UI update
 // ============================================================================
 
-pub fn platform_set_root_binary(_data: &[u8], _transition: &str) {
+pub fn platform_set_root_binary(data: &[u8], transition: &str) -> Result<(), String> {
     #[cfg(target_os = "ios")]
-    ios::set_root_binary(_data, _transition);
+    {
+        return ios::set_root_binary(data, transition);
+    }
 
     #[cfg(target_os = "android")]
-    super::android::set_root_binary(_data, _transition);
+    {
+        return super::android::set_root_binary(data, transition);
+    }
 
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
-        let _ = (_data, _transition);
+        let _ = (data, transition);
+        Ok(())
+    }
+}
+
+pub fn platform_apply_patches(data: &[u8]) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    {
+        return ios::apply_patches(data);
+    }
+
+    #[cfg(target_os = "android")]
+    {
+        return super::android::apply_patches(data);
+    }
+
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    {
+        let _ = data;
+        Ok(())
     }
 }
 
@@ -423,8 +434,8 @@ pub fn platform_photos_pick(_max: usize, _types: &str) {
     println!("[Dala] photos_pick stub");
 }
 
-pub fn platform_files_pick(_mime_types: &str) {
-    println!("[Dala] files_pick stub");
+pub fn platform_files_pick(_mime_types: &str) -> Result<(), &'static str> {
+    Err("not_supported")
 }
 
 // ============================================================================
@@ -515,20 +526,20 @@ pub fn platform_take_launch_notification<'a>(_env: Env<'a>) -> Option<Term<'a>> 
 // Platform dispatch — storage
 // ============================================================================
 
-pub fn platform_storage_dir<'a>(_env: Env<'a>, _location: &str) -> Option<Term<'a>> {
-    None
+pub fn platform_storage_dir<'a>(env: Env<'a>, _location: &str) -> Option<Term<'a>> {
+    Some((atom(env, "error"), atom(env, "not_supported")).encode(env))
 }
 
-pub fn platform_storage_save_to_photo_library(_path: &str) {
-    println!("[Dala] storage_save_to_photo_library stub");
+pub fn platform_storage_save_to_photo_library(_path: &str) -> Result<(), &'static str> {
+    Err("not_supported")
 }
 
-pub fn platform_storage_save_to_media_store(_path: &str, _type: &str) {
-    println!("[Dala] storage_save_to_media_store stub");
+pub fn platform_storage_save_to_media_store(_path: &str, _type: &str) -> Result<(), &'static str> {
+    Err("not_supported")
 }
 
-pub fn platform_storage_external_files_dir<'a>(_env: Env<'a>, _type: &str) -> Option<Term<'a>> {
-    None
+pub fn platform_storage_external_files_dir<'a>(env: Env<'a>, _type: &str) -> Option<Term<'a>> {
+    Some((atom(env, "error"), atom(env, "not_supported")).encode(env))
 }
 
 // ============================================================================
@@ -684,7 +695,7 @@ pub fn platform_device_locale<'a>(env: Env<'a>) -> Term<'a> {
     return android::device_locale(env);
 
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    return atom(env, "unknown");
+    return "en_US".encode(env);
 }
 
 pub fn platform_device_language<'a>(env: Env<'a>) -> Term<'a> {
@@ -695,7 +706,7 @@ pub fn platform_device_language<'a>(env: Env<'a>) -> Term<'a> {
     return android::device_language(env);
 
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    return atom(env, "unknown");
+    return "en".encode(env);
 }
 
 pub fn platform_device_region<'a>(env: Env<'a>) -> Term<'a> {
@@ -706,7 +717,7 @@ pub fn platform_device_region<'a>(env: Env<'a>) -> Term<'a> {
     return android::device_region(env);
 
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    return atom(env, "unknown");
+    return "US".encode(env);
 }
 
 // ============================================================================

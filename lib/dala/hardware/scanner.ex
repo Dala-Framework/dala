@@ -41,7 +41,7 @@ defmodule Dala.Hardware.Scanner do
         {:noreply, socket}
       end
 
-  Or use `Dala.Ui.Scan.parse_direct/1` to parse a string directly without scanning.
+  Or use `Dala.Ui.Scan.parse/1` to parse a scanned string directly.
   """
 
   @type format ::

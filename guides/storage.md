@@ -1,6 +1,6 @@
 # File Storage
 
-Dala provides a file storage API for reading, writing, and managing files on-device. All operations use named locations instead of raw paths, so your code works identically on iOS and Android.
+Dala provides a file storage API for reading, writing, and managing files on-device. `Dala.Storage` is the public facade (backed by `Dala.Storage.Storage`), and operations use named locations or safe location-relative paths instead of raw absolute paths.
 
 ## Locations
 
@@ -14,10 +14,33 @@ Dala provides a file storage API for reading, writing, and managing files on-dev
 Resolve a location to its absolute path:
 
 ```elixir
-Dala.Storage.dir(:documents)
+{:ok, path} = Dala.Storage.resolve_dir(:documents)
+path = Dala.Storage.dir(:documents)
 #=> "/data/data/com.example.app/Documents"   (Android)
 #=> "/var/mobile/Containers/Data/Application/.../Documents"  (iOS)
 ```
+
+`resolve_dir/1` returns `{:error, :unknown_location}` for unsupported location atoms. `dir/1` raises `ArgumentError` for unknown locations and `RuntimeError` when a device location cannot be resolved.
+
+On a non-device host (tests, local development, or when the NIF is unavailable), core locations resolve under `Application.get_env(:dala, :storage_root)`, `DALA_STORAGE_DIR`, or `System.tmp_dir!()/dala_storage`. On a real device, unavailable native storage returns a structured error instead of falling back to a host path.
+
+## Path inputs
+
+All path-taking storage operations accept either an absolute path or a `{location, relative_path}` tuple:
+
+```elixir
+{:ok, path} = Dala.Storage.write({:documents, "notes/day-1.txt"}, "hello")
+{:ok, "hello"} = Dala.Storage.read({:documents, "notes/day-1.txt"})
+```
+
+Location-relative paths are resolved under the location root and may not escape it. Absolute relative segments, `..` traversal, and NUL bytes are rejected with `{:error, :invalid_path}`:
+
+```elixir
+{:error, :invalid_path} = Dala.Storage.resolve_path(:documents, "../outside.txt")
+{:error, :invalid_path} = Dala.Storage.resolve_path(:documents, "/etc/passwd")
+```
+
+Whole-location operations (`list/1`, and destinations for `copy/2` and `move/2`) also accept a location atom.
 
 ## Basic Operations
 
@@ -25,66 +48,72 @@ Dala.Storage.dir(:documents)
 
 ```elixir
 # Create empty file (creates parent directories)
-{:ok, path} = Dala.Storage.create("/tmp/new_file.txt")
+{:ok, path} = Dala.Storage.create({:temp, "new_file.txt"})
 
 # Create file with content
-{:ok, path} = Dala.Storage.create("/tmp/hello.txt", "Hello, World!")
+{:ok, path} = Dala.Storage.create({:temp, "hello.txt"}, "Hello, World!")
 ```
 
 ### Read and write
 
 ```elixir
 # Read file contents
-{:ok, content} = Dala.Storage.read("/tmp/hello.txt")
-{:ok, text} = Dala.Storage.read_text("/tmp/hello.txt")
+{:ok, content} = Dala.Storage.read({:temp, "hello.txt"})
+{:ok, text} = Dala.Storage.read_text({:temp, "hello.txt"})
 
-# Write file contents
+# Write file contents (creates parent directories)
+{:ok, path} = Dala.Storage.write({:temp, "data.bin"}, <<1, 2, 3>>)
+{:ok, path} = Dala.Storage.write_text({:temp, "hello.txt"}, "Hello!")
+
+# Append to file (creates parent directories and file if missing)
+{:ok, path} = Dala.Storage.append({:temp, "log.txt"}, "New entry\n")
+```
+
+Absolute paths continue to work as well:
+
+```elixir
 {:ok, path} = Dala.Storage.write("/tmp/data.bin", <<1, 2, 3>>)
-{:ok, path} = Dala.Storage.write_text("/tmp/hello.txt", "Hello!")
-
-# Append to file (creates if missing)
-{:ok, path} = Dala.Storage.append("/tmp/log.txt", "New entry\n")
 ```
 
 ### Update existing files
 
 ```elixir
 # Update returns {:error, :enoent} if file doesn't exist
-{:ok, path} = Dala.Storage.update("/tmp/existing.txt", "New content")
-{:error, :enoent} = Dala.Storage.update("/tmp/missing.txt", "Content")
+{:ok, path} = Dala.Storage.update({:documents, "existing.txt"}, "New content")
+{:error, :enoent} = Dala.Storage.update({:documents, "missing.txt"}, "Content")
 ```
 
 ### Delete files
 
 ```elixir
 # Delete file
-:ok = Dala.Storage.delete("/tmp/old.txt")
+:ok = Dala.Storage.delete({:documents, "old.txt"})
 
 # Delete non-empty directory
-:ok = Dala.Storage.delete("/tmp/old_dir", force: true)
+:ok = Dala.Storage.delete({:documents, "old_dir"}, force: true)
 ```
 
 ### Move and copy
 
 ```elixir
-# Move to absolute path
-{:ok, dest} = Dala.Storage.move("/tmp/old.txt", "/tmp/new.txt")
+# Move to absolute path (creates parent directories)
+{:ok, dest} = Dala.Storage.move({:documents, "old.txt"}, "/tmp/new.txt")
 
 # Move to location (keeps original filename)
-{:ok, dest} = Dala.Storage.move("/tmp/file.txt", :documents)
+{:ok, dest} = Dala.Storage.move({:documents, "file.txt"}, :documents)
 
-# Copy file
-{:ok, dest} = Dala.Storage.copy("/tmp/file.txt", :cache)
+# Copy to a location-relative path
+{:ok, dest} = Dala.Storage.copy({:documents, "file.txt"}, {:cache, "copies/file.txt"})
 
 # Export to destination (creates parent dirs)
-{:ok, dest} = Dala.Storage.export("/tmp/file.txt", "/tmp/backup/file.txt")
+{:ok, dest} = Dala.Storage.export({:documents, "file.txt"}, "/tmp/backup/file.txt")
 ```
 
 ## File Information
 
 ```elixir
 # Get file info
-{:ok, info} = Dala.Storage.info("/tmp/clip.mp4")
+{:ok, info} = Dala.Storage.info({:temp, "clip.mp4"})
 #=> %{
 #   name: "clip.mp4",
 #   path: "/tmp/clip.mp4",
@@ -95,9 +124,9 @@ Dala.Storage.dir(:documents)
 # }
 
 # Quick checks
-true = Dala.Storage.exists?("/tmp/file.txt")
-{:ok, 1024} = Dala.Storage.size("/tmp/file.txt")
-".mp4" = Dala.Storage.extension("/tmp/clip.mp4")
+true = Dala.Storage.exists?({:temp, "file.txt"})
+{:ok, 1024} = Dala.Storage.size({:temp, "file.txt"})
+".mp4" = Dala.Storage.extension("clip.mp4")
 ```
 
 ## Listing and querying
@@ -107,11 +136,14 @@ true = Dala.Storage.exists?("/tmp/file.txt")
 {:ok, files} = Dala.Storage.list(:documents)
 #=> ["/data/data/com.example.app/Documents/notes.txt", ...]
 
-# List files in a directory
+# List files in a location-relative directory
+{:ok, files} = Dala.Storage.list({:documents, "notes"})
+
+# List files in an absolute directory
 {:ok, files} = Dala.Storage.list("/tmp")
 
 # Get file metadata (legacy API)
-{:ok, stat} = Dala.Storage.stat("/tmp/file.txt")
+{:ok, stat} = Dala.Storage.stat({:temp, "file.txt"})
 #=> %{name: "file.txt", path: "/tmp/file.txt", size: 1024, modified_at: ~U[...]}
 ```
 
@@ -119,22 +151,7 @@ true = Dala.Storage.exists?("/tmp/file.txt")
 
 ```elixir
 # Ensure parent directories exist
-:ok = Dala.Storage.ensure_dir("/tmp/new_dir/file.txt")
-```
-
-## Working with locations
-
-All functions that accept a path also accept a location atom:
-
-```elixir
-# These are equivalent:
-Dala.Storage.list(:documents)
-Dala.Storage.list(Dala.Storage.dir(:documents))
-
-# Move to location resolves path automatically:
-Dala.Storage.move("/tmp/file.txt", :documents)
-# equivalent to:
-Dala.Storage.move("/tmp/file.txt", Dala.Storage.dir(:documents) <> "/file.txt")
+:ok = Dala.Storage.ensure_dir({:documents, "new_dir/file.txt"})
 ```
 
 ## Platform-specific storage
@@ -190,7 +207,13 @@ end
 def handle_info({:storage, :saved_to_library, path}, socket) do
   {:noreply, socket}
 end
+
+def handle_info({:storage, :error, :save_to_library, reason}, socket) do
+  {:noreply, socket}
+end
 ```
+
+If a platform storage backend is unavailable or fails immediately, the calling screen receives the documented error message instead of crashing.
 
 ## File picker
 
@@ -212,14 +235,34 @@ end
 def handle_info({:files, :cancelled}, socket) do
   {:noreply, socket}
 end
+
+def handle_info({:files, :error, reason}, socket) do
+  {:noreply, socket}
+end
 ```
+
+## Blobs
+
+Blob references hold binary data in native memory and are released with `Dala.Storage.Blob.release/1`:
+
+```elixir
+blob = Dala.Storage.Blob.create(<<1, 2, 3, 4>>, "application/octet-stream")
+sliced = Dala.Storage.Blob.slice(blob, 1, 3)
+base64 = Dala.Storage.Blob.to_base64(sliced)
+{:ok, path} = Dala.Storage.Blob.to_file(sliced, "/tmp/blob.bin")
+
+:ok = Dala.Storage.Blob.release(blob)
+:ok = Dala.Storage.Blob.release(sliced)
+```
+
+Operations on unknown, released, or out-of-range references return `nil` (slice/base64) or `{:error, :invalid_blob}` (file/release) without crashing.
 
 ## Error handling
 
-All operations return `{:ok, value}` or `{:error, reason}`:
+All fallible operations return `{:ok, value}` or `{:error, reason}` where `reason` is typically a POSIX error atom, `:unknown_location`, `:invalid_path`, or `:not_supported`:
 
 ```elixir
-case Dala.Storage.read("/tmp/config.json") do
+case Dala.Storage.read({:documents, "config.json"}) do
   {:ok, content} ->
     Config.parse(content)
 
@@ -240,18 +283,16 @@ defmodule MyApp do
   alias Dala.Storage
 
   def save_note(title, body) do
-    dir = Storage.dir(:documents)
-    path = Path.join(dir, "#{title}.txt")
+    input = {:documents, "notes/#{title}.txt"}
 
-    with :ok <- Storage.ensure_dir(path),
-         {:ok, _} <- Storage.write_text(path, body),
-         {:ok, info} <- Storage.info(path) do
+    with {:ok, _path} <- Storage.write_text(input, body),
+         {:ok, info} <- Storage.info(input) do
       {:ok, info}
     end
   end
 
   def load_notes do
-    case Storage.list(:documents) do
+    case Storage.list({:documents, "notes"}) do
       {:ok, paths} ->
         paths
         |> Enum.filter(&(Storage.extension(&1) == ".txt"))
@@ -266,13 +307,11 @@ defmodule MyApp do
   end
 
   def export_note(title, dest) do
-    src = Path.join(Storage.dir(:documents), "#{title}.txt")
-    Storage.export(src, dest)
+    Storage.export({:documents, "notes/#{title}.txt"}, dest)
   end
 
   def delete_note(title) do
-    path = Path.join(Storage.dir(:documents), "#{title}.txt")
-    Storage.delete(path)
+    Storage.delete({:documents, "notes/#{title}.txt"})
   end
 end
 ```

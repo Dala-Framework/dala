@@ -358,4 +358,24 @@ defmodule Dala.SocketTest do
       assert socket.assigns["string_key"] == "value"
     end
   end
+
+  describe "edge cases" do
+    test "new socket has no changed keys" do
+      socket = Socket.new(MyScreen)
+      refute Socket.changed?(socket, :anything)
+      assert Socket.clear_changed(socket).__dala__.changed == MapSet.new()
+    end
+
+    test "assigning same key to different values keeps changed flag" do
+      socket = Socket.new(MyScreen) |> Socket.assign(:count, 1) |> Socket.assign(:count, 2)
+      assert Socket.changed?(socket, :count)
+      assert socket.assigns.count == 2
+    end
+
+    test "clear_changed resets tracking but keeps assigns" do
+      socket = Socket.new(MyScreen) |> Socket.assign(:count, 1) |> Socket.clear_changed()
+      refute Socket.changed?(socket, :count)
+      assert socket.assigns.count == 1
+    end
+  end
 end

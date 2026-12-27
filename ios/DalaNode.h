@@ -264,13 +264,26 @@ NS_ASSUME_NONNULL_BEGIN
 // Unique identifier for SwiftUI ForEach stability
 @property (nonatomic, copy, nonnull) NSString* nodeId;
 
+// Binary protocol v4 identity and retained protocol tree (root node only).
+@property (nonatomic) uint64_t stableId;
+@property (nonatomic) uint64_t layoutHash;
+@property (nonatomic, strong, nullable) NSDictionary* protocolTree;
+
 /// Create a DalaNode tree from a parsed JSON dictionary (Elixir map → NSDictionary).
 /// Returns nil if the dictionary is malformed.
 + (nullable instancetype)fromDictionary:(nonnull NSDictionary*)dict;
 
-/// Create a DalaNode tree from binary protocol v3 data.
+/// Create a DalaNode tree from binary protocol v4 data.
 /// Returns nil if the data is malformed or unsupported version.
 + (nullable instancetype)fromBinary:(const UInt8 *)bytes length:(NSUInteger)length;
+
+/// Decode a v4 full-tree payload. Logs decode errors and returns nil on failure.
++ (nullable instancetype)decodeBinaryData:(nonnull NSData*)data;
+
+/// Apply a v4 patch frame to the retained protocol tree. Logs errors and
+/// returns a new root node, or nil if patching failed.
++ (nullable instancetype)applyPatchesData:(nonnull NSData*)data
+                                   toRoot:(nonnull DalaNode*)root;
 
 @end
 

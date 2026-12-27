@@ -499,7 +499,7 @@ Node.ping(node)  # => :pong
 ## Further Reading
 
 - [iOS Physical Device Guide](ios_physical_device.md) — Detailed iOS device build process
-- [Rustler in Mobile Guide](rustler_in_mob.md) — Writing NIFs for iOS/Android
+- [Rustler in Mobile Guide](rustler_complete.md) — Writing NIFs for iOS/Android
 - [Agentic Coding Guide](agentic_coding.md) — Using `Dala.Test` to drive the app
 - [Render Engine Deep Dive](render_engine.md) — How UI trees reach the screen
 - [Architecture Overview](architecture.md) — System design and deploy model

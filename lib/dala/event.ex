@@ -16,7 +16,7 @@ defmodule Dala.Event do
 
   alias Dala.Event.Event
 
-  @doc "See `Dala.Event.Event.emit/4`"
+  @doc "See `Dala.Event.Event.emit/5`"
   defdelegate emit(addr, event, payload, target, scope), to: Event
 
   @doc "See `Dala.Event.Event.dispatch/4`"

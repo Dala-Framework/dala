@@ -91,8 +91,9 @@ defmodule Dala.ML.Gpu.Inference do
         {:error, {:unknown_model, name}}
 
       config ->
-        # Build the EXCubeCL pipeline (returns {:ok, pipeline_id})
-        case build_pipeline(config[:stages] || []) do
+        # Create an EXCubeCL pipeline handle. Actual stage inputs/outputs are
+        # bound at predict time (see predict/2), so we don't pre-add dummy stages.
+        case ExCubecl.pipeline() do
           {:ok, pipeline_id} ->
             {:ok, struct!(__MODULE__, Map.put(config, :pipeline_id, pipeline_id))}
 
@@ -346,52 +347,6 @@ defmodule Dala.ML.Gpu.Inference do
   end
 
   defp model_config(_), do: nil
-
-  # ── Private: pipeline building ─────────────────────────────────────────────
-
-  # Build an EXCubeCL pipeline from stage specs.
-  # EXCubeCL 0.4+ uses string kernel names and integer pipeline IDs.
-  defp build_pipeline(stages) when is_list(stages) do
-    # EXCubeCL.pipeline/0 returns {:ok, pipeline_id}
-    case ExCubecl.pipeline() do
-      {:ok, pipeline_id} ->
-        add_stages_to_pipeline(pipeline_id, stages)
-
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
-
-  defp add_stages_to_pipeline(pipeline_id, stages) do
-    Enum.reduce_while(stages, {:ok, pipeline_id}, fn stage, {:ok, pid} ->
-      case add_stage(pid, stage) do
-        :ok -> {:cont, {:ok, pid}}
-        {:error, reason} -> {:halt, {:error, {:stage_add_failed, reason, stage}}}
-      end
-    end)
-  end
-
-  # Add a single stage to the pipeline using EXCubeCL 0.4+ API:
-  # pipeline_add(pipeline_id, kernel_string, inputs, output, params_binary)
-  defp add_stage(pipeline_id, %{op: :run_kernel, kernel: kernel, params: params}) do
-    # EXCubeCL expects string kernel names
-    kernel_string = to_string(kernel)
-    # Params must be encoded as binary for EXCubeCL
-    params_binary = :erlang.term_to_binary(params)
-
-    # inputs and output are bound at runtime during predict/predict_frame,
-    # so we pass empty list and a placeholder output ref here.
-    # The actual pipeline used for inference is rebuilt in predict/2.
-    case ExCubecl.pipeline_add(pipeline_id, kernel_string, [], make_ref(), params_binary) do
-      :ok -> :ok
-      {:ok, _} -> :ok
-      {:error, _} = err -> err
-    end
-  end
-
-  defp add_stage(_pipeline_id, unknown) do
-    {:error, {:unknown_stage, unknown}}
-  end
 
   # ── Private: frame conversion ─────────────────────────────────────────────
 

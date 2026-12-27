@@ -26,7 +26,7 @@ defmodule Dala.Gpu.Compute do
 
       # Check GPU availability
       Dala.Gpu.Compute.device_info()
-      # %{name: "ExCubecl CPU (Rust NIF)", gpu: false, version: "0.4.1"}
+      # %{name: "ExCubecl CPU (Rust NIF)", gpu: false, version: "0.9.0"}
 
       # Create buffers
       a = Dala.Gpu.Compute.buffer([1.0, 2.0, 3.0], {3}, :f32)
@@ -124,6 +124,34 @@ defmodule Dala.Gpu.Compute do
       end
     else
       %{gpu: false, name: "ex_cubecl not installed", backend: :unavailable}
+    end
+  end
+
+  @doc """
+  Return EXCubeCL runtime/backend information.
+
+  Exposes ex_cubecl 0.9+ runtime selection metadata.
+  """
+  @spec runtime_info() :: {:ok, map()} | {:error, term()}
+  def runtime_info do
+    if Code.ensure_loaded?(ExCubecl) and function_exported?(ExCubecl, :runtime_info, 0) do
+      ExCubecl.runtime_info()
+    else
+      {:error, :ex_cubecl_unavailable}
+    end
+  end
+
+  @doc """
+  Select the active EXCubeCL runtime/backend (e.g. `:cpu`, `:wgpu`, `:cuda`, `:metal`).
+
+  Returns `{:ok, runtime}` or `{:error, reason}`.
+  """
+  @spec select_runtime(atom() | String.t()) :: {:ok, String.t()} | {:error, term()}
+  def select_runtime(runtime) do
+    if Code.ensure_loaded?(ExCubecl) and function_exported?(ExCubecl, :select_runtime, 1) do
+      ExCubecl.select_runtime(runtime)
+    else
+      {:error, :ex_cubecl_unavailable}
     end
   end
 

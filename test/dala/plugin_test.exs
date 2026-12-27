@@ -63,7 +63,7 @@ defmodule Dala.PluginTest do
       info = TestPlugin.__plugin_info__()
       assert %Plugin{name: TestPlugin} = info
       assert info.schema_version == "1.0.0"
-      assert info.protocol_version == 3
+      assert info.protocol_version == Dala.Ui.Renderer.Protocol.version()
       assert info.native_api_version == "2.0.0"
     end
 
@@ -138,14 +138,14 @@ defmodule Dala.PluginTest do
       spec = TestPlugin.generate_protocol()
       assert spec.plugin == TestPlugin
       assert spec.schema_version == "1.0.0"
-      assert spec.protocol_version == 3
+      assert spec.protocol_version == Dala.Ui.Renderer.Protocol.version()
       assert %{"video" => _, "map" => _} = spec.field_map
     end
 
     test "generate_manifest/0 returns manifest" do
       manifest = TestPlugin.generate_manifest()
       assert manifest["schema_version"] == "1.0.0"
-      assert manifest["protocol_version"] == 3
+      assert manifest["protocol_version"] == Dala.Ui.Renderer.Protocol.version()
       assert manifest["native_api_version"] == "2.0.0"
       assert %{"video" => _} = manifest["components"]
       assert manifest["capabilities"] != []
@@ -400,7 +400,7 @@ defmodule Dala.PluginTest do
     test "from_json/1 decodes JSON manifest" do
       json = ~s({
         "schema_version": "1.0.0",
-        "protocol_version": 3,
+        "protocol_version": 4,
         "native_api_version": "2.0.0",
         "components": {
           "video": {
@@ -420,7 +420,7 @@ defmodule Dala.PluginTest do
     test "register_from_manifest/1 registers components from manifest" do
       manifest = %{
         "schema_version" => "1.0.0",
-        "protocol_version" => 3,
+        "protocol_version" => 4,
         "native_api_version" => "2.0.0",
         "components" => %{
           "custom_video" => %{"ios" => "CustomVideoView"}
@@ -1213,10 +1213,8 @@ defmodule Dala.PluginTest do
       end
     end
 
-    test "raises on unknown type tag for decode" do
-      assert_raise FunctionClauseError, fn ->
-        Protocol.decode_value(0xFF, <<1>>)
-      end
+    test "returns a structured error on unknown type tag for decode" do
+      assert {:error, {:unsupported_type, 0xFF}} = Protocol.decode_value(0xFF, <<1>>)
     end
   end
 

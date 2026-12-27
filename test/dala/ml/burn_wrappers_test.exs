@@ -1,0 +1,77 @@
+defmodule Dala.ML.BurnWrappersTest do
+  use ExUnit.Case, async: false
+
+  alias Dala.ML.Burn
+
+  test "availability/version helpers do not crash" do
+    assert Burn.available?() in [true, false]
+    assert byte_size(Burn.version()) > 0
+    assert Burn.gpu?() in [true, false]
+    assert Burn.default_device() in [:cpu, :gpu]
+  end
+
+  test "device helpers return expected shapes when burn is available" do
+    if Burn.available?() do
+      assert byte_size(Burn.device_name()) > 0
+      info = Burn.device_info()
+      assert map_size(info) > 0
+      assert Burn.cuda_available?() in [true, false]
+      assert Enum.all?(Burn.available_backends(), &is_atom/1)
+    else
+      assert Burn.available_backends() == []
+    end
+  end
+
+  test "tensor bridge helpers work when ExBurn tensor API is available" do
+    if Burn.available?() and Code.ensure_loaded?(ExBurn.Tensor) do
+      t = Burn.zeros([2, 2], :f32)
+      assert Burn.tensor_shape(t) == [2, 2]
+      assert Burn.tensor_type(t) == :f32
+      assert Burn.tensor_numel(t) == 4
+      assert Burn.tensor_rank(t) == 2
+      assert :ok = Burn.free(t)
+    else
+      :ok
+    end
+  end
+
+  test "compile/2 accepts Axon graphs and ModelState when ExBurn is available" do
+    if Burn.available?() and Code.ensure_loaded?(Axon) do
+      graph = Axon.input("input", shape: {nil, 2}) |> Axon.dense(1)
+
+      compiled = Burn.compile(graph, device: :cpu)
+      assert is_struct(compiled, ExBurn.Model)
+
+      {init_fn, _predict_fn} = Axon.build(graph)
+      model_state = init_fn.(Nx.template({1, 2}, :f32), %{})
+      compiled_state = Burn.compile(model_state, device: :cpu)
+      assert is_struct(compiled_state, ExBurn.Model)
+    else
+      :ok
+    end
+  end
+
+  test "training callback wrappers return functions" do
+    assert is_function(Burn.Training.logging_callback(), 1)
+    assert is_function(Burn.Training.early_stopping_callback(2, 1.0e-4), 1)
+    assert is_function(Burn.Training.screen_callback(self()), 1)
+
+    {cb, agent} = Burn.Training.agent_history_callback()
+    assert is_function(cb, 1)
+    assert is_pid(agent)
+    Agent.stop(agent)
+  end
+
+  test "serving builder returns struct" do
+    if Burn.available?() and Code.ensure_loaded?(ExBurn.Serving) and
+         Code.ensure_loaded?(ExBurn.Model) do
+      model = Burn.new_model()
+      serving = Burn.Serving.new(model, batch_size: 2, batch_timeout: 10)
+      assert is_struct(serving, ExBurn.Serving)
+      status = Burn.Serving.status(serving)
+      assert map_size(status) > 0
+    else
+      :ok
+    end
+  end
+end

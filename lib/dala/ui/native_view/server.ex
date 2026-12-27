@@ -84,14 +84,42 @@ defmodule Dala.Ui.NativeView.Server do
     if plugin_component?(module), do: {:ok, socket}, else: module.update(props, socket)
   end
 
-  defp component_event(module, event, payload, socket) do
+  defp handle_component_event(module, event, payload, screen_pid, id, state) do
     if plugin_component?(module) do
-      socket
+      dispatch_plugin_component_event(module, event, payload)
+      send(screen_pid, Dala.Message.Internal.component_changed(id, module))
+      {:noreply, state}
     else
-      case module.handle_event(event, payload, socket) do
-        {:noreply, ns} -> ns
-        {:reply, _response, ns} -> ns
-      end
+      new_socket = component_event(module, event, payload, state.socket)
+      send(screen_pid, Dala.Message.Internal.component_changed(id, module))
+      {:noreply, %{state | socket: new_socket}}
+    end
+  end
+
+  defp dispatch_plugin_component_event({:plugin_component, type}, event, payload) do
+    case Dala.Plugin.Registry.lookup_component(type) do
+      {:ok, plugin} ->
+        case Dala.Plugin.dispatch_event(plugin, event, payload) do
+          {:ok, _state} ->
+            :ok
+
+          {:error, reason} ->
+            Logger.warning(
+              "Dala.Ui.NativeView.Server: plugin #{type} event #{inspect(event)} failed: #{inspect(reason)}"
+            )
+
+            :error
+        end
+
+      {:error, :not_found} ->
+        :error
+    end
+  end
+
+  defp component_event(module, event, payload, socket) do
+    case module.handle_event(event, payload, socket) do
+      {:noreply, ns} -> ns
+      {:reply, _response, ns} -> ns
     end
   end
 
@@ -136,18 +164,15 @@ defmodule Dala.Ui.NativeView.Server do
 
   def handle_cast(
         {:event, event, payload},
-        %{module: module, socket: socket, screen_pid: screen_pid, id: id} = state
+        %{module: module, screen_pid: screen_pid, id: id} = state
       ) do
-    new_socket = component_event(module, event, payload, socket)
-
-    send(screen_pid, {:component_changed, id, module})
-    {:noreply, %{state | socket: new_socket}}
+    handle_component_event(module, event, payload, screen_pid, id, state)
   end
 
   @impl GenServer
   def handle_info(
         {:component_event, event, payload_json},
-        %{module: module, socket: socket, screen_pid: screen_pid, id: id} = state
+        %{module: module, screen_pid: screen_pid, id: id} = state
       ) do
     payload =
       case :json.decode(payload_json) do
@@ -155,21 +180,55 @@ defmodule Dala.Ui.NativeView.Server do
         _ -> %{}
       end
 
-    new_socket = component_event(module, event, payload, socket)
-
-    send(screen_pid, {:component_changed, id, module})
-    {:noreply, %{state | socket: new_socket}}
+    handle_component_event(module, event, payload, screen_pid, id, state)
   end
 
   def handle_info(
         message,
         %{module: module, socket: socket, screen_pid: screen_pid, id: id} = state
       ) do
-    new_socket = handle_info_message(module, message, socket)
+    payload = inbound_payload(module, message)
+    new_socket = handle_info_message(module, payload, socket)
 
-    send(screen_pid, {:component_changed, id, module})
+    send(screen_pid, Dala.Message.Internal.component_changed(id, module))
     {:noreply, %{state | socket: new_socket}}
   end
+
+  defp inbound_payload(_module, {:dala_message, %Dala.Message{}} = envelope), do: envelope
+
+  defp inbound_payload(module, message) do
+    case message_delivery(module) do
+      :envelope ->
+        case Dala.Message.Ingress.classify(message) do
+          {:ok, envelope} ->
+            Dala.Message.Trace.broadcast(envelope)
+            {:dala_message, envelope}
+
+          :passthrough ->
+            Dala.Message.Ingress.legacy_message(message)
+        end
+
+      _legacy ->
+        if Dala.Message.Trace.enabled?() do
+          case Dala.Message.Ingress.classify(message) do
+            {:ok, envelope} -> Dala.Message.Trace.broadcast(envelope)
+            :passthrough -> :ok
+          end
+        end
+
+        Dala.Message.Ingress.legacy_message(message)
+    end
+  end
+
+  defp message_delivery(module) when is_atom(module) and not is_nil(module) do
+    if function_exported?(module, :__dala_message_delivery__, 0) do
+      module.__dala_message_delivery__()
+    else
+      :legacy
+    end
+  end
+
+  defp message_delivery(_module), do: :legacy
 
   @impl GenServer
   def terminate(reason, %{

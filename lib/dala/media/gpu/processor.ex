@@ -18,7 +18,7 @@ defmodule Dala.Media.Gpu.Processor do
   - All EXCubeCL functions return `{:ok, result}` tuples (not bare values)
   - `ExCubecl.read/1` returns `{:ok, binary()}` (not a list)
   - `ExCubecl.run_kernel/4` returns `{:ok, cmd_id}` (not `:ok`)
-  - `ExCubecl.buffer/3` and `ExCubecl.buffer_zeros/2` return `{:ok, ref}`
+  - `ExCubecl.buffer/3` and the buffer-zeros helper return `{:ok, ref}`
   - `ExCubecl.pipeline/0` returns `{:ok, pipeline_id}`
   - `ExCubecl.submit/1` takes a string job spec
   - `ExCubecl.device_info/0` returns `{:ok, map()}`

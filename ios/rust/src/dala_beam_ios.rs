@@ -375,15 +375,15 @@ pub extern "C" fn dala_start_beam(app_module: *const c_char) {
     #[cfg(not(feature = "dala_release"))]
     {
         args.push(CString::new("-name").expect("Failed to create CString"));
-        args.push(CString::new(&node_name).expect("Failed to create node name CString"));
+        args.push(CString::new(node_name.as_str()).expect("Failed to create node name CString"));
         args.push(CString::new("-setcookie").expect("Failed to create CString"));
         args.push(CString::new("dala_secret").expect("Failed to create CString"));
         args.push(CString::new("-kernel").expect("Failed to create CString"));
         args.push(CString::new("inet_dist_listen_min").expect("Failed to create CString"));
-        args.push(CString::new(&dist_port).expect("Failed to create dist port CString"));
+        args.push(CString::new(dist_port.as_str()).expect("Failed to create dist port CString"));
         args.push(CString::new("-kernel").expect("Failed to create CString"));
         args.push(CString::new("inet_dist_listen_max").expect("Failed to create CString"));
-        args.push(CString::new(&dist_port).expect("Failed to create dist port CString"));
+        args.push(CString::new(dist_port.as_str()).expect("Failed to create dist port CString"));
     }
 
     #[cfg(feature = "dala_release")]
@@ -402,7 +402,7 @@ pub extern "C" fn dala_start_beam(app_module: *const c_char) {
     args.push(CString::new("-pa").expect("Rust error"));
     args.push(CString::new(beams_dir.to_str().expect("Rust error")).expect("Rust error"));
     args.push(CString::new("-eval").expect("Rust error"));
-    args.push(CString::new(&eval_expr).expect("Rust error"));
+    args.push(CString::new(eval_expr.as_str()).expect("Rust error"));
     // Properly NULL-terminate argv for erl_start
     args.push(CString::new("").expect("Rust error")); // placeholder, will be replaced with null ptr
 

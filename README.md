@@ -216,7 +216,7 @@ Also: `Dala.Platform.Clipboard`, `Dala.Platform.Share`, `Dala.Media.Photos`,
 `Dala.Ui.Scan`, `Dala.Permissions`.
 
 Additional APIs: `Dala.Hardware.Bluetooth` (BLE), `Dala.Connectivity.Wifi`, `Dala.Wakelock`,
-`Dala.Storage.Storage`, `Dala.Storage.Blob`, `Dala.Platform.Settings`, `Dala.Platform.State`,
+`Dala.Storage` (with `Dala.Storage.Storage` implementation compatibility), `Dala.Storage.Blob`, `Dala.Platform.Settings`, `Dala.Platform.State`,
 `Dala.Platform.Linking`, `Dala.Platform.Background`, `Dala.Ui.Feedback.Alert`, `Dala.Ui.Embedded.Webview`.
 
 ## Live development

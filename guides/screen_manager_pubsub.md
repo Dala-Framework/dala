@@ -34,11 +34,29 @@ Dala.Screen.Manager.next_id()
 Dala.Screen.Manager.list()
 # => [%{id: 0, name: :home, pid: #PID<0.123.0>, module: MyApp.HomeScreen}]
 
-# Send a message to a screen by identifier
+# Send a raw message to a screen by identifier (legacy behavior)
 Dala.Screen.Manager.dispatch(:home, {:update, data})
 Dala.Screen.Manager.dispatch(0, {:update, data})
 Dala.Screen.Manager.dispatch(pid, {:update, data})
+
+# Send a contract message (validated, delivered as {:dala_message, message})
+{:ok, message} =
+  Dala.Message.new(
+    kind: :dispatch,
+    source: [kind: :service, id: MyApp.Worker],
+    channel: {:worker, :sync},
+    event: :completed
+  )
+
+Dala.Screen.Manager.dispatch(:home, message)
+# Unknown names/ids/pids -> {:error, :not_found}
+# Registered but dead pid -> {:error, :dead_target}
 ```
+
+For non-UI targets from a screen or service, use
+`Dala.Message.dispatch/2` with a pid, registered name, or
+`{:via, mod, key}`; `Dala.Message.emit/2` is the fire-and-forget log-and-drop
+variant. See [`message_bus.md`](message_bus.md) for the full contract.
 
 #### `Dala.Screen`
 
@@ -100,10 +118,12 @@ end
 
 ### Features
 
-- **Simple API**: Subscribe, unsubscribe, broadcast
+- **Simple API**: Subscribe, unsubscribe, broadcast, contract publish
+- **Typed topics**: Legacy binary topics or `{namespace, key}` tuples
+- **Contract delivery**: Opt-in canonical `%Dala.Message{}` envelopes
 - **Local-only**: Fast in-process communication
 - **No dependencies**: Uses Elixir's Registry
-- **Broadcast exclusion**: `broadcast_from/4` excludes the sender
+- **Broadcast exclusion**: `broadcast_from/4` and `publish(..., from: pid)` exclude the sender
 
 ### API
 
@@ -111,21 +131,48 @@ end
 # Start a pubsub instance (in your supervision tree)
 {Dala.PubSub, name: MyApp.PubSub}
 
-# Subscribe to a topic
+# Subscribe to a topic with legacy raw delivery (default)
 Dala.PubSub.subscribe(MyApp.PubSub, "user:123")
+
+# Subscribe for canonical %Dala.Message{} envelopes on a typed topic
+Dala.PubSub.subscribe(MyApp.PubSub, {:user, 123}, delivery: :envelope)
 
 # Unsubscribe from a topic
 Dala.PubSub.unsubscribe(MyApp.PubSub, "user:123")
 
-# Broadcast to all subscribers
+# Broadcast a raw term to raw subscribers (legacy path)
 Dala.PubSub.broadcast(MyApp.PubSub, "user:123", {:message, data})
 
-# Broadcast excluding the sender
+# Broadcast excluding the sender (raw subscribers)
 Dala.PubSub.broadcast_from(MyApp.PubSub, self(), "user:123", {:message, data})
 
-# Get subscriber count
+# Publish a canonical envelope to envelope subscribers
+{:ok, message} =
+  Dala.PubSub.publish(MyApp.PubSub, {:user, 123}, :updated, %{id: 123})
+
+# Publish excluding the sender
+Dala.PubSub.publish(MyApp.PubSub, {:user, 123}, :updated, %{id: 123}, from: self())
+
+# Get subscriber count (counts all live subscribers on the topic)
 Dala.PubSub.subscriber_count(MyApp.PubSub, "user:123")
 ```
+
+### Raw compatibility and migration
+
+Existing code keeps working unchanged:
+
+- `subscribe/2` registers raw delivery; `broadcast/3` and `broadcast_from/4` deliver
+  the exact raw term to raw subscribers only.
+- `publish/4-5` builds a `%Dala.Message{kind: :pubsub}` and delivers
+  `{:dala_message, message}` to `:envelope` subscribers only.
+- Raw and envelope subscribers can share a topic without crossing shapes.
+- Invalid topics, delivery modes, and events return `{:error, reason}` and do
+  not register or deliver.
+
+Migrate incrementally: add envelope subscribers with `delivery: :envelope`,
+publish typed contract messages, then move handlers from raw tuple matching to
+`{:dala_message, %Dala.Message{}}` matching. See
+[`message_bus.md`](message_bus.md) for the envelope contract.
 
 ### Usage Example
 
@@ -141,6 +188,7 @@ defmodule MyApp do
     Supervisor.start_link(children, strategy: :one_for_one)
   end
 end
+```
 
 ```elixir
 defmodule MyApp.ChatScreen do
@@ -179,7 +227,9 @@ end
 
 ### Spark DSL Integration
 
-You can also declare PubSub subscriptions declaratively in your screens:
+You can also declare PubSub subscriptions declaratively in your screens.
+Subscriptions attach on mount and detach on terminate, and are scoped to the
+declared topics (unrelated messages are not forwarded to the handler).
 
 ```elixir
 defmodule MyApp.ChatScreen do
@@ -189,7 +239,9 @@ defmodule MyApp.ChatScreen do
     attribute :messages, :list, default: []
 
     pubsub do
-      subscribe "chat:room:123", on_message: :handle_chat
+      subscribe "chat:room:123",
+        on_message: :handle_chat,
+        pubsub: MyApp.PubSub
     end
 
     screen name: :chat do
@@ -205,6 +257,31 @@ defmodule MyApp.ChatScreen do
   end
 end
 ```
+
+Options:
+
+- `pubsub:` — PubSub instance name (defaults to `Dala.PubSub`)
+- `delivery:` — `:raw` (default; handler receives the original raw message
+  shape from `broadcast/3`) or `:envelope` (handler receives
+  `%Dala.Message{}` from `publish/4-5`)
+
+```elixir
+pubsub do
+  subscribe {:chat, "room:123"},
+    on_message: :handle_chat,
+    pubsub: MyApp.PubSub,
+    delivery: :envelope
+end
+
+def handle_chat(%Dala.Message{event: :message, payload: text}, socket) do
+  {:noreply, Dala.Socket.assign(socket, :last_message, text)}
+end
+```
+
+Legacy DSL subscriptions without `pubsub:`/`delivery:` keep the documented raw
+handler shape. Previously the transformer forwarded every `handle_info`
+message to the handler; now only messages delivered for declared topics reach
+it (pass through other messages with your own `handle_info/2` if needed).
 
 ## Comparison with Phoenix.PubSub
 

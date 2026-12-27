@@ -912,7 +912,7 @@ All events are delivered to the screen process via `handle_event/3`. Every `on_t
 | `on_remove: :tag` | `:tag` |
 | `on_page_change: :tag` | `{:page_change, index}` |
 
-## Screen registration with `Dala.App.screens/1`
+## Screen registration with `screens/1`
 
 Register screen modules in your app's `navigation/1` callback using `screens/1`. This validates at compile time that modules are valid `Dala.Screen` modules:
 

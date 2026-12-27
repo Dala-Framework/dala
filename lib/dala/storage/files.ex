@@ -8,7 +8,8 @@ defmodule Dala.Storage.Files do
   Results arrive as:
 
       handle_info({:files, :picked,    items},   socket)
-      handle_info({:files, :cancelled},           socket)
+      handle_info({:files, :cancelled},          socket)
+      handle_info({:files, :error,     reason},  socket)
 
   Each item in `items` is:
 
@@ -24,8 +25,9 @@ defmodule Dala.Storage.Files do
   Options:
     * `:types` — list of MIME type patterns (default: `["*/*"]`)
 
-  Results arrive via `handle_info` as `{:files, :picked, items}` or
-  `{:files, :cancelled}`.
+  Results arrive via `handle_info` as `{:files, :picked, items}`,
+  `{:files, :cancelled}`, or `{:files, :error, reason}` when the picker is
+  unavailable or fails.
 
   Returns the socket unchanged.
   """
@@ -33,7 +35,7 @@ defmodule Dala.Storage.Files do
   def pick(socket, opts \\ []) do
     types = Keyword.get(opts, :types, ["*/*"])
     types_json = :json.encode(types)
-    Dala.Platform.Native.files_pick(types_json)
+    Dala.Storage.Async.files_pick(types_json)
     socket
   end
 end

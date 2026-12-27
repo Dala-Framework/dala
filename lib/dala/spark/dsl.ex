@@ -78,7 +78,11 @@ defmodule Dala.Spark.Dsl do
 
   defmodule PubSubSubscription do
     @moduledoc false
-    defstruct topic: nil, on_message: nil, __spark_metadata__: nil
+    defstruct topic: nil,
+              on_message: nil,
+              pubsub: Dala.PubSub,
+              delivery: :raw,
+              __spark_metadata__: nil
   end
 
   @pubsub_subscription %Spark.Dsl.Entity{
@@ -87,11 +91,21 @@ defmodule Dala.Spark.Dsl do
     describe: "Subscribe to a PubSub topic with a message handler",
     args: [:topic],
     schema: [
-      topic: [type: :string, required: true, doc: "Topic to subscribe to"],
+      topic: [type: :any, required: true, doc: "Topic to subscribe to"],
       on_message: [
         type: :atom,
         required: true,
         doc: "Handler function name to call when message arrives"
+      ],
+      pubsub: [
+        type: :atom,
+        default: Dala.PubSub,
+        doc: "PubSub instance name (defaults to Dala.PubSub)"
+      ],
+      delivery: [
+        type: {:one_of, [:raw, :envelope]},
+        default: :raw,
+        doc: "Delivery mode: :raw (legacy handler shape) or :envelope"
       ]
     ]
   }

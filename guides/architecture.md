@@ -34,7 +34,7 @@ The rendering layer is thin: `render/1` returns a plain Elixir map (the componen
 
 ### Dala.Socket changes tracking
 
-`Dala.Socket` now tracks changed assign keys in `__dala__.changed` (initialized in the struct definition, not just in `new/2`). `Dala.Screen.do_render/3` skips rendering when nothing changed and no navigation occurred — avoids unnecessary binary encoding + native diffing.
+`Dala.Socket` now tracks changed assign keys in `__dala__.changed` (initialized in the struct definition, not just in `new/2`). `Dala.Screen` (internal `do_render/3`) skips rendering when nothing changed and no navigation occurred — avoids unnecessary binary encoding + native diffing.
 
 Use `Dala.Socket.changed?/2` to check if specific keys changed:
 

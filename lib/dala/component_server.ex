@@ -2,7 +2,7 @@ defmodule Dala.ComponentServer do
   @moduledoc """
   Public API for component server operations.
 
-  This module delegates to `Dala.Ui.NativeView.Server` for managing
+  This module delegates to the internal native-view server for managing
   component processes.
   """
 

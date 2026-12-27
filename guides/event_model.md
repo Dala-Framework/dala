@@ -16,6 +16,10 @@ renderers map onto it, and user code reads it.
   are transparent to event routing
 - IDs accept any non-pid term (atom, binary, integer, tuple, …); prefer atoms
   for compile-time-known IDs and binaries for data-derived ones
+- Process-to-process traffic beyond widget events uses the canonical
+  `%Dala.Message{}` contract — see [`message_bus.md`](message_bus.md). UI event
+  envelopes convert losslessly with `Dala.Message.from_event/1` and
+  `Dala.Message.to_event/1`.
 
 ## Address
 

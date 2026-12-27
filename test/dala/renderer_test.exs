@@ -1,14 +1,44 @@
 defmodule Dala.RendererTest do
   use ExUnit.Case, async: true
   alias Dala.Renderer
+  alias Dala.Ui.Renderer.Decoder
 
   # Mock NIF for testing
   defmodule MockNIF do
     use Agent
 
-    def start_link, do: Agent.start_link(fn -> %{calls: [], tap_next: 0} end, name: __MODULE__)
-    def reset, do: Agent.update(__MODULE__, fn _ -> %{calls: [], tap_next: 0} end)
+    def start_link,
+      do:
+        Agent.start_link(
+          fn ->
+            %{
+              calls: [],
+              tap_next: 0,
+              apply_patches_result: :ok,
+              set_root_binary_result: :ok
+            }
+          end,
+          name: __MODULE__
+        )
+
+    def reset,
+      do:
+        Agent.update(__MODULE__, fn _ ->
+          %{
+            calls: [],
+            tap_next: 0,
+            apply_patches_result: :ok,
+            set_root_binary_result: :ok
+          }
+        end)
+
     def calls, do: Agent.get(__MODULE__, & &1.calls)
+
+    def set_apply_patches_result(result),
+      do: Agent.update(__MODULE__, &%{&1 | apply_patches_result: result})
+
+    def set_root_binary_result(result),
+      do: Agent.update(__MODULE__, &%{&1 | set_root_binary_result: result})
 
     def clear_taps,
       do: Agent.update(__MODULE__, fn s -> %{s | calls: [{:clear_taps, []} | s.calls]} end)
@@ -16,20 +46,26 @@ defmodule Dala.RendererTest do
     def set_transition(t),
       do: Agent.update(__MODULE__, fn s -> %{s | calls: [{:set_transition, [t]} | s.calls]} end)
 
-    def set_root_binary(b),
-      do: Agent.update(__MODULE__, fn s -> %{s | calls: [{:set_root_binary, [b]} | s.calls]} end)
+    def set_root_binary(b) do
+      Agent.get_and_update(__MODULE__, fn s ->
+        {s.set_root_binary_result, %{s | calls: [{:set_root_binary, [b]} | s.calls]}}
+      end)
+    end
 
     def set_taps(t),
       do: Agent.update(__MODULE__, fn s -> %{s | calls: [{:set_taps, [t]} | s.calls]} end)
 
-    def apply_patches(b),
-      do: Agent.update(__MODULE__, fn s -> %{s | calls: [{:apply_patches, [b]} | s.calls]} end)
+    def apply_patches(b) do
+      Agent.get_and_update(__MODULE__, fn s ->
+        {s.apply_patches_result, %{s | calls: [{:apply_patches, [b]} | s.calls]}}
+      end)
+    end
 
-    def register_tap(pid),
-      do:
-        Agent.get_and_update(__MODULE__, fn s ->
-          {s.tap_next, %{s | calls: [{:register_tap, [pid]} | s.calls], tap_next: s.tap_next + 1}}
-        end)
+    def register_tap(pid) do
+      Agent.get_and_update(__MODULE__, fn s ->
+        {s.tap_next, %{s | calls: [{:register_tap, [pid]} | s.calls], tap_next: s.tap_next + 1}}
+      end)
+    end
   end
 
   setup do
@@ -70,6 +106,12 @@ defmodule Dala.RendererTest do
       tree = %{type: :column, props: %{}, children: []}
       assert {:ok, :binary_tree} = Renderer.render(tree, :android, MockNIF)
     end
+
+    test "propagates native set_root_binary errors" do
+      MockNIF.set_root_binary_result({:error, :native_rejected})
+      tree = %{type: :column, props: %{}, children: []}
+      assert {:error, :native_rejected} = Renderer.render(tree, :android, MockNIF)
+    end
   end
 
   describe "render_fast/3" do
@@ -97,27 +139,37 @@ defmodule Dala.RendererTest do
       new_tree = %{type: :text, props: %{text: "World"}, children: []}
 
       {:ok, patches} = Renderer.render_patches(old_tree, new_tree, :android, MockNIF)
-
-      # The diff should produce a patch (either update_props or patch_node)
       assert length(patches) >= 1
     end
 
-    test "sends v3 binary frame for prop-only updates" do
-      old_tree = %{type: :text, props: %{text: "Hello"}, children: []}
-      new_tree = %{type: :text, props: %{text: "World"}, children: []}
+    test "sends v4 binary frame for prop-only updates" do
+      old_tree = %{
+        type: :text,
+        props: %{text: "Hello", color: "blue", padding: 10.0},
+        children: []
+      }
+
+      new_tree = %{
+        type: :text,
+        props: %{text: "World", color: "blue", padding: 10.0},
+        children: []
+      }
 
       {:ok, _patches} = Renderer.render_patches(old_tree, new_tree, :android, MockNIF)
 
-      # For prop-only updates, apply_patches should be called with binary data
-      apply_patches_calls =
+      [{:apply_patches, [binary]}] =
         Enum.filter(MockNIF.calls(), fn {f, _} -> f == :apply_patches end)
 
-      if length(apply_patches_calls) > 0 do
-        [{:apply_patches, [binary]}] = apply_patches_calls
-        # Verify v3 header
-        <<0xDA::8, 0xA1::8, version::little-16, _rest::binary>> = binary
-        assert version == 3
-      end
+      <<0xDA::8, 0xA1::8, version::little-16, 0::little-16, msg_type::8, 0::8,
+        op_count::little-32, _rest::binary>> = binary
+
+      assert version == 4
+      assert msg_type == 2
+      assert op_count == 1
+
+      {:ok, [op]} = Decoder.decode_frame(binary)
+      assert op.op == :patch_node
+      assert op.props.text == "World"
     end
 
     test "sends patches via apply_patches for structural changes" do
@@ -130,8 +182,6 @@ defmodule Dala.RendererTest do
       }
 
       {:ok, patches} = Renderer.render_patches(old_tree, new_tree, :android, MockNIF)
-
-      # Structural changes produce insert patches
       assert length(patches) > 0
 
       assert Enum.any?(patches, fn
@@ -139,27 +189,43 @@ defmodule Dala.RendererTest do
                _ -> false
              end)
 
-      # Patches are sent via apply_patches as binary frame
-      assert Enum.any?(MockNIF.calls(), fn {f, _} -> f == :apply_patches end)
+      [{:apply_patches, [binary]}] =
+        Enum.filter(MockNIF.calls(), fn {f, _} -> f == :apply_patches end)
+
+      {:ok, [op]} = Decoder.decode_frame(binary)
+      assert op.op == :create_node
+      assert op.node.kind == :text
     end
 
     test "returns empty patches when nothing changed" do
       tree = %{type: :text, props: %{text: "Same"}, children: []}
       {:ok, patches} = Renderer.render_patches(tree, tree, :android, MockNIF)
       assert patches == []
-      # No NIF calls when nothing changed
       assert MockNIF.calls() == []
     end
 
-    test "render_patches with nil old tree sends replace patch" do
-      new_tree = %{type: :column, props: %{}, children: []}
-      {:ok, patches} = Renderer.render_patches(nil, new_tree, :android, MockNIF)
-      assert length(patches) > 0
+    test "render_patches with nil old tree sends a full tree, not a patch" do
+      new_tree = %{
+        type: :column,
+        props: %{},
+        children: [%{type: :text, props: %{text: "Hello"}, children: []}]
+      }
 
-      assert Enum.any?(patches, fn
-               {:replace, _, _} -> true
-               _ -> false
-             end)
+      {:ok, patches} = Renderer.render_patches(nil, new_tree, :android, MockNIF)
+      assert patches == []
+
+      calls = MockNIF.calls()
+      assert Enum.any?(calls, fn {f, _} -> f == :set_root_binary end)
+      refute Enum.any?(calls, fn {f, _} -> f == :apply_patches end)
+
+      {:set_root_binary, [binary]} = Enum.find(calls, fn {f, _} -> f == :set_root_binary end)
+
+      <<0xDA::8, 0xA1::8, 4::little-16, 0::little-16, 1::8, 0::8, node_count::little-32,
+        _::binary>> = binary
+
+      assert node_count == 2
+      assert {:ok, state} = Decoder.decode_tree(binary)
+      assert map_size(state.nodes) == 2
     end
 
     test "render_patches with nil new tree sends remove patch" do
@@ -171,23 +237,15 @@ defmodule Dala.RendererTest do
                {:remove, _} -> true
                _ -> false
              end)
-    end
-
-    test "render_patches produces valid v3 binary frame" do
-      old_tree = %{type: :text, props: %{text: "Hello"}, children: []}
-      new_tree = %{type: :text, props: %{text: "World"}, children: []}
-
-      {:ok, _patches} = Renderer.render_patches(old_tree, new_tree, :android, MockNIF)
 
       [{:apply_patches, [binary]}] =
         Enum.filter(MockNIF.calls(), fn {f, _} -> f == :apply_patches end)
 
-      # v3 header: magic bytes + version
-      <<0xDA::8, 0xA1::8, version::little-16, _rest::binary>> = binary
-      assert version == 3
+      {:ok, [op]} = Decoder.decode_frame(binary)
+      assert op.op == :remove
     end
 
-    test "render_patches with deep tree produces correct patches" do
+    test "render_patches with deep tree produces patches for changed leaf" do
       old_tree = %{
         type: :column,
         props: %{},
@@ -219,37 +277,10 @@ defmodule Dala.RendererTest do
       }
 
       {:ok, patches} = Renderer.render_patches(old_tree, new_tree, :android, MockNIF)
-      # Should produce patches for the changed text node
       assert length(patches) > 0
     end
 
-    test "render_patches with child removal produces remove patch" do
-      old_tree = %{
-        type: :column,
-        props: %{},
-        children: [
-          %{type: :text, props: %{text: "Keep"}, children: []},
-          %{type: :text, props: %{text: "Remove"}, children: []}
-        ]
-      }
-
-      new_tree = %{
-        type: :column,
-        props: %{},
-        children: [
-          %{type: :text, props: %{text: "Keep"}, children: []}
-        ]
-      }
-
-      {:ok, patches} = Renderer.render_patches(old_tree, new_tree, :android, MockNIF)
-
-      assert Enum.any?(patches, fn
-               {:remove, _} -> true
-               _ -> false
-             end)
-    end
-
-    test "render_patches with type change produces replace patch" do
+    test "render_patches with type change encodes replace_node" do
       old_tree = %{type: :text, props: %{text: "Hello"}, children: []}
       new_tree = %{type: :button, props: %{text: "Hello"}, children: []}
 
@@ -259,26 +290,70 @@ defmodule Dala.RendererTest do
                {:replace, _, _} -> true
                _ -> false
              end)
+
+      [{:apply_patches, [binary]}] =
+        Enum.filter(MockNIF.calls(), fn {f, _} -> f == :apply_patches end)
+
+      {:ok, [op]} = Decoder.decode_frame(binary)
+      assert op.op == :replace_node
+      assert op.node.kind == :button
+    end
+
+    test "patch not_supported falls back to full tree render" do
+      MockNIF.set_apply_patches_result({:error, :not_supported})
+      old_tree = %{type: :text, props: %{text: "Hello"}, children: []}
+      new_tree = %{type: :text, props: %{text: "World"}, children: []}
+
+      {:ok, patches} = Renderer.render_patches(old_tree, new_tree, :android, MockNIF)
+      assert length(patches) >= 1
+
+      calls = MockNIF.calls()
+      assert Enum.any?(calls, fn {f, _} -> f == :apply_patches end)
+      assert Enum.any?(calls, fn {f, _} -> f == :set_root_binary end)
+    end
+
+    test "patch error falls back to full tree render" do
+      MockNIF.set_apply_patches_result({:error, :native_patch_failed})
+      old_tree = %{type: :text, props: %{text: "Hello"}, children: []}
+      new_tree = %{type: :text, props: %{text: "World"}, children: []}
+
+      {:ok, _patches} = Renderer.render_patches(old_tree, new_tree, :android, MockNIF)
+
+      calls = MockNIF.calls()
+      assert Enum.any?(calls, fn {f, _} -> f == :apply_patches end)
+      assert Enum.any?(calls, fn {f, _} -> f == :set_root_binary end)
+    end
+
+    test "fallback full tree failure propagates a patch_failed error" do
+      MockNIF.set_apply_patches_result({:error, :not_supported})
+      MockNIF.set_root_binary_result({:error, :nif_dead})
+      old_tree = %{type: :text, props: %{text: "Hello"}, children: []}
+      new_tree = %{type: :text, props: %{text: "World"}, children: []}
+
+      assert {:error, {:patch_failed, :not_supported, :nif_dead}} =
+               Renderer.render_patches(old_tree, new_tree, :android, MockNIF)
     end
   end
 
-  describe "v3 binary encoding in render output" do
-    test "render produces v3 binary tree header" do
+  describe "v4 binary encoding in render output" do
+    test "render produces v4 binary tree header" do
       tree = %{type: :column, props: %{}, children: []}
       Renderer.render(tree, :android, MockNIF)
 
       {:set_root_binary, [binary]} =
         Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root_binary end)
 
-      # v3 full tree header: [0xDA, 0xA1, version::little-16, flags::little-16, node_count::little-64]
-      <<0xDA::8, 0xA1::8, version::little-16, _flags::little-16, node_count::little-64,
-        _rest::binary>> = binary
+      <<0xDA::8, 0xA1::8, version::little-16, flags::little-16, msg_type::8, reserved::8,
+        node_count::little-32, _rest::binary>> = binary
 
-      assert version == 3
+      assert version == 4
+      assert flags == 0
+      assert msg_type == 1
+      assert reserved == 0
       assert node_count == 1
     end
 
-    test "render produces v3 binary with children" do
+    test "render produces v4 binary with children" do
       tree = %{
         type: :column,
         props: %{},
@@ -292,40 +367,50 @@ defmodule Dala.RendererTest do
       {:set_root_binary, [binary]} =
         Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root_binary end)
 
-      <<0xDA::8, 0xA1::8, version::little-16, _flags::little-16, node_count::little-64,
+      <<0xDA::8, 0xA1::8, 4::little-16, 0::little-16, 1::8, 0::8, node_count::little-32,
         _rest::binary>> = binary
 
-      assert version == 3
       assert node_count == 2
     end
 
-    test "render_fast produces v3 binary tree header" do
+    test "render_fast produces v4 binary tree header" do
       tree = %{type: :column, props: %{}, children: []}
       Renderer.render_fast(tree, :android, MockNIF)
 
       {:set_root_binary, [binary]} =
         Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root_binary end)
 
-      <<0xDA::8, 0xA1::8, version::little-16, _flags::little-16, node_count::little-64,
-        _rest::binary>> = binary
+      <<0xDA::8, 0xA1::8, version::little-16, 0::little-16, msg_type::8, 0::8,
+        node_count::little-32, _::binary>> = binary
 
-      assert version == 3
+      assert version == 4
+      assert msg_type == 1
       assert node_count == 1
     end
   end
 
-  describe "encode helpers (v3)" do
-    test "encode_frame/1 wraps patches with v3 header and frame markers" do
+  describe "encode helpers (v4)" do
+    test "encode_frame/1 wraps patches with v4 header and exact op count" do
       patch = {:remove, "node-1"}
       binary = Renderer.encode_frame([patch])
 
-      <<0xDA::8, 0xA1::8, version::little-16, patch_count::little-16, 0x00::8, rest::binary>> =
-        binary
+      <<0xDA::8, 0xA1::8, version::little-16, flags::little-16, msg_type::8, reserved::8,
+        op_count::little-32, opcode::8, _rest::binary>> = binary
 
-      assert version == 3
-      assert patch_count == 1
-      # ends with FRAME_END
-      assert :binary.last(rest) == 0xFF
+      assert version == 4
+      assert flags == 0
+      assert msg_type == 2
+      assert reserved == 0
+      assert op_count == 1
+      assert opcode == 0x02
+      refute :binary.last(binary) == 0xFF
+    end
+
+    test "empty patch list produces a valid empty v4 frame" do
+      binary = Renderer.encode_frame([])
+
+      <<0xDA::8, 0xA1::8, 4::little-16, 0::little-16, 2::8, 0::8, 0::little-32>> = binary
+      assert byte_size(binary) == 12
     end
 
     test "encode_set_text/2 encodes opcode, hashed id, and utf8 payload" do
@@ -355,11 +440,11 @@ defmodule Dala.RendererTest do
       assert body == payload
     end
 
-    test "encode_patch_node/3 encodes opcode, id, mask, and changed text field" do
+    test "encode_patch_node/3 encodes opcode, id, u64 mask, and TLV props" do
       binary = Renderer.encode_patch_node("n1", 0x0001, %{text: "Updated"})
 
-      <<0x04::8, id::little-64, mask::little-16, 1::8, len::little-16, text::binary-size(len)>> =
-        binary
+      <<0x04::8, id::little-64, mask::little-64, 1::little-16, 1::8, len::little-16,
+        text::binary-size(len)>> = binary
 
       assert id == Dala.Node.stable_id("n1")
       assert mask == 0x0001
@@ -370,23 +455,31 @@ defmodule Dala.RendererTest do
       node = Dala.Node.from_map(%{type: :text, props: %{text: "Hi"}, children: []}, "n1")
       binary = Renderer.encode_frame([{:update_props, node.id, %{text: "Yo"}}])
 
-      <<0xDA::8, 0xA1::8, 3::little-16, 1::little-16, 0x00::8, 0x03::8, id::little-64,
-        _rest::binary>> = binary
-
+      <<_header::binary-size(12), 0x03::8, id::little-64, _rest::binary>> = binary
       assert id == Dala.Node.stable_id(node.id)
+
+      {:ok, [op]} = Decoder.decode_frame(binary)
+      assert op.op == :update
+      assert op.props.text == "Yo"
     end
 
-    test "encode_frame/1 encodes insert patch with node payload" do
+    test "encode_frame/1 encodes insert patch with node record payload" do
       node = Dala.Node.from_map(%{type: :text, props: %{text: "Hi"}, children: []}, "child")
       binary = Renderer.encode_frame([{:insert, "root", 0, node}])
 
-      <<0xDA::8, 0xA1::8, 3::little-16, 1::little-16, 0x00::8, 0x01::8, id::little-64,
-        parent::little-64, index::little-32, _type::8, _layout_hash::little-64, _rest::binary>> =
-        binary
+      <<_header::binary-size(12), 0x01::8, parent::little-64, index::little-32, id::little-64,
+        kind::8, _layout_hash::little-64, _rest::binary>> = binary
 
       assert id == Dala.Node.stable_id("child")
+      assert kind == Dala.Ui.Renderer.Protocol.kind_to_byte(:text)
       assert parent == Dala.Node.stable_id("root")
       assert index == 0
+
+      {:ok, [op]} = Decoder.decode_frame(binary)
+      assert op.op == :create_node
+      assert op.parent == Dala.Node.stable_id("root")
+      assert op.node.id == Dala.Node.stable_id("child")
+      assert op.node.kind == :text
     end
   end
 
@@ -461,6 +554,18 @@ defmodule Dala.RendererTest do
 
       assert merged.props == %{text_size: :xl, text_color: :black, padding: 8}
       assert Dala.Ui.Style.put(base, :padding, 16).props.padding == 16
+    end
+  end
+
+  describe "edge cases" do
+    test "resolve_prop passes through non-function values" do
+      assert Renderer.resolve_prop(nil, %{}) == nil
+      assert Renderer.resolve_prop(false, %{}) == false
+      assert Renderer.resolve_prop([1, 2], %{a: 1}) == [1, 2]
+    end
+
+    test "resolve_prop evaluates function against assigns" do
+      assert Renderer.resolve_prop(fn a -> a[:name] end, %{name: "Dala"}) == "Dala"
     end
   end
 end

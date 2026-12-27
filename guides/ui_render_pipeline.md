@@ -96,7 +96,7 @@ Binary format (version 3):
 
 ### 4. NIF Call (Rust)
 
-The binary is passed to the Rust NIF via `Dala.Platform.Native.set_root_binary/1` or `Dala.Platform.Native.apply_patches/1`:
+The binary is passed to the Rust NIF via the `set_root_binary/1` NIF or the `apply_patches/1` NIF:
 
 ```rust
 // native/dala_nif/src/lib.rs

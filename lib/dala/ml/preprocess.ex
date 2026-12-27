@@ -98,7 +98,7 @@ defmodule Dala.ML.Preprocess do
         # Step 1: gather columns — for each source row, pick the right columns
         tensor_reordered =
           Enum.map(col_indices_list, fn ci ->
-            Nx.take(tensor, Nx.tensor(ci), axis: 1)
+            Nx.take(tensor, Nx.tensor([ci]), axis: 1)
           end)
           |> then(fn slices ->
             # Each slice is {orig_h, 1, 3}, concatenate along axis 1 → {orig_h, w, 3}
@@ -107,7 +107,7 @@ defmodule Dala.ML.Preprocess do
 
         # Step 2: gather rows — pick the right rows from the column-reordered tensor
         Enum.map(row_indices_list, fn ri ->
-          Nx.take(tensor_reordered, Nx.tensor(ri), axis: 0)
+          Nx.take(tensor_reordered, Nx.tensor([ri]), axis: 0)
         end)
         |> then(fn slices ->
           # Each slice is {1, w, 3}, concatenate along axis 0 → {h, w, 3}

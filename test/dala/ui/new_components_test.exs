@@ -11,7 +11,7 @@ defmodule Dala.Ui.NewComponentsTest do
       assert comp, "missing component #{name}"
       assert comp.name == name
       assert comp.type == name
-      assert is_list(comp.props)
+      assert length(comp.props) > 0
       assert comp.doc != ""
     end
 

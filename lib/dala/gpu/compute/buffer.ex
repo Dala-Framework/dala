@@ -49,10 +49,11 @@ defmodule Dala.Gpu.Compute.Buffer do
 
   @doc "Create a GPU buffer from a raw binary."
   @spec from_binary(binary(), tuple(), atom()) :: t()
-  def from_binary(data, shape, dtype \\ :u8) do
-    # EXCubeCL expects a list, so we convert binary to list
-    list_data = :erlang.binary_to_list(data)
-    new(list_data, shape, dtype)
+  def from_binary(data, shape, dtype \\ :u8) when is_binary(data) do
+    shape_list = Tuple.to_list(shape)
+    {:ok, ref} = ExCubecl.buffer(data, shape_list, dtype)
+    {:ok, size_bytes} = ExCubecl.size(ref)
+    %__MODULE__{ref: ref, shape: shape, dtype: dtype, size_bytes: size_bytes}
   end
 
   @doc "Return the total number of elements in the buffer."

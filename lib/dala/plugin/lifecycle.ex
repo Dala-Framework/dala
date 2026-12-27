@@ -6,35 +6,8 @@ defmodule Dala.Plugin.Lifecycle do
 
       :registered → :initialized → :active → :registered → :unloaded
 
-  Each transition validates prerequisites and updates the registry.
-
-  ## Lifecycle States
-
-  - `:registered` — Plugin struct is in the registry, no resources allocated
-  - `:initialized` — `init/1` called successfully, resources allocated
-  - `:active` — Dependencies satisfied, plugin is ready for use
-  - `:error` — An error occurred during a transition
-  - `:unloaded` — `cleanup/1` called, plugin removed from active service
-
-  ## Usage
-
-      # Initialize a plugin (allocates resources)
-      {:ok, state} = Dala.Plugin.Lifecycle.init(MyPlugin, opts: [])
-
-      # Activate a plugin (checks dependencies, marks ready)
-      :ok = Dala.Plugin.Lifecycle.activate(MyPlugin)
-
-      # Check if a plugin supports a platform
-      true = Dala.Plugin.Lifecycle.supports_platform?(MyPlugin, :ios)
-
-      # Negotiate capabilities
-      {:ok, [:gestures, :animation]} = Dala.Plugin.Lifecycle.negotiate_capabilities(MyPlugin, [:gestures, :animation, :textures])
-
-      # Deactivate (marks as registered again)
-      :ok = Dala.Plugin.Lifecycle.deactivate(MyPlugin)
-
-      # Cleanup (releases resources)
-      :ok = Dala.Plugin.Lifecycle.cleanup(MyPlugin)
+  Lifecycle functions accept a plugin module, name alias, or manifest
+  identity. Unregistered plugins return `{:error, :not_registered}`.
   """
 
   alias Dala.Plugin.Registry
@@ -46,25 +19,29 @@ defmodule Dala.Plugin.Lifecycle do
 
   Transitions status from `:registered` → `:initialized` on success.
   Transitions to `:error` on failure.
-
-  Returns `{:ok, state}` on success or `{:error, reason}` on failure.
   """
-  @spec init(module(), keyword()) :: {:ok, term()} | {:error, term()}
-  def init(plugin_module, opts \\ []) do
-    current_status = Registry.get_status(plugin_module)
+  @spec init(module() | term(), keyword()) :: {:ok, term()} | {:error, term()}
+  def init(plugin_identifier, opts \\ []) do
+    with {:ok, identity, plugin} <- resolve(plugin_identifier) do
+      current_status = Registry.get_status(identity)
 
-    if current_status != :registered do
-      {:error, {:invalid_transition, current_status, :initialized}}
-    else
-      case plugin_module.init(opts) do
-        {:ok, state} ->
-          Registry.set_status(plugin_module, :initialized)
-          Registry.set_state(plugin_module, state)
-          {:ok, state}
+      if current_status != :registered do
+        {:error, {:invalid_transition, current_status, :initialized}}
+      else
+        case invoke(plugin, :init, [opts], {:ok, nil}) do
+          {:ok, state} ->
+            Registry.set_status(identity, :initialized)
+            Registry.set_state(identity, state)
+            {:ok, state}
 
-        {:error, reason} ->
-          Registry.set_status(plugin_module, :error)
-          {:error, reason}
+          {:error, reason} ->
+            Registry.set_status(identity, :error)
+            {:error, reason}
+
+          other ->
+            Registry.set_status(identity, :error)
+            {:error, {:invalid_callback_return, other}}
+        end
       end
     end
   end
@@ -74,94 +51,86 @@ defmodule Dala.Plugin.Lifecycle do
 
   Checks that all declared dependencies are satisfied (registered and
   version-compatible) before allowing activation.
-
-  Returns `:ok` on success or `{:error, reason}` on failure.
   """
-  @spec activate(module()) :: :ok | {:error, term()}
-  def activate(plugin_module) do
-    current_status = Registry.get_status(plugin_module)
+  @spec activate(term()) :: :ok | {:error, term()}
+  def activate(plugin_identifier) do
+    with {:ok, identity, _plugin} <- resolve(plugin_identifier) do
+      current_status = Registry.get_status(identity)
 
-    if current_status != :initialized do
-      {:error, {:invalid_transition, current_status, :active}}
-    else
-      case check_dependencies(plugin_module) do
-        :ok ->
-          Registry.set_status(plugin_module, :active)
-          :ok
+      if current_status != :initialized do
+        {:error, {:invalid_transition, current_status, :active}}
+      else
+        case check_dependencies(identity) do
+          :ok ->
+            Registry.set_status(identity, :active)
+            :ok
 
-        {:error, reason} ->
-          {:error, reason}
+          {:error, reason} ->
+            {:error, reason}
+        end
       end
     end
   end
 
   @doc """
   Deactivates a plugin, transitioning from `:active` → `:registered`.
-
-  The plugin remains in the registry but is no longer considered active.
-  Its runtime state is preserved for potential re-activation.
-
-  Returns `:ok` on success or `{:error, reason}` on failure.
   """
-  @spec deactivate(module()) :: :ok | {:error, term()}
-  def deactivate(plugin_module) do
-    current_status = Registry.get_status(plugin_module)
+  @spec deactivate(term()) :: :ok | {:error, term()}
+  def deactivate(plugin_identifier) do
+    with {:ok, identity, _plugin} <- resolve(plugin_identifier) do
+      current_status = Registry.get_status(identity)
 
-    if current_status != :active do
-      {:error, {:invalid_transition, current_status, :registered}}
-    else
-      Registry.set_status(plugin_module, :registered)
-      :ok
+      if current_status != :active do
+        {:error, {:invalid_transition, current_status, :registered}}
+      else
+        Registry.set_status(identity, :registered)
+        :ok
+      end
     end
   end
 
   @doc """
-  Cleans up a plugin by calling its `cleanup/1` callback.
+  Cleans up a plugin by calling its `cleanup/1` callback with its current
+  runtime state.
 
-  Transitions to `:unloaded` after cleanup. The plugin's runtime state
-  is cleared from the registry.
-
-  Returns `:ok` on success or `{:error, reason}` on failure.
+  Transitions to `:unloaded` and clears state on success; marks `:error` when
+  the callback fails.
   """
-  @spec cleanup(module()) :: :ok | {:error, term()}
-  def cleanup(plugin_module) do
-    current_status = Registry.get_status(plugin_module)
+  @spec cleanup(term()) :: :ok | {:error, term()}
+  def cleanup(plugin_identifier) do
+    with {:ok, identity, plugin} <- resolve(plugin_identifier) do
+      current_status = Registry.get_status(identity)
 
-    if current_status in [:registered, :initialized, :active, :error] do
-      state = Registry.get_state(plugin_module)
+      if current_status in [:registered, :initialized, :active, :error] do
+        state = Registry.get_state(identity)
 
-      case plugin_module.cleanup(state) do
-        :ok ->
-          Registry.set_status(plugin_module, :unloaded)
-          Registry.set_state(plugin_module, nil)
-          :ok
+        case invoke(plugin, :cleanup, [state], :ok) do
+          :ok ->
+            Registry.set_status(identity, :unloaded)
+            Registry.set_state(identity, nil)
+            :ok
 
-        {:error, reason} ->
-          {:error, reason}
+          {:error, reason} ->
+            Registry.set_status(identity, :error)
+            {:error, reason}
+
+          other ->
+            Registry.set_status(identity, :error)
+            {:error, {:invalid_callback_return, other}}
+        end
+      else
+        {:error, {:invalid_transition, current_status, :unloaded}}
       end
-    else
-      {:error, {:invalid_transition, current_status, :unloaded}}
     end
   end
 
   @doc """
   Validates that all declared dependencies are registered and version-compatible.
-
-  For each dependency `{plugin_name, version_req}`, checks that:
-  1. The dependency plugin is registered in the registry
-  2. The dependency plugin's `schema_version` satisfies the version requirement
-
-  Returns `:ok` if all dependencies are satisfied, or
-  `{:error, {:unsatisfied, [{name, reason}]}}` with details on failures.
   """
-  @spec check_dependencies(module()) :: :ok | {:error, term()}
-  def check_dependencies(plugin_module) do
-    case Registry.get_plugin(plugin_module) do
-      {:ok, plugin} ->
-        do_check_dependencies(plugin.dependencies)
-
-      {:error, :not_found} ->
-        {:error, {:not_registered, plugin_module}}
+  @spec check_dependencies(term()) :: :ok | {:error, term()}
+  def check_dependencies(plugin_identifier) do
+    with {:ok, _identity, plugin} <- resolve(plugin_identifier) do
+      do_check_dependencies(plugin.dependencies)
     end
   end
 
@@ -197,21 +166,12 @@ defmodule Dala.Plugin.Lifecycle do
 
   @doc """
   Negotiates capabilities between what a consumer requires and what a plugin provides.
-
-  Returns `{:ok, available}` where `available` is the intersection of
-  `required_caps` and the plugin's declared capabilities, or
-  `{:error, {:missing, missing_caps}}` if any required capabilities
-  are not provided by the plugin.
   """
-  @spec negotiate_capabilities(module(), [atom()]) ::
-          {:ok, [atom()]} | {:error, {:missing, [atom()]}}
-  def negotiate_capabilities(plugin_module, required_caps) do
-    case Registry.get_plugin(plugin_module) do
-      {:ok, plugin} ->
-        do_negotiate_capabilities(plugin.capabilities, required_caps)
-
-      {:error, :not_found} ->
-        {:error, {:not_registered, plugin_module}}
+  @spec negotiate_capabilities(term(), [atom()]) ::
+          {:ok, [atom()]} | {:error, term()}
+  def negotiate_capabilities(plugin_identifier, required_caps) do
+    with {:ok, _identity, plugin} <- resolve(plugin_identifier) do
+      do_negotiate_capabilities(plugin.capabilities, required_caps)
     end
   end
 
@@ -229,33 +189,61 @@ defmodule Dala.Plugin.Lifecycle do
   @doc """
   Checks whether a plugin supports a given platform.
 
-  Returns `true` if the platform is in the plugin's `platforms` list,
-  `false` otherwise.
+  Returns `false` for unregistered plugins instead of raising.
   """
-  @spec supports_platform?(module(), Dala.Plugin.platform()) :: boolean()
-  def supports_platform?(plugin_module, platform) do
-    {:ok, plugin} = Registry.get_plugin(plugin_module)
-    platform in plugin.platforms
+  @spec supports_platform?(term(), Dala.Plugin.platform()) :: boolean()
+  def supports_platform?(plugin_identifier, platform) do
+    case resolve(plugin_identifier) do
+      {:ok, _identity, plugin} -> platform in plugin.platforms
+      {:error, _reason} -> false
+    end
   end
 
   @doc """
-  Returns the current lifecycle status of a plugin.
-
-  Returns the status atom, or `:not_registered` if the plugin is not
-  in the registry.
+  Returns the current lifecycle status of a plugin, or `:not_registered`.
   """
-  @spec status(module()) :: status() | :not_registered
-  def status(plugin_module) do
-    case Registry.get_status(plugin_module) do
-      nil -> :not_registered
-      status -> status
+  @spec status(term()) :: status() | :not_registered
+  def status(plugin_identifier) do
+    case resolve(plugin_identifier) do
+      {:ok, identity, _plugin} ->
+        Registry.get_status(identity) || :not_registered
+
+      {:error, _reason} ->
+        :not_registered
     end
   end
 
   # ── Private ────────────────────────────────────────────────────────────────
 
-  # Simple version satisfaction check.
-  # Supports "~> X.Y" (patch-level compatible) and exact "X.Y.Z" matches.
+  defp resolve(plugin_identifier) do
+    case Registry.resolve(plugin_identifier) do
+      {:ok, identity, plugin} -> {:ok, identity, plugin}
+      {:error, :not_found} -> {:error, :not_registered}
+    end
+  end
+
+  defp invoke(plugin, function, args, default) do
+    module = plugin.module
+
+    if is_atom(module) and not is_nil(module) and
+         callback_exported?(module, function, length(args)) do
+      apply(module, function, args)
+    else
+      default
+    end
+  end
+
+  defp callback_exported?(module, function, arity) do
+    try do
+      Code.ensure_loaded?(module) and function_exported?(module, function, arity)
+    rescue
+      _ -> false
+    catch
+      _, _ -> false
+    end
+  end
+
+  # Version satisfaction check supporting Version requirements and exact matches.
   defp version_satisfied?(actual_version, version_req) do
     case Version.parse(actual_version) do
       {:ok, parsed} ->

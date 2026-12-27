@@ -174,16 +174,37 @@ These are the things we've burned ourselves on. Following them isn't optional.
     bootstrap), `Logger` output goes to stderr and is invisible. Use
     `:dala_nif.log("message")` for diagnostics during early init.
 
-### 11. **UI render path: Elixir → Binary Protocol → Rust NIF → ObjC → SwiftUI.**
-    The render pipeline now uses a **custom binary protocol** instead of JSON:
-    - `Dala.Renderer.render/4` encodes `Dala.Node` trees to compact binary
-    - `Dala.Renderer.encode_tree/1` handles full tree encoding
-    - `Dala.Renderer.encode_frame/1` handles incremental patch encoding
-    - `Dala.Native.set_root_binary/1` NIF receives binary data (replaces `set_root/1`)
-    - Binary format: `[u16 version][u16 flags][u64 node_count] + nodes`
-    - Patches: `[u16 version=1][u16 patch_count] + opcodes`
-    - Zero-copy at boundary: Rustler's `Binary<'a>` maps directly to BEAM off-heap binaries
-    - See `Dala.Renderer` module docs for full binary protocol spec.
+### 11. **UI render path: Elixir → Binary Protocol v4 → Rust NIF → native → SwiftUI/Compose.**
+    The render pipeline uses **binary protocol v4**, defined once in
+    `priv/protocol/v4.json` and generated into Elixir/Rust/ObjC/Java constants
+    with `mix dala.protocol.gen`:
+    - `Dala.Ui.Renderer.render/4` encodes full `Dala.Node` trees with
+      `encode_tree_with_taps/4`; `render_fast/4` uses the same path.
+    - `Dala.Ui.Renderer.render_patches/5` sends a **full tree** when there is no
+      retained tree, then patch frames (`encode_frame/1`) on subsequent renders.
+    - Patch failure or `{:error, :not_supported}` (e.g. Android has no patch
+      applier yet) triggers a **full-tree render fallback**; if that also fails
+      the error propagates. `Dala.Screen` updates `last_tree` from the rendered tree.
+    - Wire header is 12 bytes:
+      `[magic 0xDA 0xA1][u16 version=4][u16 flags][u8 msg_type][u8 reserved][u32 count]`
+      (`msg_type` 1 = full tree, 2 = patch frame; v3 is rejected).
+    - Node record: `[u64 id][u8 kind][u64 layout_hash][u16 prop_count][TLV props...][u32 child_count][u64 child_ids...][child records preorder]`.
+      Properties are `[u8 tag][u16 len][payload]` so unknown tags are skipped by length.
+    - Patch opcodes 0x01–0x09 (`create_node`, `remove`, `update`, `patch_node`,
+      `register_string`, `set_text`, `set_style`, `event`, `replace_node`) have
+      no frame markers; `patch_node` uses a 64-bit mask with bit `tag - 1`.
+    - Rust NIFs `set_root_binary/1` and `apply_patches/1` are DirtyCpu,
+      bounds-checked and transactional, and never hold the retained-tree lock
+      across native calls. Native failures return `{:error, reason}`.
+    - iOS implements decode + `applyPatches` (`ios/DalaBinaryProtocol.{h,m}`,
+      `DalaNode`, `DalaViewModel`); Android decodes full trees in
+      `DalaBinaryProtocol.java` and returns not-supported for patches.
+    - **Breaking wire change:** runtime and native bridges must be rebuilt
+      together after protocol changes (`mix dala.deploy --native`).
+    - Golden vectors in `priv/protocol/vectors/` run in Elixir, Rust, and the
+      iOS/Android host harnesses. NIF declarations/exports are checked by
+      `test/dala/nif_bridge_contract_test.exs`.
+    - See `guides/binary_protocol.md` and `guides/render_engine.md`.
 
 12. **Skip renders when nothing changed (Strategy 1).**
     `Dala.Socket.assign/3` now tracks changed keys in `__dala__.changed`.

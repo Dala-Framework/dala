@@ -33,29 +33,40 @@ defmodule Dala.Storage.Apple do
       mix dala.enable photo_library
   """
 
-  @locations [:temp, :documents, :cache, :app_support, :icloud]
-
   @doc """
   Resolve a location atom to its absolute path.
 
-  Returns `nil` for `:icloud` when iCloud is unavailable.
+  Returns `nil` for `:icloud` when iCloud is unavailable or when the platform
+  storage backend cannot resolve the location.
   """
   @spec dir(atom()) :: String.t() | nil
-  def dir(location) when location in @locations do
-    case Dala.Platform.Native.storage_dir(location) do
-      nil -> nil
-      path -> IO.iodata_to_binary(path)
+  def dir(:icloud) do
+    case Dala.Storage.Storage.resolve_platform_dir(:icloud) do
+      {:ok, path} -> path
+      {:error, _reason} -> nil
     end
   end
+
+  def dir(location) when location in [:temp, :documents, :cache, :app_support] do
+    case Dala.Storage.Storage.resolve_dir(location) do
+      {:ok, path} -> path
+      {:error, _reason} -> nil
+    end
+  end
+
+  def dir(_location), do: nil
 
   @doc """
   Save a file to the user's Camera Roll (photo library).
 
   Type (`:image` or `:video`) is inferred from the file extension.
+  Results arrive asynchronously for the calling screen:
+  `{:storage, :saved_to_library, path}` or
+  `{:storage, :error, :save_to_library, reason}`.
   """
   @spec save_to_photo_library(Dala.Socket.t(), String.t()) :: Dala.Socket.t()
-  def save_to_photo_library(socket, path) do
-    Dala.Platform.Native.storage_save_to_photo_library(path)
+  def save_to_photo_library(socket, path) when is_binary(path) do
+    Dala.Storage.Async.save_to_photo_library(path)
     socket
   end
 end

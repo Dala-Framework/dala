@@ -71,7 +71,7 @@ defmodule Dala.Gpu.Compute.Pipeline do
 
   ## EXCubeCL Backend
 
-  Under the hood, stages are compiled into an EXCubeCL 0.4+ native pipeline
+  Under the hood, stages are compiled into an EXCubeCL 0.9+ native pipeline
   (`ExCubecl.pipeline/0` + `ExCubecl.pipeline_add/5` + `ExCubecl.pipeline_run/1`)
   for efficient batch submission. The pipeline is freed after execution.
   """
@@ -162,10 +162,9 @@ defmodule Dala.Gpu.Compute.Pipeline do
          params: params
        }) do
     valid_inputs = Enum.filter(inputs, & &1)
-    kernel_string = Atom.to_string(kernel)
-    params_binary = :erlang.term_to_binary(params)
+    kernel_string = kernel_to_string(kernel)
 
-    case ExCubecl.pipeline_add(pipeline_id, kernel_string, valid_inputs, output, params_binary) do
+    case ExCubecl.pipeline_add(pipeline_id, kernel_string, valid_inputs, output, params || %{}) do
       :ok -> {:ok, pipeline_id}
       {:error, _} = err -> err
     end
@@ -186,4 +185,7 @@ defmodule Dala.Gpu.Compute.Pipeline do
   defp add_stage(_pipeline_id, unknown) do
     {:error, {:unknown_stage_op, Map.get(unknown, :op)}}
   end
+
+  defp kernel_to_string(kernel) when is_atom(kernel), do: Atom.to_string(kernel)
+  defp kernel_to_string(kernel) when is_binary(kernel), do: kernel
 end

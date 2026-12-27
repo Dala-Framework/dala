@@ -2,7 +2,7 @@ defmodule Dala.ComponentRegistry do
   @moduledoc """
   Public API for component registry operations.
 
-  This module delegates to `Dala.Ui.NativeView.Registry` for managing
+  This module delegates to the internal native-view registry for managing
   component processes in the UI tree.
   """
 

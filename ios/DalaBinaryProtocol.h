@@ -1,0 +1,29 @@
+// DalaBinaryProtocol.h — pure Foundation binary protocol v4 decoder/applier.
+// No UIKit/SwiftUI dependency so golden vectors can run in a host harness.
+
+#import <Foundation/Foundation.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+extern NSErrorDomain const DalaBinaryProtocolErrorDomain;
+
+@interface DalaBinaryProtocol : NSObject
+
+/// Decode a v4 full-tree payload into a nested mutable tree dictionary:
+/// @{@"id": @(uint64), @"kind": @(uint8), @"layout_hash": @(uint64),
+///   @"props": @{ @(tag): value }, @"children": NSArray<node dict>}
++ (nullable NSDictionary *)decodeFullTree:(NSData *)data
+                                    error:(NSError * _Nullable * _Nullable)error;
+
+/// Apply a v4 patch frame to a tree dictionary and return the new tree.
++ (nullable NSDictionary *)applyPatches:(NSData *)data
+                                 toTree:(NSDictionary *)tree
+                                  error:(NSError * _Nullable * _Nullable)error;
+
+/// Parse a patch frame into an array of operation summary dictionaries.
++ (nullable NSArray<NSDictionary *> *)decodePatchFrame:(NSData *)data
+                                                error:(NSError * _Nullable * _Nullable)error;
+
+@end
+
+NS_ASSUME_NONNULL_END

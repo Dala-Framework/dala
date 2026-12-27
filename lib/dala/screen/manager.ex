@@ -96,17 +96,22 @@ defmodule Dala.Screen.Manager do
   @doc """
   Sends a message to a screen identified by `identifier` (id, name, or pid).
 
-  Returns `:ok` if sent, `{:error, :not_found}` if identifier doesn't match any screen.
-  """
-  @spec dispatch(pid() | atom() | integer(), term()) :: :ok | {:error, :not_found}
-  def dispatch(identifier, message) do
-    case lookup_pid(identifier) do
-      {:ok, pid} ->
-        send(pid, message)
-        :ok
+  Raw terms are delivered unchanged. `%Dala.Message{}` structs (and
+  `{:dala_message, %Dala.Message{}}` envelopes) are validated and delivered
+  as `{:dala_message, message}`; invalid messages return `{:error, reason}`
+  without being sent.
 
-      {:error, reason} ->
-        {:error, reason}
+  Returns `:ok` if sent, `{:error, :not_found}` if identifier doesn't match
+  any screen, or `{:error, :dead_target}` for a registered pid that is no
+  longer alive.
+  """
+  @spec dispatch(pid() | atom() | integer(), term()) :: :ok | {:error, term()}
+  def dispatch(identifier, message) do
+    with {:ok, payload} <- normalize_payload(message),
+         {:ok, pid} <- lookup_pid(identifier) do
+      send(pid, payload)
+      trace_payload(payload)
+      :ok
     end
   end
 
@@ -121,24 +126,63 @@ defmodule Dala.Screen.Manager do
     end)
   end
 
+  defp trace_payload({:dala_message, %Dala.Message{} = message}) do
+    Dala.Message.Trace.broadcast(message)
+  end
+
+  defp trace_payload(_payload), do: :ok
+
+  defp normalize_payload(%Dala.Message{} = message) do
+    case Dala.Message.wrap(message) do
+      {:ok, envelope} -> {:ok, envelope}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp normalize_payload({:dala_message, %Dala.Message{}} = envelope) do
+    case Dala.Message.wrap(envelope) do
+      {:ok, envelope} -> {:ok, envelope}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp normalize_payload(raw), do: {:ok, raw}
+
   defp lookup_pid(pid) when is_pid(pid) do
     case :ets.match_object(@table, {:_, :_, pid, :_}) do
-      [_ | _] -> {:ok, pid}
-      [] -> {:error, :not_found}
+      [_ | _] ->
+        if Process.alive?(pid) do
+          {:ok, pid}
+        else
+          :ets.match_delete(@table, {:_, :_, pid, :_})
+          {:error, :dead_target}
+        end
+
+      [] ->
+        {:error, :not_found}
     end
   end
 
   defp lookup_pid(id) when is_integer(id) do
     case :ets.lookup(@table, id) do
-      [{^id, _, pid, _}] -> {:ok, pid}
+      [{^id, _, pid, _}] -> check_alive(pid)
       [] -> {:error, :not_found}
     end
   end
 
   defp lookup_pid(name) when is_atom(name) do
     case :ets.match_object(@table, {:_, name, :_, :_}) do
-      [{_, ^name, pid, _} | _] -> {:ok, pid}
+      [{_, ^name, pid, _} | _] -> check_alive(pid)
       [] -> {:error, :not_found}
+    end
+  end
+
+  defp check_alive(pid) do
+    if Process.alive?(pid) do
+      {:ok, pid}
+    else
+      :ets.match_delete(@table, {:_, :_, pid, :_})
+      {:error, :dead_target}
     end
   end
 end

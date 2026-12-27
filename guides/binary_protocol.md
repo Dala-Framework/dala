@@ -1,418 +1,238 @@
-# Binary Protocol — Dala UI Render Pipeline
+# Binary Protocol — Dala UI Render Pipeline (v4)
 
 ## Overview
 
-Dala's UI render pipeline uses a **custom binary protocol** to transfer UI trees and incremental patches from Elixir (BEAM) to the native side (Rust NIF → SwiftUI/Compose).
+Dala's render pipeline serializes UI trees and incremental patches into a compact binary wire format and sends them from the Elixir BEAM to the Rust NIF and native SwiftUI/Compose bridges.
 
-### Key Benefits
+The canonical definition is **`priv/protocol/v4.json`**. Constants and tables for Elixir, Rust, Objective-C, and Java are generated from it with:
 
-1. **Zero-copy at boundary**: Rustler's `Binary<'a>` maps directly to BEAM off-heap binaries
-2. **No parsing overhead**: Rust NIF reads structured binary data directly
-3. **Compact encoding**: Binary format is 3-5x smaller than JSON
-4. **Type-safe**: Well-defined format with versioning support
-
----
-
-## Binary Format Specification
-
-### Version History
-
-| Version | Used For | Description |
-|---------|----------|-------------|
-| 3 | Full Trees & Patches | Current format — magic header, SHA-256 node IDs, extended tags |
-
-> **Note:** Versions 1 and 2 are deprecated. All current tooling uses version 3.
-
----
-
-## Full Tree Format (Version 3)
-
-Used by `Dala.Ui.Renderer.encode_tree/1` and `Dala.Platform.Native.set_root_binary/1`.
-
-### Header
-
-```
-[2 bytes magic 0xDAA1][2 bytes version=3][8 bytes node_count]
-```
-
-| Field | Size | Description |
-|-------|------|-------------|
-| magic | 2 bytes | `0xDA, 0xA1` — identifies Dala protocol |
-| version | 2 bytes | Always `3` (little-endian) |
-| node_count | 8 bytes | Total number of nodes in the tree (little-endian) |
-
-### Node Encoding
-
-Each node is encoded as:
-
-```
-[u64 id][u8 type][u8 field_count][props...][u32 child_count][u64 child_ids...]
-```
-
-#### Node ID (8 bytes)
-A 64-bit hashed identifier for the node, computed by `Dala.Ui.Renderer.hash_id/1`:
-
-```elixir
-defp hash_id(id) do
-  id_str = to_string(id)
-  <<hash::unsigned-64-big, _rest::binary>> = :crypto.hash(:sha256, id_str)
-  hash
-end
-```
-
-This ensures stable, deterministic IDs for diffing using SHA-256 hashing.
-
-#### Node Type (1 byte)
-
-| Byte Value | Atom |
-|------------|------|
-| 0 | `:column` |
-| 1 | `:row` |
-| 2 | `:text` |
-| 3 | `:button` |
-| 4 | `:image` |
-| 5 | `:scroll` |
-| 6 | `:webview` |
-| 7+ | Custom / plugin types |
-| 0 (default) | Unknown types default to 0 |
-
-#### Property Count (1 byte)
-Number of properties encoded for this node (0-255).
-
-#### Properties (variable)
-Each property is encoded as:
-
-```
-[u8 tag][value...]
-```
-
-See **Property Encoding** section below. Tags now extend to 16+ for new component properties.
-
-#### Child Count (4 bytes)
-Number of children this node has (little-endian u32).
-
-#### Child IDs (variable)
-Array of `child_count × 8 bytes`, each child ID is a u64 (little-endian).
-
----
-
-## Patch Frame Format (Version 3)
-
-Used by `Dala.Ui.Renderer.encode_frame/1` and `Dala.Platform.Native.apply_patches/1`.
-
-### Header
-
-```
-[2 bytes magic 0xDAA1][2 bytes version=3][2 bytes flags][2 bytes patch_count]
-```
-
-| Field | Size | Description |
-|-------|------|-------------|
-| magic | 2 bytes | `0xDA, 0xA1` — identifies Dala protocol |
-| version | 2 bytes | Always `3` (little-endian) |
-| flags | 2 bytes | Reserved (currently `0`) |
-| patch_count | 2 bytes | Number of patches in this frame (little-endian) |
-
-### Patch Opcodes
-
-#### `op_frame_begin` (0x00)
-
-```
-[u8 opcode=0x00]
-```
-
-Delimits the start of a frame. Used for frame boundary detection.
-
-#### `op_create_node` (0x01) — INSERT
-
-```
-[u8 opcode=0x01][u64 id][u64 parent_id][u32 index][u8 type][u64 layout_hash][props...][u32 child_count][u64 child_ids...]
-```
-
-Insert a new node under `parent_id` at position `index`.
-
-#### `op_remove` (0x02) — REMOVE
-
-```
-[u8 opcode=0x02][u64 id]
-```
-
-Remove the node with the given `id`.
-
-#### `op_update` (0x03) — UPDATE
-
-```
-[u8 opcode=0x03][u64 id][props...]
-```
-
-Update properties on the node with the given `id`.
-
-#### `op_patch_node` (0x04)
-
-```
-[u8 opcode=0x04][u64 id][u16 field_mask][changed props...]
-```
-
-Update specific fields on a node by bitmask. More efficient than a full property update.
-
-#### `op_register_string` (0x05)
-
-```
-[u8 opcode=0x05][u16 string_id][u16 len][bytes...]
-```
-
-Pre-register a string with the native side for faster subsequent references.
-
-#### `op_set_text` (0x06)
-
-```
-[u8 opcode=0x06][u64 id][u16 len][bytes...]
-```
-
-Fast-path for text-only updates on `:text` and `:button` nodes.
-
-#### `op_set_style` (0x07)
-
-```
-[u8 opcode=0x07][u64 id][props...]
-```
-
-Update style properties on a node without a full props replacement.
-
-#### `op_event` (0x08)
-
-```
-[u8 opcode=0x08][u64 target_id][u8 event_type][u64 timestamp][u16 payload_len][payload_bytes...]
-```
-
-Event delivery from native to Elixir (reverse direction).
-
-#### `op_frame_end` (0xFF)
-
-```
-[u8 opcode=0xFF]
-```
-
-Delimits the end of a frame.
-
----
-
-## Property Encoding
-
-Properties are encoded as tagged values. The `field_count` byte in the node header indicates how many properties follow.
-
-### Property Tags
-
-| Tag | Name | Value Format | Elixir Type |
-|-----|------|--------------|-------------|
-| 1 | `:text` | `[u16 len][bytes]` | binary string |
-| 2 | `:title` | `[u16 len][bytes]` | binary string |
-| 3 | `:color` | `[u16 len][bytes]` | binary string (e.g., "red") |
-| 4 | `:background` | `[u16 len][bytes]` | binary string |
-| 5 | `:on_tap` | `[u64 handle]` | NIF tap handle (integer) |
-| 6 | `:width` | `[f32]` | float (little-endian) |
-| 7 | `:height` | `[f32]` | float (little-endian) |
-| 8 | `:padding` | `[f32]` | float (little-endian) |
-| 9 | `:flex_grow` | `[f32]` | float (little-endian) |
-| 10 | `:flex_direction` | `[u8]` | byte (0=column, 1=row) |
-| 11 | `:justify_content` | `[u8]` | byte (0=start, 1=center, 2=end, 3=space_between) |
-| 12 | `:align_items` | `[u8]` | byte (0=start, 1=center, 2=end, 3=stretch) |
-| 13 | `:thickness` | `[f32]` | float (little-endian) |
-| 14 | `:fixed_size` | `[f32]` | float (little-endian) |
-| 15+ | *(extended)* | *varies* | Reserved for new component properties |
-
-### Enum Encoding
-
-#### Flex Direction (tag 10)
-
-| Byte | Atom |
-|------|------|
-| 0 | `:column` (default) |
-| 1 | `:row` |
-
-#### Justify Content (tag 11)
-
-| Byte | Atom |
-|------|------|
-| 0 | `:start` (default) |
-| 1 | `:center` |
-| 2 | `:end` |
-| 3 | `:space_between` |
-
-#### Align Items (tag 12)
-
-| Byte | Atom |
-|------|------|
-| 0 | `:start` (default) |
-| 1 | `:center` |
-| 2 | `:end` |
-| 3 | `:stretch` |
-
----
-
-## Implementation Details
-
-### Elixir Side (Encoder)
-
-Located in `lib/dala/ui/renderer.ex`:
-
-```elixir
-# Full tree encoding
-Dala.Ui.Renderer.encode_tree(%Dala.Node{} = node)
-
-# Patch frame encoding
-Dala.Ui.Renderer.encode_frame([patch1, patch2, ...])
-
-# Hash function for stable node IDs (SHA-256)
-Dala.Ui.Renderer.hash_id(id)  # returns u64 integer
-```
-
-### Rust NIF Side (Decoder)
-
-The Rust NIF (`native/dala_nif/src/protocol.rs`) receives binaries via Rustler:
-
-```rust
-#[rustler::nif]
-fn set_root_binary(binary: Binary) -> NifResult<Atom> {
-    let bytes: &[u8] = binary.as_slice();
-    // Parse header: magic (0xDAA1), version (3), node_count
-    // Then parse each node...
-}
-```
-
-Rustler's `Binary` type provides zero-copy access to BEAM off-heap binaries.
-
----
-
-## Usage Examples
-
-### Encoding a Full Tree
-
-```elixir
-node = %Dala.Node{
-  id: "root",
-  type: :column,
-  props: %{padding: 10, background: "blue"},
-  children: [
-    %Dala.Node{
-      id: "text1",
-      type: :text,
-      props: %{text: "Hello World"},
-      children: []
-    }
-  ]
-}
-
-binary = Dala.Ui.Renderer.encode_tree(node)
-# => <<218, 161, 3, 0, 0, 0, 0, 0, 0, 0, 2, ...>>
-```
-
-### Encoding Patches
-
-```elixir
-patches = [
-  {:remove, "old_node"},
-  {:update_props, "node1", %{text: "Updated"}},
-  {:insert, "parent", 0, %Dala.Node{...}}
-]
-
-binary = Dala.Ui.Renderer.encode_frame(patches)
-# => <<218, 161, 3, 0, 2, 0, ...>>
-```
-
-### In Render Functions
-
-```elixir
-# Dala.Ui.Renderer.render/4 now uses binary protocol
-def render(tree, platform, nif \\ @default_nif, _transition \\ :none) do
-  node = to_node(tree, "root")
-  binary = encode_tree(node)
-  nif.set_root_binary(binary)  # Instead of nif.set_root(json)
-  {:ok, :binary_tree}
-end
-```
-
----
-
-## Testing
-
-Test file: `test/dala/binary_protocol_test.exs`
-
-```elixir
-# Example test
-test "encodes a simple text node" do
-  node = %Dala.Node{
-    id: "text1",
-    type: :text,
-    props: %{text: "Hello"},
-    children: []
-  }
-
-  binary = Dala.Ui.Renderer.encode_tree(node)
-  assert is_binary(binary)
-  assert byte_size(binary) > 10
-end
-```
-
-Run tests:
 ```bash
-mix test test/dala/binary_protocol_test.exs
+mix dala.protocol.gen
 ```
+
+Generated files (checked in, verified by `test/dala/protocol/generator_test.exs`):
+
+- `lib/dala/ui/renderer/protocol.ex`
+- `native/dala_nif/src/protocol_generated.rs`
+- `ios/DalaProtocol.h`
+- `android/src/main/java/com/example/dala/DalaProtocol.java`
+
+Shared golden vectors live in `priv/protocol/vectors/` and are exercised by Elixir, Rust, Objective-C, and host-JVM Java harnesses.
+
+> **Version 4 is the only supported wire format.** v3 payloads are rejected with an explicit unsupported-version error. Runtime and native bridges must be rebuilt together.
 
 ---
 
-## Performance Considerations
-
-### Zero-Copy Boundary
+## Header (12 bytes, little-endian)
 
 ```
-Elixir BEAM (off-heap binary) → Rustler Binary<'a> → &[u8]
+[2 bytes magic 0xDA 0xA1][u16 version=4][u16 flags=0][u8 msg_type][u8 reserved=0][u32 count]
 ```
 
-No copying occurs at the BEAM↔Rust boundary. The binary data is referenced directly.
+| Field | Size | Description |
+|-------|------|-------------|
+| magic | 2 bytes | `0xDA, 0xA1` |
+| version | 2 bytes | Always `4` |
+| flags | 2 bytes | Reserved; must be `0` |
+| msg_type | 1 byte | `1` = full tree, `2` = patch frame |
+| reserved | 1 byte | Must be `0` |
+| count | 4 bytes | `node_count` for full trees, `op_count` for patch frames |
 
-### iodata Usage
-
-The encoder uses Elixir's iodata to build the binary efficiently:
-
-```elixir
-IO.iodata_to_binary([
-  <<0xDA, 0xA1, version::little-16, flags::little-16, node_count::little-64>>,
-node_binaries
-])
-```
-
-This avoids intermediate binary allocations.
-
-### Node Count
-
-The `node_count` field in the header allows the Rust side to pre-allocate memory if desired.
+Decoders reject invalid magic, version ≠ 4, non-zero flags, wrong message type, count above limits, truncated input, and trailing bytes.
 
 ---
 
-## Future Extensions
+## Full Tree (`msg_type = 1`)
 
-### Flags Field
+A full-tree payload contains the header followed by one preorder node record. `count` is the total number of node records in the payload.
 
-The 16-bit `flags` field in version 3 header is reserved for:
+### Node Record
 
-- Compression indication
-- Encryption indication
-- Custom extensions
+```
+[u64 id][u8 kind][u64 layout_hash][u16 prop_count][props...]
+[u32 child_count][u64 child_id × child_count][child node records...]
+```
 
-### Additional Opcodes
+Records are emitted preorder: a parent record is followed by its declared child IDs and then the child node records recursively. Decoders verify every child record's ID matches the declared child-ID array and that `count` equals the actual number of nodes.
 
-New opcodes (0x0B+) can be added for custom patch operations without breaking backward compatibility.
+### Node Kind IDs
 
-### Additional Property Types
+Kind IDs are stable and append-only; they match `Dala.Ui.Component.all/0` catalog order (legacy 0–52 plus appended components 53–57). New catalog components receive the next unused ID (max 255).
 
-New property tags can be added (14, 15, 16, ...) without breaking backward compatibility.
+| ID | Kind | ID | Kind | ID | Kind |
+|----|------|----|------|----|------|
+| 0 | activity_indicator | 20 | image | 40 | snackbar |
+| 1 | app_bar | 21 | list | 41 | spacer |
+| 2 | avatar | 22 | list_item | 42 | status_bar |
+| 3 | badge | 23 | menu | 43 | stepper |
+| 4 | bottom_sheet | 24 | modal | 44 | switch |
+| 5 | box | 25 | native_view | 45 | tab_bar |
+| 6 | button | 26 | nav_bar | 46 | text |
+| 7 | camera_preview | 27 | nav_drawer | 47 | text_field |
+| 8 | card | 28 | nav_rail | 48 | time_picker |
+| 9 | carousel | 29 | pressable | 49 | toggle |
+| 10 | checkbox | 30 | progress_bar | 50 | tooltip |
+| 11 | chip | 31 | radio | 51 | video |
+| 12 | column | 32 | refresh_control | 52 | webview |
+| 13 | date_picker | 33 | row | 53 | dropdown_select |
+| 14 | divider | 34 | safe_area | 54 | link |
+| 15 | empty_state | 35 | scroll | 55 | pager |
+| 16 | fab | 36 | search_bar | 56 | rich_text |
+| 17 | grid | 37 | segmented_button | 57 | swipe_actions |
+| 18 | icon | 38 | skeleton | | |
+| 19 | icon_button | 39 | slider | | |
+
+### Property Encoding (TLV)
+
+Properties are self-delimiting:
+
+```
+[u16 prop_count]
+  repeat prop_count times:
+    [u8 tag][u16 byte_len][payload of byte_len bytes]
+```
+
+Unknown tags are skipped using `byte_len` without losing stream alignment. Known tags with duplicate canonical tag numbers are rejected. Property payload sizes are validated exactly for fixed-width types.
+
+| Tag | Name | Type / Payload |
+|-----|------|----------------|
+| 1 | text | UTF-8 string |
+| 2 | title | UTF-8 string |
+| 3 | color | UTF-8 string |
+| 4 | background | UTF-8 string |
+| 5 | on_tap | u64 handle (8 bytes LE) |
+| 6 | width | f32 (4 bytes LE) |
+| 7 | height | f32 (4 bytes LE) |
+| 8 | padding | f32 (4 bytes LE) |
+| 9 | flex_grow | f32 (4 bytes LE) |
+| 10 | flex_direction | u8 enum: 0 column, 1 row |
+| 11 | justify_content | u8 enum: 0 start, 1 center, 2 end, 3 space_between |
+| 12 | align_items | u8 enum: 0 start, 1 center, 2 end, 3 stretch |
+| 13 | thickness | f32 (4 bytes LE) |
+| 14 | fixed_size | f32 (4 bytes LE) |
+| 15 | on_change | u64 handle (8 bytes LE) |
+| 16 | on_action | u64 handle (8 bytes LE) |
+| 17 | on_dismiss | u64 handle (8 bytes LE) |
+| 18 | label | UTF-8 string |
+| 19 | url | UTF-8 string |
+| 20 | placeholder | UTF-8 string |
+| 21 | disabled | bool (u8 0/1) |
+| 22 | underline | bool (u8 0/1) |
+| 23 | show_indicator | bool (u8 0/1) |
+| 24 | index (alias selected_page) | i32 (4 bytes LE, signed) |
+| 25 | value (alias selected_value) | UTF-8 string |
+| 26 | options | UTF-8 JSON array |
+| 27 | spans | UTF-8 JSON array |
+| 28 | leading_actions | UTF-8 JSON array |
+| 29 | trailing_actions | UTF-8 JSON array |
+| 128 | text_interned (optional optimization) | u16 string_id (resolves to tag 1) |
+| 129 | title_interned | u16 string_id (resolves to tag 2) |
+| 130 | color_interned | u16 string_id (resolves to tag 3) |
+| 131 | background_interned | u16 string_id (resolves to tag 4) |
+
+Interned string references resolve against strings registered earlier in the same patch frame via `REGISTER_STRING`; unknown IDs are an error. The Elixir encoder emits inline strings; the decoder supports both forms.
 
 ---
 
-## References
+## Patch Frame (`msg_type = 2`)
 
-- Implementation: `lib/dala/ui/renderer.ex` (functions `encode_tree`, `encode_frame`, `hash_id`)
-- NIF declarations: `lib/dala/platform/native.ex` (`set_root_binary/1`, `apply_patches/1`)
-- Tests: `test/dala/binary_protocol_test.exs` (Elixir) and `native/dala_nif/src/protocol.rs` (Rust)
-- Rust NIF decoder: `native/dala_nif/src/protocol.rs` (fully implemented with 21+ tests)
+A patch frame carries exactly `op_count` opcodes after the header. There are **no frame-begin/frame-end markers**; opcodes 0x00 and 0xFF are reserved and rejected.
+
+### Opcodes
+
+| Opcode | Name | Layout |
+|--------|------|--------|
+| 0x00 | reserved | rejected |
+| 0x01 | create_node | `[u64 parent][u32 index][node_record with subtree]` |
+| 0x02 | remove | `[u64 id]` |
+| 0x03 | update | `[u64 id][u16 prop_count][props TLV...]` (replace all props) |
+| 0x04 | patch_node | `[u64 id][u64 field_mask][u16 prop_count][props TLV...]` |
+| 0x05 | register_string | `[u16 string_id][u16 len][utf8 bytes]` |
+| 0x06 | set_text | `[u64 id][u16 len][utf8 bytes]` |
+| 0x07 | set_style | `[u64 id][u16 prop_count][props TLV...]` (merge present props) |
+| 0x08 | event | `[u64 target_id][u8 event_type][u64 timestamp][u16 payload_len][payload]` |
+| 0x09 | replace_node | `[u64 old_id][node_record with subtree]` (replace in place) |
+| 0xFF | reserved | rejected |
+
+- `create_node` inserts the complete decoded subtree at `index` under an existing parent.
+- `replace_node` replaces the existing node at its parent/index position (or the root) and removes the old subtree.
+- `update` replaces a node's full prop set; `set_style` merges provided props; `set_text` sets tag 1.
+- `patch_node` uses a **64-bit field mask**: bit `tag - 1` corresponds to canonical property tag `tag` (1–64). The set of tags actually present in the payload must match the mask exactly; mismatch is an error.
+- Frames are applied transactionally: a frame that fails validation or native application leaves the previously retained tree untouched.
+
+Example mask for `text` (tag 1) + `label` (tag 18): `1 | (1 << 17) = 0x0000000000020001`.
+
+---
+
+## Hashing
+
+### Node ID
+
+Node IDs are a u64 derived from the node's string ID:
+
+1. SHA-256 of the UTF-8 ID string.
+2. Take the first 8 bytes and interpret them as a **big-endian** u64.
+3. Encode that u64 **little-endian** on the wire.
+
+Implemented by `Dala.Node.stable_id/1`.
+
+### Layout Hash
+
+A deterministic 64-bit FNV-1a hash over layout-relevant data (offset basis `14695981039346656037`, prime `1099511628211`), fed in this exact byte order:
+
+1. `kind` (u8)
+2. `width`: presence byte `1` + f32 LE bits if present, else `0`
+3. `height`: same optional encoding
+4. `padding`: same optional encoding
+5. `flex_grow`: same optional encoding
+6. `flex_direction` byte (0 column, 1 row)
+7. `justify_content` byte (0 start, 1 center, 2 end, 3 space_between)
+8. `align_items` byte (0 start, 1 center, 2 end, 3 stretch)
+9. `child_count` (u32 LE)
+
+Golden values: `:text` with no layout props and no children → `7749659841053762203`; `:column` with width 10.5, padding 4.0, flex_grow 1.0, row/center/stretch and no children → `5435903667965842095`.
+
+---
+
+## Limits
+
+| Limit | Value |
+|-------|-------|
+| max_tree_depth | 256 |
+| max_node_count | 1000000 |
+| max_op_count | 1000000 |
+| max_props_per_node | 1024 |
+| max_children_per_node | 100000 |
+| max_string_length | 65535 |
+| max_event_payload | 65535 |
+
+---
+
+## Decoding and Error Handling
+
+- All reads are bounds-checked; truncated input returns a structured error instead of panicking.
+- Node/child/property counts and string lengths are validated against limits before allocation.
+- Child IDs must match child records; duplicate node IDs are rejected.
+- Full-tree decoding retains every node; `node_count` must match the decoded count and no trailing bytes are allowed.
+- Protocol NIFs (`set_root_binary/1`, `apply_patches/1`) return `:ok` on success or `{:error, reason}` on failure; protocol errors never crash the VM.
+
+### Example
+
+Binary example for a `:text` node (`id: "example"`, `props: %{text: "Hi"}`), hex-encoded:
+
+```
+daa1040000000100010000007fcc5e98e058d8502e9ba21ee490528c6b0100010200486900000000
+```
+
+Decoding with `Dala.Ui.Renderer.Decoder.decode_tree/1` yields the single text node with props `%{text: "Hi"}`.
+
+---
+
+## Implementation References
+
+- Schema: `priv/protocol/v4.json`
+- Elixir encoder/decoder: `lib/dala/ui/renderer/encoder.ex`, `lib/dala/ui/renderer/decoder.ex`, `lib/dala/ui/renderer/protocol.ex`
+- Rust decoder/applier: `native/dala_nif/src/protocol.rs`, `native/dala_nif/src/tree.rs`, `native/dala_nif/src/protocol_generated.rs`
+- iOS decoder/patch applier: `ios/DalaBinaryProtocol.{h,m}`, `ios/DalaNode.m`, `ios/DalaViewModel.swift`
+- Android decoder: `android/src/main/java/com/example/dala/DalaBinaryProtocol.java` (wired into `DalaBridge.setRootFromBinary`; Compose rendering integration remains separate)
+- Golden vectors and harnesses: `priv/protocol/vectors/`, `ios/tests/run_protocol_harness.sh`, `android/tests/run_protocol_harness.sh`

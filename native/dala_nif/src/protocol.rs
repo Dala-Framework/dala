@@ -1,1685 +1,822 @@
-// Binary protocol v3 for Dala patch transmission
+// Binary protocol v4 decoder and transactional applier for Dala UI updates.
+//
+// Generated constants and tables live in protocol_generated.rs (from priv/protocol/v4.json).
+// Header: [0xDA][0xA1][u16 version=4][u16 flags][u8 msg_type][u8 reserved][u32 count]
 
-#![allow(dead_code)]
-//
-// ── Version 3 (current) ──────────────────────────────────────────────
-// Header: [0xDA][0xA1][u16 version=3][u16 patch_count]
-//
-// Opcodes:
-//   0x00 = FRAME_BEGIN   (batching marker)
-//   0x01 = CREATE_NODE   [u64 id][u64 parent][u32 index][u8 type][u64 layout_hash][PROPS][u32 children_count][child_ids...]
-//   0x02 = REMOVE        [u64 id]
-//   0x03 = UPDATE        [u64 id][PROPS]
-//   0x04 = PATCH_NODE    [u64 id][u16 field_mask][changed fields only]
-//   0x05 = REGISTER_STRING [u16 string_id][u16 len][bytes...]
-//   0x06 = SET_TEXT      [u64 id][u16 len][bytes...]
-//   0x07 = SET_STYLE     [u64 id][PROPS]
-//   0x08 = EVENT         [u64 target_id][u8 event_type][u64 timestamp][u16 payload_len][payload_bytes]
-//   0xFF = FRAME_END     (batching marker)
-//
-// PROPS format (v3):
-//   [u8 field_count]
-//     repeat:
-//       [u8 tag][value...]
-//   Interned string fields:
-//     13 = text interned    [u16 string_id]
-//     14 = title interned   [u16 string_id]
-//     15 = color interned   [u16 string_id]
-//     16 = background interned [u16 string_id]
-//
-// Field mask for PATCH_NODE (16-bit bitmask):
-//   bit 0  = field 1  (text)
-//   bit 1  = field 2  (title)
-//   bit 2  = field 3  (color)
-//   bit 3  = field 4  (background)
-//   bit 4  = field 5  (on_tap)
-//   bit 5  = field 6  (width)
-//   bit 6  = field 7  (height)
-//   bit 7  = field 8  (padding)
-//   bit 8  = field 9  (flex_grow)
-//   bit 9  = field 10 (flex_direction)
-//   bit 10 = field 11 (justify_content)
-//   bit 11 = field 12 (align_items)
-//
-// Event types:
-//   0 = CLICK
-//   1 = SCROLL
-//   2 = DRAG
-//   3 = TEXT_INPUT
-//   4 = FOCUS
-//   5 = KEYBOARD
-
+use crate::protocol_generated::*;
+use crate::tree::{
+    AlignItems, FlexDirection, JustifyContent, Layout, Node, NodeId, NodeKind, Patch, Props, Tree,
+};
 use std::collections::HashMap;
+use std::fmt;
 
-// ── Constants ─────────────────────────────────────────────────────────
-
-// Protocol version
-pub const VERSION: u16 = 3;
-
-// Magic bytes for v3 header
-pub const MAGIC_BYTE_0: u8 = 0xDA;
-pub const MAGIC_BYTE_1: u8 = 0xA1;
-
-// Opcodes (v3)
-pub const OP_FRAME_BEGIN: u8 = 0x00;
-pub const OP_CREATE_NODE: u8 = 0x01;
-pub const OP_REMOVE: u8 = 0x02;
-pub const OP_UPDATE: u8 = 0x03;
-pub const OP_PATCH_NODE: u8 = 0x04;
-pub const OP_REGISTER_STRING: u8 = 0x05;
-pub const OP_SET_TEXT: u8 = 0x06;
-pub const OP_SET_STYLE: u8 = 0x07;
-pub const OP_EVENT: u8 = 0x08;
-pub const OP_FRAME_END: u8 = 0xFF;
-
-// Node type tags (u8) — must match Elixir Dala.Ui.Component.all() |> Enum.with_index order
-// Leaf components (0-35)
-pub const NODE_TEXT: u8 = 0;
-pub const NODE_BUTTON: u8 = 1;
-pub const NODE_ICON: u8 = 2;
-pub const NODE_DIVIDER: u8 = 3;
-pub const NODE_SPACER: u8 = 4;
-pub const NODE_TEXT_FIELD: u8 = 5;
-pub const NODE_TOGGLE: u8 = 6;
-pub const NODE_SLIDER: u8 = 7;
-pub const NODE_SWITCH: u8 = 8;
-pub const NODE_IMAGE: u8 = 9;
-pub const NODE_VIDEO: u8 = 10;
-pub const NODE_ACTIVITY_INDICATOR: u8 = 11;
-pub const NODE_PROGRESS_BAR: u8 = 12;
-pub const NODE_STATUS_BAR: u8 = 13;
-pub const NODE_REFRESH_CONTROL: u8 = 14;
-pub const NODE_WEBVIEW: u8 = 15;
-pub const NODE_CAMERA_PREVIEW: u8 = 16;
-pub const NODE_NATIVE_VIEW: u8 = 17;
-pub const NODE_TAB_BAR: u8 = 18;
-pub const NODE_LIST: u8 = 19;
-pub const NODE_CHECKBOX: u8 = 20;
-pub const NODE_RADIO: u8 = 21;
-pub const NODE_CHIP: u8 = 22;
-pub const NODE_SNACKBAR: u8 = 23;
-pub const NODE_FAB: u8 = 24;
-pub const NODE_ICON_BUTTON: u8 = 25;
-pub const NODE_SEGMENTED_BUTTON: u8 = 26;
-pub const NODE_APP_BAR: u8 = 27;
-pub const NODE_NAV_BAR: u8 = 28;
-pub const NODE_NAV_DRAWER: u8 = 29;
-pub const NODE_NAV_RAIL: u8 = 30;
-pub const NODE_MENU: u8 = 31;
-pub const NODE_DATE_PICKER: u8 = 32;
-pub const NODE_TIME_PICKER: u8 = 33;
-pub const NODE_SEARCH_BAR: u8 = 34;
-pub const NODE_CAROUSEL: u8 = 35;
-// Container components (36-46)
-pub const NODE_COLUMN: u8 = 36;
-pub const NODE_ROW: u8 = 37;
-pub const NODE_BOX: u8 = 38;
-pub const NODE_SCROLL: u8 = 39;
-pub const NODE_MODAL: u8 = 40;
-pub const NODE_PRESSABLE: u8 = 41;
-pub const NODE_SAFE_AREA: u8 = 42;
-pub const NODE_CARD: u8 = 43;
-pub const NODE_BADGE: u8 = 44;
-pub const NODE_BOTTOM_SHEET: u8 = 45;
-pub const NODE_TOOLTIP: u8 = 46;
-
-// Prop field tags (u8)
-pub const FIELD_TEXT: u8 = 1;
-pub const FIELD_TITLE: u8 = 2;
-pub const FIELD_COLOR: u8 = 3;
-pub const FIELD_BACKGROUND: u8 = 4;
-pub const FIELD_ON_TAP: u8 = 5;
-pub const FIELD_WIDTH: u8 = 6;
-pub const FIELD_HEIGHT: u8 = 7;
-pub const FIELD_PADDING: u8 = 8;
-pub const FIELD_FLEX_GROW: u8 = 9;
-pub const FIELD_FLEX_DIRECTION: u8 = 10;
-pub const FIELD_JUSTIFY_CONTENT: u8 = 11;
-pub const FIELD_ALIGN_ITEMS: u8 = 12;
-
-// Interned string field tags (v3)
-pub const FIELD_TEXT_INTERNED: u8 = 13;
-pub const FIELD_TITLE_INTERNED: u8 = 14;
-pub const FIELD_COLOR_INTERNED: u8 = 15;
-pub const FIELD_BACKGROUND_INTERNED: u8 = 16;
-
-// Event types (v3)
-#[allow(dead_code)]
-pub const EVENT_CLICK: u8 = 0;
-#[allow(dead_code)]
-pub const EVENT_SCROLL: u8 = 1;
-#[allow(dead_code)]
-pub const EVENT_DRAG: u8 = 2;
-#[allow(dead_code)]
-pub const EVENT_TEXT_INPUT: u8 = 3;
-#[allow(dead_code)]
-pub const EVENT_FOCUS: u8 = 4;
-#[allow(dead_code)]
-pub const EVENT_KEYBOARD: u8 = 5;
-
-// Flex direction values
-#[allow(dead_code)]
-pub const FLEX_COLUMN: u8 = 0;
-pub const FLEX_ROW: u8 = 1;
-
-// Justify content values
-#[allow(dead_code)]
-pub const JUSTIFY_START: u8 = 0;
-pub const JUSTIFY_CENTER: u8 = 1;
-pub const JUSTIFY_END: u8 = 2;
-pub const JUSTIFY_SPACE_BETWEEN: u8 = 3;
-
-// Align items values
-#[allow(dead_code)]
-pub const ALIGN_START: u8 = 0;
-pub const ALIGN_CENTER: u8 = 1;
-pub const ALIGN_END: u8 = 2;
-pub const ALIGN_STRETCH: u8 = 3;
-
-// ── String Interning Table ────────────────────────────────────────────
-
-/// A string interning table that persists across decode calls.
-/// Maps string_id (u16) → String for efficient repeated string references.
-#[derive(Debug, Clone, Default)]
-pub struct StringTable {
-    strings: HashMap<u16, String>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProtocolError {
+    Truncated { needed: usize, remaining: usize },
+    InvalidMagic,
+    UnsupportedVersion(u16),
+    UnsupportedFlags(u16),
+    UnknownMessageType(u8),
+    UnexpectedMessageType { expected: u8, got: u8 },
+    LimitExceeded(&'static str),
+    UnknownNodeKind(u8),
+    UnknownOpcode(u8),
+    InvalidUtf8,
+    InvalidPropWidth { tag: u8, len: usize },
+    InvalidBoolValue { tag: u8, value: u8 },
+    InvalidEnumValue { tag: u8, value: u8 },
+    InvalidJson { tag: u8 },
+    UnknownInternedString(u16),
+    DuplicateProperty(u8),
+    UnmaskablePropertyTag(u8),
+    DuplicateNodeId(NodeId),
+    UnknownNode(NodeId),
+    ChildIdMismatch { expected: NodeId, actual: NodeId },
+    NodeCountMismatch { declared: u32, actual: usize },
+    FieldMaskMismatch { mask: u64, expected: u64 },
+    TrailingBytes(usize),
+    TreeOperation(String),
 }
 
-impl StringTable {
-    pub fn new() -> Self {
-        StringTable {
-            strings: HashMap::new(),
+impl fmt::Display for ProtocolError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ProtocolError::Truncated { needed, remaining } => {
+                write!(
+                    f,
+                    "truncated input: needed {} bytes, {} remaining",
+                    needed, remaining
+                )
+            }
+            ProtocolError::InvalidMagic => write!(f, "invalid magic header"),
+            ProtocolError::UnsupportedVersion(v) => {
+                write!(
+                    f,
+                    "unsupported protocol version {} (expected {})",
+                    v, VERSION
+                )
+            }
+            ProtocolError::UnsupportedFlags(flags) => {
+                write!(f, "unsupported protocol flags 0x{:04x}", flags)
+            }
+            ProtocolError::UnknownMessageType(t) => write!(f, "unknown message type {}", t),
+            ProtocolError::UnexpectedMessageType { expected, got } => {
+                write!(f, "unexpected message type {} (expected {})", got, expected)
+            }
+            ProtocolError::LimitExceeded(what) => write!(f, "limit exceeded: {}", what),
+            ProtocolError::UnknownNodeKind(k) => write!(f, "unknown node kind {}", k),
+            ProtocolError::UnknownOpcode(op) => write!(f, "unknown opcode 0x{:02x}", op),
+            ProtocolError::InvalidUtf8 => write!(f, "invalid UTF-8 payload"),
+            ProtocolError::InvalidPropWidth { tag, len } => {
+                write!(f, "invalid width {} for property tag {}", len, tag)
+            }
+            ProtocolError::InvalidBoolValue { tag, value } => {
+                write!(f, "invalid bool byte {} for property tag {}", value, tag)
+            }
+            ProtocolError::InvalidEnumValue { tag, value } => {
+                write!(f, "invalid enum value {} for property tag {}", value, tag)
+            }
+            ProtocolError::InvalidJson { tag } => {
+                write!(f, "invalid JSON payload for property tag {}", tag)
+            }
+            ProtocolError::UnknownInternedString(id) => {
+                write!(f, "unknown interned string id {}", id)
+            }
+            ProtocolError::DuplicateProperty(tag) => {
+                write!(f, "duplicate property tag {}", tag)
+            }
+            ProtocolError::UnmaskablePropertyTag(tag) => {
+                write!(
+                    f,
+                    "property tag {} cannot be represented in a field mask",
+                    tag
+                )
+            }
+            ProtocolError::DuplicateNodeId(id) => write!(f, "duplicate node id {}", id),
+            ProtocolError::UnknownNode(id) => write!(f, "unknown node id {}", id),
+            ProtocolError::ChildIdMismatch { expected, actual } => write!(
+                f,
+                "child id mismatch: declared {}, decoded {}",
+                expected, actual
+            ),
+            ProtocolError::NodeCountMismatch { declared, actual } => {
+                write!(
+                    f,
+                    "node count mismatch: declared {}, decoded {}",
+                    declared, actual
+                )
+            }
+            ProtocolError::FieldMaskMismatch { mask, expected } => write!(
+                f,
+                "field mask mismatch: got 0x{:016x}, expected 0x{:016x}",
+                mask, expected
+            ),
+            ProtocolError::TrailingBytes(n) => write!(f, "{} trailing bytes after message", n),
+            ProtocolError::TreeOperation(message) => {
+                write!(f, "tree operation failed: {}", message)
+            }
         }
     }
+}
 
-    pub fn register(&mut self, id: u16, s: String) {
-        self.strings.insert(id, s);
+impl std::error::Error for ProtocolError {}
+
+pub struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(bytes: &'a [u8]) -> Self {
+        Reader { bytes, pos: 0 }
     }
 
-    pub fn get(&self, id: u16) -> Option<&String> {
-        self.strings.get(&id)
+    pub fn remaining(&self) -> usize {
+        self.bytes.len().saturating_sub(self.pos)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pos >= self.bytes.len()
+    }
+
+    pub fn take(&mut self, len: usize) -> Result<&'a [u8], ProtocolError> {
+        let remaining = self.remaining();
+        if len > remaining {
+            return Err(ProtocolError::Truncated {
+                needed: len,
+                remaining,
+            });
+        }
+        let start = self.pos;
+        let end = start + len;
+        self.pos = end;
+        Ok(&self.bytes[start..end])
+    }
+
+    pub fn read_u8(&mut self) -> Result<u8, ProtocolError> {
+        let bytes = self.take(1)?;
+        Ok(bytes[0])
+    }
+
+    pub fn read_u16(&mut self) -> Result<u16, ProtocolError> {
+        let bytes = self.take(2)?;
+        Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
+    }
+
+    pub fn read_u32(&mut self) -> Result<u32, ProtocolError> {
+        let bytes = self.take(4)?;
+        Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
     }
 
     #[allow(dead_code)]
-    pub fn clear(&mut self) {
-        self.strings.clear();
+    pub fn read_i32(&mut self) -> Result<i32, ProtocolError> {
+        let bytes = self.take(4)?;
+        Ok(i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+
+    pub fn read_u64(&mut self) -> Result<u64, ProtocolError> {
+        let bytes = self.take(8)?;
+        Ok(u64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]))
+    }
+
+    #[allow(dead_code)]
+    pub fn read_f32(&mut self) -> Result<f32, ProtocolError> {
+        let bytes = self.take(4)?;
+        Ok(f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
     }
 }
 
-// ── Read helpers (little-endian) ──────────────────────────────────────
-
-#[allow(dead_code)]
-pub fn read_u8(bytes: &[u8], i: &mut usize) -> u8 {
-    let val = bytes[*i];
-    *i += 1;
-    val
+struct DecodedNode {
+    root: Node,
+    nodes: HashMap<NodeId, Node>,
 }
 
-pub fn read_u16(bytes: &[u8], i: &mut usize) -> u16 {
-    let mut arr = [0u8; 2];
-    arr.copy_from_slice(&bytes[*i..*i + 2]);
-    *i += 2;
-    u16::from_le_bytes(arr)
+struct DecodedProps {
+    props: Props,
+    tags: Vec<u8>,
 }
 
-pub fn read_u32(bytes: &[u8], i: &mut usize) -> u32 {
-    let mut arr = [0u8; 4];
-    arr.copy_from_slice(&bytes[*i..*i + 4]);
-    *i += 4;
-    u32::from_le_bytes(arr)
-}
-
-pub fn read_u64(bytes: &[u8], i: &mut usize) -> u64 {
-    let mut arr = [0u8; 8];
-    arr.copy_from_slice(&bytes[*i..*i + 8]);
-    *i += 8;
-    u64::from_le_bytes(arr)
-}
-
-pub fn read_f32(bytes: &[u8], i: &mut usize) -> f32 {
-    let mut arr = [0u8; 4];
-    arr.copy_from_slice(&bytes[*i..*i + 4]);
-    *i += 4;
-    f32::from_le_bytes(arr)
-}
-
-/// Read an inline string: [u16 len][bytes...]
-pub fn read_string_inline(bytes: &[u8], i: &mut usize) -> String {
-    let len = read_u16(bytes, i) as usize;
-    let s = String::from_utf8_lossy(&bytes[*i..*i + len]).into_owned();
-    *i += len;
-    s
-}
-
-/// Read a LEB128 varint (unsigned) from the byte stream.
-#[allow(dead_code)]
-pub fn read_varint(bytes: &[u8], i: &mut usize) -> u64 {
-    let mut result: u64 = 0;
-    let mut shift: u32 = 0;
-    loop {
-        if *i >= bytes.len() {
-            break;
-        }
-        let byte = bytes[*i];
-        *i += 1;
-        result |= ((byte & 0x7F) as u64) << shift;
-        if byte & 0x80 == 0 {
-            break;
-        }
-        shift += 7;
-        if shift >= 64 {
-            break;
-        }
-    }
-    result
-}
-
-// ── Decode ────────────────────────────────────────────────────────────
-
-/// Decode props for v3 protocol, supporting interned string fields.
-fn decode_props_v3(bytes: &[u8], i: &mut usize, string_table: &StringTable) -> super::tree::Props {
-    let field_count = bytes[*i];
-    *i += 1;
-
-    let mut props = super::tree::Props::default();
-
-    for _ in 0..field_count {
-        let tag = bytes[*i];
-        *i += 1;
-
-        match tag {
-            FIELD_TEXT => {
-                props.text = Some(read_string_inline(bytes, i));
-            }
-            FIELD_TITLE => {
-                props.title = Some(read_string_inline(bytes, i));
-            }
-            FIELD_COLOR => {
-                props.color = Some(read_string_inline(bytes, i));
-            }
-            FIELD_BACKGROUND => {
-                props.background = Some(read_string_inline(bytes, i));
-            }
-            FIELD_TEXT_INTERNED => {
-                let string_id = read_u16(bytes, i);
-                if let Some(s) = string_table.get(string_id) {
-                    props.text = Some(s.clone());
-                } else {
-                    eprintln!("[Dala] Unknown interned string id: {}", string_id);
-                }
-            }
-            FIELD_TITLE_INTERNED => {
-                let string_id = read_u16(bytes, i);
-                if let Some(s) = string_table.get(string_id) {
-                    props.title = Some(s.clone());
-                } else {
-                    eprintln!("[Dala] Unknown interned string id: {}", string_id);
-                }
-            }
-            FIELD_COLOR_INTERNED => {
-                let string_id = read_u16(bytes, i);
-                if let Some(s) = string_table.get(string_id) {
-                    props.color = Some(s.clone());
-                } else {
-                    eprintln!("[Dala] Unknown interned string id: {}", string_id);
-                }
-            }
-            FIELD_BACKGROUND_INTERNED => {
-                let string_id = read_u16(bytes, i);
-                if let Some(s) = string_table.get(string_id) {
-                    props.background = Some(s.clone());
-                } else {
-                    eprintln!("[Dala] Unknown interned string id: {}", string_id);
-                }
-            }
-            FIELD_ON_TAP => {
-                props.on_tap = Some(read_u64(bytes, i));
-            }
-            FIELD_WIDTH => {
-                props.width = Some(read_f32(bytes, i));
-            }
-            FIELD_HEIGHT => {
-                props.height = Some(read_f32(bytes, i));
-            }
-            FIELD_PADDING => {
-                props.padding = Some(read_f32(bytes, i));
-            }
-            FIELD_FLEX_GROW => {
-                props.flex_grow = Some(read_f32(bytes, i));
-            }
-            FIELD_FLEX_DIRECTION => {
-                props.flex_direction = match bytes[*i] {
-                    FLEX_ROW => super::tree::FlexDirection::Row,
-                    _ => super::tree::FlexDirection::Column,
-                };
-                *i += 1;
-            }
-            FIELD_JUSTIFY_CONTENT => {
-                props.justify_content = match bytes[*i] {
-                    JUSTIFY_CENTER => super::tree::JustifyContent::Center,
-                    JUSTIFY_END => super::tree::JustifyContent::End,
-                    JUSTIFY_SPACE_BETWEEN => super::tree::JustifyContent::SpaceBetween,
-                    _ => super::tree::JustifyContent::Start,
-                };
-                *i += 1;
-            }
-            FIELD_ALIGN_ITEMS => {
-                props.align_items = match bytes[*i] {
-                    ALIGN_CENTER => super::tree::AlignItems::Center,
-                    ALIGN_END => super::tree::AlignItems::End,
-                    ALIGN_STRETCH => super::tree::AlignItems::Stretch,
-                    _ => super::tree::AlignItems::Start,
-                };
-                *i += 1;
-            }
-            _ => {
-                eprintln!("[Dala] Unknown prop field tag: {}", tag);
-            }
-        }
+fn parse_header(reader: &mut Reader, expected_type: u8) -> Result<u32, ProtocolError> {
+    let m0 = reader.read_u8()?;
+    let m1 = reader.read_u8()?;
+    if m0 != MAGIC_BYTE_0 || m1 != MAGIC_BYTE_1 {
+        return Err(ProtocolError::InvalidMagic);
     }
 
-    props
-}
-
-/// Decode a binary frame and apply patches to the tree (v3 protocol only).
-/// Expects the magic header [0xDA][0xA1] and version 3.
-pub fn decode_and_apply(tree: &mut super::tree::Tree, bytes: &[u8]) -> Result<(), String> {
-    if bytes.len() < 6 {
-        return Err(format!(
-            "Input too short for v3 header: {} bytes",
-            bytes.len()
-        ));
-    }
-
-    // Validate magic header
-    if bytes[0] != MAGIC_BYTE_0 || bytes[1] != MAGIC_BYTE_1 {
-        return Err("Invalid magic header: expected [0xDA][0xA1]".to_string());
-    }
-
-    let mut i = 2;
-    let version = read_u16(bytes, &mut i);
+    let version = reader.read_u16()?;
     if version != VERSION {
-        return Err(format!(
-            "Unsupported protocol version: {} (expected {})",
-            version, VERSION
+        return Err(ProtocolError::UnsupportedVersion(version));
+    }
+
+    let flags = reader.read_u16()?;
+    if flags != 0 {
+        return Err(ProtocolError::UnsupportedFlags(flags));
+    }
+
+    let msg_type = reader.read_u8()?;
+    if msg_type != expected_type {
+        if msg_type == MSG_TYPE_FULL_TREE || msg_type == MSG_TYPE_PATCH_FRAME {
+            return Err(ProtocolError::UnexpectedMessageType {
+                expected: expected_type,
+                got: msg_type,
+            });
+        }
+        return Err(ProtocolError::UnknownMessageType(msg_type));
+    }
+
+    let _reserved = reader.read_u8()?;
+    let count = reader.read_u32()?;
+
+    let limit = if expected_type == MSG_TYPE_FULL_TREE {
+        MAX_NODE_COUNT
+    } else {
+        MAX_OP_COUNT
+    };
+
+    if count as usize > limit {
+        return Err(ProtocolError::LimitExceeded(
+            if expected_type == MSG_TYPE_FULL_TREE {
+                "node_count"
+            } else {
+                "op_count"
+            },
         ));
     }
 
-    let patch_count = read_u16(bytes, &mut i) as usize;
+    Ok(count)
+}
 
-    // String interning table for this decode session
-    let mut string_table = StringTable::new();
+/// Decode a full-tree v4 payload into a complete retained tree.
+pub fn decode_full_tree(bytes: &[u8]) -> Result<Tree, ProtocolError> {
+    let mut reader = Reader::new(bytes);
+    let count = parse_header(&mut reader, MSG_TYPE_FULL_TREE)?;
 
-    for n in 0..patch_count {
-        if i >= bytes.len() {
-            return Err(format!("Unexpected end of input at patch {}", n));
+    if count == 0 {
+        if !reader.is_empty() {
+            return Err(ProtocolError::TrailingBytes(reader.remaining()));
         }
+        return Ok(Tree::new());
+    }
 
-        let opcode = bytes[i];
-        i += 1;
+    let empty_strings = HashMap::new();
+    let decoded = decode_node_record(&mut reader, 0, None, &empty_strings)?;
 
-        match opcode {
-            OP_FRAME_BEGIN => {
-                // Frame begin is a no-op marker; just continue
-            }
-            OP_FRAME_END => {
-                // Frame end is a no-op marker; just continue
-            }
-            OP_CREATE_NODE => {
-                if i + 20 > bytes.len() {
-                    return Err(format!("CREATE_NODE patch {} truncated", n));
-                }
-                let id = read_u64(bytes, &mut i);
-                let parent = read_u64(bytes, &mut i);
-                let index = read_u32(bytes, &mut i) as usize;
-                let node = decode_node_from_insert_v3(bytes, &mut i, id, &string_table);
-                tree.apply_patch(super::tree::Patch::Insert {
-                    parent,
-                    index,
-                    node,
-                });
-            }
-            OP_REMOVE => {
-                if i + 8 > bytes.len() {
-                    return Err(format!("REMOVE patch {} truncated", n));
-                }
-                let id = read_u64(bytes, &mut i);
-                tree.apply_patch(super::tree::Patch::Remove { id });
-            }
-            OP_UPDATE => {
-                if i + 8 > bytes.len() {
-                    return Err(format!("UPDATE patch {} truncated", n));
-                }
-                let id = read_u64(bytes, &mut i);
-                let props = decode_props_v3(bytes, &mut i, &string_table);
-                tree.apply_patch(super::tree::Patch::UpdateProps { id, props });
-            }
-            OP_PATCH_NODE => {
-                if i + 10 > bytes.len() {
-                    return Err(format!("PATCH_NODE patch {} truncated", n));
-                }
-                let id = read_u64(bytes, &mut i);
-                let field_mask = read_u16(bytes, &mut i);
-                let props = decode_field_mask_props(bytes, &mut i, field_mask, &string_table);
+    if decoded.nodes.len() != count as usize {
+        return Err(ProtocolError::NodeCountMismatch {
+            declared: count,
+            actual: decoded.nodes.len(),
+        });
+    }
 
-                // Merge with existing props
-                if let Some(node) = tree.nodes.get(&id) {
-                    let mut merged = node.props.clone();
-                    if props.text.is_some() {
-                        merged.text = props.text;
-                    }
-                    if props.title.is_some() {
-                        merged.title = props.title;
-                    }
-                    if props.color.is_some() {
-                        merged.color = props.color;
-                    }
-                    if props.background.is_some() {
-                        merged.background = props.background;
-                    }
-                    if props.on_tap.is_some() {
-                        merged.on_tap = props.on_tap;
-                    }
-                    if props.width.is_some() {
-                        merged.width = props.width;
-                    }
-                    if props.height.is_some() {
-                        merged.height = props.height;
-                    }
-                    if props.padding.is_some() {
-                        merged.padding = props.padding;
-                    }
-                    if props.flex_grow.is_some() {
-                        merged.flex_grow = props.flex_grow;
-                    }
-                    // For enum fields, always apply from the patch
-                    merged.flex_direction = props.flex_direction;
-                    merged.justify_content = props.justify_content;
-                    merged.align_items = props.align_items;
-                    tree.apply_patch(super::tree::Patch::UpdateProps { id, props: merged });
-                } else {
-                    eprintln!("[Dala] PATCH_NODE: node {} not found", id);
-                }
-            }
-            OP_REGISTER_STRING => {
-                if i + 4 > bytes.len() {
-                    return Err(format!("REGISTER_STRING patch {} truncated", n));
-                }
-                let string_id = read_u16(bytes, &mut i);
-                let s = read_string_inline(bytes, &mut i);
-                string_table.register(string_id, s);
-            }
-            OP_SET_TEXT => {
-                if i + 10 > bytes.len() {
-                    return Err(format!("SET_TEXT patch {} truncated", n));
-                }
-                let id = read_u64(bytes, &mut i);
-                let text = read_string_inline(bytes, &mut i);
+    if !reader.is_empty() {
+        return Err(ProtocolError::TrailingBytes(reader.remaining()));
+    }
 
-                if let Some(node) = tree.nodes.get(&id) {
-                    let mut props = node.props.clone();
-                    props.text = Some(text);
-                    tree.apply_patch(super::tree::Patch::UpdateProps { id, props });
-                } else {
-                    eprintln!("[Dala] SET_TEXT: node {} not found", id);
-                }
-            }
-            OP_SET_STYLE => {
-                if i + 8 > bytes.len() {
-                    return Err(format!("SET_STYLE patch {} truncated", n));
-                }
-                let id = read_u64(bytes, &mut i);
-                let new_props = decode_props_v3(bytes, &mut i, &string_table);
+    Ok(Tree::from_nodes(Some(decoded.root.id), decoded.nodes))
+}
 
-                if let Some(node) = tree.nodes.get(&id) {
-                    let mut merged = node.props.clone();
-                    // Only override fields that were explicitly set in the style update
-                    if new_props.text.is_some() {
-                        merged.text = new_props.text;
-                    }
-                    if new_props.title.is_some() {
-                        merged.title = new_props.title;
-                    }
-                    if new_props.color.is_some() {
-                        merged.color = new_props.color;
-                    }
-                    if new_props.background.is_some() {
-                        merged.background = new_props.background;
-                    }
-                    if new_props.on_tap.is_some() {
-                        merged.on_tap = new_props.on_tap;
-                    }
-                    if new_props.width.is_some() {
-                        merged.width = new_props.width;
-                    }
-                    if new_props.height.is_some() {
-                        merged.height = new_props.height;
-                    }
-                    if new_props.padding.is_some() {
-                        merged.padding = new_props.padding;
-                    }
-                    if new_props.flex_grow.is_some() {
-                        merged.flex_grow = new_props.flex_grow;
-                    }
-                    merged.flex_direction = new_props.flex_direction;
-                    merged.justify_content = new_props.justify_content;
-                    merged.align_items = new_props.align_items;
-                    tree.apply_patch(super::tree::Patch::UpdateProps { id, props: merged });
-                } else {
-                    eprintln!("[Dala] SET_STYLE: node {} not found", id);
+/// Decode a v4 patch frame against `tree` and return the resulting staged tree.
+/// On any error the input tree is left untouched.
+pub fn decode_and_apply(tree: &Tree, bytes: &[u8]) -> Result<Tree, ProtocolError> {
+    let mut reader = Reader::new(bytes);
+    let op_count = parse_header(&mut reader, MSG_TYPE_PATCH_FRAME)?;
+
+    let mut staged = tree.clone();
+    let mut strings: HashMap<u16, String> = HashMap::new();
+
+    for _ in 0..op_count {
+        let opcode = reader.read_u8()?;
+        apply_op(opcode, &mut reader, &mut staged, &mut strings)?;
+    }
+
+    if !reader.is_empty() {
+        return Err(ProtocolError::TrailingBytes(reader.remaining()));
+    }
+
+    staged.recompute_layout();
+    for node in staged.nodes.values_mut() {
+        let new_hash = node.compute_layout_hash();
+        node.layout_hash = new_hash;
+    }
+    Ok(staged)
+}
+
+/// Apply a v4 patch frame transactionally: commit only if the whole frame validates.
+#[allow(dead_code)]
+pub fn apply_frame(tree: &mut Tree, bytes: &[u8]) -> Result<(), ProtocolError> {
+    let staged = decode_and_apply(tree, bytes)?;
+    *tree = staged;
+    Ok(())
+}
+
+fn apply_op(
+    opcode: u8,
+    reader: &mut Reader,
+    tree: &mut Tree,
+    strings: &mut HashMap<u16, String>,
+) -> Result<(), ProtocolError> {
+    match opcode {
+        OP_CREATE_NODE => {
+            let parent = reader.read_u64()?;
+            let index = reader.read_u32()? as usize;
+            let decoded = decode_node_record(reader, 0, Some(parent), strings)?;
+
+            if !tree.nodes.contains_key(&parent) {
+                return Err(ProtocolError::UnknownNode(parent));
+            }
+            for id in decoded.nodes.keys() {
+                if tree.nodes.contains_key(id) {
+                    return Err(ProtocolError::DuplicateNodeId(*id));
                 }
             }
-            OP_EVENT => {
-                if i + 19 > bytes.len() {
-                    return Err(format!("EVENT patch {} truncated", n));
-                }
-                let _target_id = read_u64(bytes, &mut i);
-                let _event_type = read_u8(bytes, &mut i);
-                let _timestamp = read_u64(bytes, &mut i);
-                let payload_len = read_u16(bytes, &mut i) as usize;
-                if i + payload_len > bytes.len() {
-                    return Err(format!("EVENT patch {} payload truncated", n));
-                }
-                // Skip payload bytes — events are consumed but not applied to the tree
-                i += payload_len;
-            }
-            _ => {
-                return Err(format!(
-                    "Unknown v3 opcode: 0x{:02x} at patch {}",
-                    opcode, n
-                ));
-            }
+
+            tree.insert_subtree(parent, index, decoded.root, decoded.nodes)
+                .map_err(ProtocolError::TreeOperation)?;
         }
+        OP_REMOVE => {
+            let id = reader.read_u64()?;
+            if !tree.nodes.contains_key(&id) {
+                return Err(ProtocolError::UnknownNode(id));
+            }
+            tree.apply_patch(Patch::Remove { id });
+        }
+        OP_UPDATE => {
+            let id = reader.read_u64()?;
+            if !tree.nodes.contains_key(&id) {
+                return Err(ProtocolError::UnknownNode(id));
+            }
+            let decoded = decode_props(reader, strings)?;
+            tree.apply_patch(Patch::UpdateProps {
+                id,
+                props: decoded.props,
+            });
+        }
+        OP_PATCH_NODE => {
+            let id = reader.read_u64()?;
+            let mask = reader.read_u64()?;
+            let decoded = decode_props(reader, strings)?;
+            let expected = mask_for_tags(&decoded.tags)?;
+            if mask != expected {
+                return Err(ProtocolError::FieldMaskMismatch { mask, expected });
+            }
+
+            let node = match tree.nodes.get(&id) {
+                Some(node) => node,
+                None => return Err(ProtocolError::UnknownNode(id)),
+            };
+            let merged = merge_props(&node.props, &decoded.props, &decoded.tags);
+            tree.apply_patch(Patch::UpdateProps { id, props: merged });
+        }
+        OP_REGISTER_STRING => {
+            let string_id = reader.read_u16()?;
+            let len = reader.read_u16()? as usize;
+            if len > MAX_STRING_LENGTH {
+                return Err(ProtocolError::LimitExceeded("string_length"));
+            }
+            let bytes = reader.take(len)?;
+            let text = String::from_utf8(bytes.to_vec()).map_err(|_| ProtocolError::InvalidUtf8)?;
+            strings.insert(string_id, text);
+        }
+        OP_SET_TEXT => {
+            let id = reader.read_u64()?;
+            let len = reader.read_u16()? as usize;
+            if len > MAX_STRING_LENGTH {
+                return Err(ProtocolError::LimitExceeded("string_length"));
+            }
+            let bytes = reader.take(len)?;
+            let text = String::from_utf8(bytes.to_vec()).map_err(|_| ProtocolError::InvalidUtf8)?;
+            let node = tree.nodes.get(&id).ok_or(ProtocolError::UnknownNode(id))?;
+            let mut props = node.props.clone();
+            props.text = Some(text);
+            tree.apply_patch(Patch::UpdateProps { id, props });
+        }
+        OP_SET_STYLE => {
+            let id = reader.read_u64()?;
+            let decoded = decode_props(reader, strings)?;
+            let node = tree.nodes.get(&id).ok_or(ProtocolError::UnknownNode(id))?;
+            let merged = merge_props(&node.props, &decoded.props, &decoded.tags);
+            tree.apply_patch(Patch::UpdateProps { id, props: merged });
+        }
+        OP_EVENT => {
+            let _target_id = reader.read_u64()?;
+            let _event_type = reader.read_u8()?;
+            let _timestamp = reader.read_u64()?;
+            let payload_len = reader.read_u16()? as usize;
+            if payload_len > MAX_EVENTS_PAYLOAD {
+                return Err(ProtocolError::LimitExceeded("event_payload"));
+            }
+            let _payload = reader.take(payload_len)?;
+        }
+        OP_REPLACE_NODE => {
+            let id = reader.read_u64()?;
+            if !tree.nodes.contains_key(&id) {
+                return Err(ProtocolError::UnknownNode(id));
+            }
+            let decoded = decode_node_record(reader, 0, None, strings)?;
+            tree.replace_subtree(id, decoded.root, decoded.nodes)
+                .map_err(ProtocolError::TreeOperation)?;
+        }
+        OP_FRAME_BEGIN | OP_FRAME_END => {
+            return Err(ProtocolError::UnknownOpcode(opcode));
+        }
+        other => return Err(ProtocolError::UnknownOpcode(other)),
     }
 
     Ok(())
 }
 
-/// Decode field-masked props for PATCH_NODE opcode.
-/// The field_mask is a 16-bit bitmask where bit N corresponds to field tag (N+1).
-/// Only fields whose bits are set are present in the data.
-fn decode_field_mask_props(
-    bytes: &[u8],
-    i: &mut usize,
-    field_mask: u16,
-    string_table: &StringTable,
-) -> super::tree::Props {
-    let mut props = super::tree::Props::default();
-
-    // bit 0 = field 1 (text)
-    if field_mask & (1 << 0) != 0 {
-        // Check if next byte is an interned string tag
-        if *i < bytes.len() && bytes[*i] == FIELD_TEXT_INTERNED {
-            *i += 1;
-            let string_id = read_u16(bytes, i);
-            if let Some(s) = string_table.get(string_id) {
-                props.text = Some(s.clone());
-            }
-        } else {
-            props.text = Some(read_string_inline(bytes, i));
-        }
-    }
-    // bit 1 = field 2 (title)
-    if field_mask & (1 << 1) != 0 {
-        if *i < bytes.len() && bytes[*i] == FIELD_TITLE_INTERNED {
-            *i += 1;
-            let string_id = read_u16(bytes, i);
-            if let Some(s) = string_table.get(string_id) {
-                props.title = Some(s.clone());
-            }
-        } else {
-            props.title = Some(read_string_inline(bytes, i));
-        }
-    }
-    // bit 2 = field 3 (color)
-    if field_mask & (1 << 2) != 0 {
-        if *i < bytes.len() && bytes[*i] == FIELD_COLOR_INTERNED {
-            *i += 1;
-            let string_id = read_u16(bytes, i);
-            if let Some(s) = string_table.get(string_id) {
-                props.color = Some(s.clone());
-            }
-        } else {
-            props.color = Some(read_string_inline(bytes, i));
-        }
-    }
-    // bit 3 = field 4 (background)
-    if field_mask & (1 << 3) != 0 {
-        if *i < bytes.len() && bytes[*i] == FIELD_BACKGROUND_INTERNED {
-            *i += 1;
-            let string_id = read_u16(bytes, i);
-            if let Some(s) = string_table.get(string_id) {
-                props.background = Some(s.clone());
-            }
-        } else {
-            props.background = Some(read_string_inline(bytes, i));
-        }
-    }
-    // bit 4 = field 5 (on_tap)
-    if field_mask & (1 << 4) != 0 {
-        props.on_tap = Some(read_u64(bytes, i));
-    }
-    // bit 5 = field 6 (width)
-    if field_mask & (1 << 5) != 0 {
-        props.width = Some(read_f32(bytes, i));
-    }
-    // bit 6 = field 7 (height)
-    if field_mask & (1 << 6) != 0 {
-        props.height = Some(read_f32(bytes, i));
-    }
-    // bit 7 = field 8 (padding)
-    if field_mask & (1 << 7) != 0 {
-        props.padding = Some(read_f32(bytes, i));
-    }
-    // bit 8 = field 9 (flex_grow)
-    if field_mask & (1 << 8) != 0 {
-        props.flex_grow = Some(read_f32(bytes, i));
-    }
-    // bit 9 = field 10 (flex_direction)
-    if field_mask & (1 << 9) != 0 {
-        props.flex_direction = match bytes[*i] {
-            FLEX_ROW => super::tree::FlexDirection::Row,
-            _ => super::tree::FlexDirection::Column,
-        };
-        *i += 1;
-    }
-    // bit 10 = field 11 (justify_content)
-    if field_mask & (1 << 10) != 0 {
-        props.justify_content = match bytes[*i] {
-            JUSTIFY_CENTER => super::tree::JustifyContent::Center,
-            JUSTIFY_END => super::tree::JustifyContent::End,
-            JUSTIFY_SPACE_BETWEEN => super::tree::JustifyContent::SpaceBetween,
-            _ => super::tree::JustifyContent::Start,
-        };
-        *i += 1;
-    }
-    // bit 11 = field 12 (align_items)
-    if field_mask & (1 << 11) != 0 {
-        props.align_items = match bytes[*i] {
-            ALIGN_CENTER => super::tree::AlignItems::Center,
-            ALIGN_END => super::tree::AlignItems::End,
-            ALIGN_STRETCH => super::tree::AlignItems::Stretch,
-            _ => super::tree::AlignItems::Start,
-        };
-        *i += 1;
+fn decode_node_record(
+    reader: &mut Reader,
+    depth: usize,
+    parent: Option<NodeId>,
+    strings: &HashMap<u16, String>,
+) -> Result<DecodedNode, ProtocolError> {
+    if depth > MAX_TREE_DEPTH {
+        return Err(ProtocolError::LimitExceeded("tree_depth"));
     }
 
-    props
-}
+    let id = reader.read_u64()?;
+    let kind_byte = reader.read_u8()?;
+    let kind = NodeKind::from_u8(kind_byte).ok_or(ProtocolError::UnknownNodeKind(kind_byte))?;
+    let layout_hash = reader.read_u64()?;
+    let decoded_props = decode_props(reader, strings)?;
 
-/// Decode node fields for CREATE_NODE (v3): the id is already read from the wire,
-/// so we read [type:u8][u64 layout_hash][PROPS][u32 children_count][child_ids...]
-fn decode_node_from_insert_v3(
-    bytes: &[u8],
-    i: &mut usize,
-    id: u64,
-    string_table: &StringTable,
-) -> super::tree::Node {
-    let kind = match bytes[*i] {
-        0 => super::tree::NodeKind::Text,
-        1 => super::tree::NodeKind::Button,
-        2 => super::tree::NodeKind::Icon,
-        3 => super::tree::NodeKind::Divider,
-        4 => super::tree::NodeKind::Spacer,
-        5 => super::tree::NodeKind::TextField,
-        6 => super::tree::NodeKind::Toggle,
-        7 => super::tree::NodeKind::Slider,
-        8 => super::tree::NodeKind::Switch,
-        9 => super::tree::NodeKind::Image,
-        10 => super::tree::NodeKind::Video,
-        11 => super::tree::NodeKind::ActivityIndicator,
-        12 => super::tree::NodeKind::ProgressBar,
-        13 => super::tree::NodeKind::StatusBar,
-        14 => super::tree::NodeKind::RefreshControl,
-        15 => super::tree::NodeKind::WebView,
-        16 => super::tree::NodeKind::CameraPreview,
-        17 => super::tree::NodeKind::NativeView,
-        18 => super::tree::NodeKind::TabBar,
-        19 => super::tree::NodeKind::List,
-        20 => super::tree::NodeKind::Checkbox,
-        21 => super::tree::NodeKind::Radio,
-        22 => super::tree::NodeKind::Chip,
-        23 => super::tree::NodeKind::Snackbar,
-        24 => super::tree::NodeKind::Fab,
-        25 => super::tree::NodeKind::IconButton,
-        26 => super::tree::NodeKind::SegmentedButton,
-        27 => super::tree::NodeKind::AppBar,
-        28 => super::tree::NodeKind::NavBar,
-        29 => super::tree::NodeKind::NavDrawer,
-        30 => super::tree::NodeKind::NavRail,
-        31 => super::tree::NodeKind::Menu,
-        32 => super::tree::NodeKind::DatePicker,
-        33 => super::tree::NodeKind::TimePicker,
-        34 => super::tree::NodeKind::SearchBar,
-        35 => super::tree::NodeKind::Carousel,
-        36 => super::tree::NodeKind::Column,
-        37 => super::tree::NodeKind::Row,
-        38 => super::tree::NodeKind::Box,
-        39 => super::tree::NodeKind::Scroll,
-        40 => super::tree::NodeKind::Modal,
-        41 => super::tree::NodeKind::Pressable,
-        42 => super::tree::NodeKind::SafeArea,
-        43 => super::tree::NodeKind::Card,
-        44 => super::tree::NodeKind::Badge,
-        45 => super::tree::NodeKind::BottomSheet,
-        46 => super::tree::NodeKind::Tooltip,
-        _ => {
-            eprintln!("[Dala] Unknown node type: {}", bytes[*i]);
-            super::tree::NodeKind::Column
-        }
-    };
-    *i += 1;
-
-    // Read layout_hash
-    let layout_hash = read_u64(bytes, i);
-
-    let props = decode_props_v3(bytes, i, string_table);
-
-    let children_count = read_u32(bytes, i) as usize;
-    let mut children = Vec::with_capacity(children_count);
-    for _ in 0..children_count {
-        children.push(read_u64(bytes, i));
+    let child_count = reader.read_u32()? as usize;
+    if child_count > MAX_CHILDREN_PER_NODE {
+        return Err(ProtocolError::LimitExceeded("children_per_node"));
     }
 
-    super::tree::Node {
-        id,
-        kind,
-        props,
-        parent: None,
-        children,
-        layout: super::tree::Layout::default(),
-        dirty_layout: true,
-        dirty_paint: true,
-        layout_hash,
+    let needed = child_count
+        .checked_mul(8)
+        .ok_or(ProtocolError::LimitExceeded("children_per_node"))?;
+    if needed > reader.remaining() {
+        return Err(ProtocolError::Truncated {
+            needed,
+            remaining: reader.remaining(),
+        });
     }
-}
-
-/// Decode a full tree binary (v3) and replace the retained tree.
-/// Expects the magic header [0xDA][0xA1] and version 3.
-/// Format: [0xDA][0xA1][u16 version=3][u16 flags][u64 node_count] + node data
-pub fn decode_full_tree(tree: &mut super::tree::Tree, bytes: &[u8]) {
-    if bytes.len() < 16 {
-        eprintln!("[Dala] Full tree binary too short: {} bytes", bytes.len());
-        return;
-    }
-
-    // Validate magic header
-    if bytes[0] != MAGIC_BYTE_0 || bytes[1] != MAGIC_BYTE_1 {
-        eprintln!("[Dala] Invalid magic header in full tree binary");
-        return;
-    }
-
-    let mut i = 2;
-    let version = read_u16(bytes, &mut i);
-    if version != VERSION {
-        eprintln!(
-            "[Dala] Expected full tree version {}, got {}",
-            VERSION, version
-        );
-        return;
-    }
-
-    let _flags = read_u16(bytes, &mut i);
-    let _node_count = read_u64(bytes, &mut i);
-
-    // Clear the existing tree and rebuild from the binary
-    tree.clear();
-
-    // String table for full tree
-    let string_table = StringTable::new();
-
-    // Decode nodes recursively
-    if i < bytes.len() {
-        match decode_tree_node_v3(bytes, &mut i, &string_table) {
-            Some(node) => {
-                tree.set_root(node);
-            }
-            None => {
-                eprintln!("[Dala] Failed to decode root node from full tree binary");
-            }
-        }
-    }
-}
-
-/// Decode a single tree node and its children from the full tree binary (v3).
-/// v3 node format: [u64 id][u8 type][u64 layout_hash][PROPS][u32 children_count][child_ids...]
-fn decode_tree_node_v3(
-    bytes: &[u8],
-    i: &mut usize,
-    string_table: &StringTable,
-) -> Option<super::tree::Node> {
-    if *i + 17 > bytes.len() {
-        return None;
-    }
-
-    let id = read_u64(bytes, i);
-    let kind_byte = bytes[*i];
-    *i += 1;
-
-    let kind = match kind_byte {
-        0 => super::tree::NodeKind::Text,
-        1 => super::tree::NodeKind::Button,
-        2 => super::tree::NodeKind::Icon,
-        3 => super::tree::NodeKind::Divider,
-        4 => super::tree::NodeKind::Spacer,
-        5 => super::tree::NodeKind::TextField,
-        6 => super::tree::NodeKind::Toggle,
-        7 => super::tree::NodeKind::Slider,
-        8 => super::tree::NodeKind::Switch,
-        9 => super::tree::NodeKind::Image,
-        10 => super::tree::NodeKind::Video,
-        11 => super::tree::NodeKind::ActivityIndicator,
-        12 => super::tree::NodeKind::ProgressBar,
-        13 => super::tree::NodeKind::StatusBar,
-        14 => super::tree::NodeKind::RefreshControl,
-        15 => super::tree::NodeKind::WebView,
-        16 => super::tree::NodeKind::CameraPreview,
-        17 => super::tree::NodeKind::NativeView,
-        18 => super::tree::NodeKind::TabBar,
-        19 => super::tree::NodeKind::List,
-        20 => super::tree::NodeKind::Checkbox,
-        21 => super::tree::NodeKind::Radio,
-        22 => super::tree::NodeKind::Chip,
-        23 => super::tree::NodeKind::Snackbar,
-        24 => super::tree::NodeKind::Fab,
-        25 => super::tree::NodeKind::IconButton,
-        26 => super::tree::NodeKind::SegmentedButton,
-        27 => super::tree::NodeKind::AppBar,
-        28 => super::tree::NodeKind::NavBar,
-        29 => super::tree::NodeKind::NavDrawer,
-        30 => super::tree::NodeKind::NavRail,
-        31 => super::tree::NodeKind::Menu,
-        32 => super::tree::NodeKind::DatePicker,
-        33 => super::tree::NodeKind::TimePicker,
-        34 => super::tree::NodeKind::SearchBar,
-        35 => super::tree::NodeKind::Carousel,
-        36 => super::tree::NodeKind::Column,
-        37 => super::tree::NodeKind::Row,
-        38 => super::tree::NodeKind::Box,
-        39 => super::tree::NodeKind::Scroll,
-        40 => super::tree::NodeKind::Modal,
-        41 => super::tree::NodeKind::Pressable,
-        42 => super::tree::NodeKind::SafeArea,
-        43 => super::tree::NodeKind::Card,
-        44 => super::tree::NodeKind::Badge,
-        45 => super::tree::NodeKind::BottomSheet,
-        46 => super::tree::NodeKind::Tooltip,
-        _ => {
-            eprintln!("[Dala] Unknown node kind: 0x{:02x}", kind_byte);
-            return None;
-        }
-    };
-
-    // Read layout_hash
-    let layout_hash = read_u64(bytes, i);
-
-    let props = decode_props_v3(bytes, i, string_table);
-
-    if *i + 4 > bytes.len() {
-        return None;
-    }
-    let child_count = read_u32(bytes, i) as usize;
 
     let mut child_ids = Vec::with_capacity(child_count);
     for _ in 0..child_count {
-        if *i + 8 > bytes.len() {
-            return None;
-        }
-        child_ids.push(read_u64(bytes, i));
+        child_ids.push(reader.read_u64()?);
     }
 
-    // Decode child nodes recursively
-    for _ in 0..child_count {
-        match decode_tree_node_v3(bytes, i, string_table) {
-            Some(_child) => {
-                // Child is added to the tree via set_root recursion
+    let mut nodes: HashMap<NodeId, Node> = HashMap::new();
+
+    for expected_id in &child_ids {
+        let child = decode_node_record(reader, depth + 1, Some(id), strings)?;
+        if child.root.id != *expected_id {
+            return Err(ProtocolError::ChildIdMismatch {
+                expected: *expected_id,
+                actual: child.root.id,
+            });
+        }
+        for (child_node_id, child_node) in child.nodes {
+            if nodes.insert(child_node_id, child_node).is_some() {
+                return Err(ProtocolError::DuplicateNodeId(child_node_id));
             }
-            None => return None,
         }
     }
 
-    Some(super::tree::Node {
+    if nodes.contains_key(&id) {
+        return Err(ProtocolError::DuplicateNodeId(id));
+    }
+
+    let node = Node {
         id,
         kind,
-        props,
-        parent: None,
+        props: decoded_props.props,
+        parent,
         children: child_ids,
-        layout: super::tree::Layout::default(),
+        layout: Layout::default(),
         dirty_layout: true,
         dirty_paint: true,
         layout_hash,
-    })
+    };
+
+    nodes.insert(id, node.clone());
+    Ok(DecodedNode { root: node, nodes })
 }
 
-// ── Tests ──────────────────────────────────────────────────────────────
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tree::{Node, NodeKind, Props, Tree};
+macro_rules! set_field {
+    ($props:expr, $tags:expr, $tag:expr, $field:ident, $value:expr) => {{
+        if $tags.contains(&$tag) {
+            return Err(ProtocolError::DuplicateProperty($tag));
+        }
+        $props.$field = Some($value);
+        $tags.push($tag);
+    }};
+}
 
-    // Helper to create a simple tree for testing
-    fn make_tree() -> Tree {
-        Tree::new()
+macro_rules! set_direct {
+    ($props:expr, $tags:expr, $tag:expr, $field:ident, $value:expr) => {{
+        if $tags.contains(&$tag) {
+            return Err(ProtocolError::DuplicateProperty($tag));
+        }
+        $props.$field = $value;
+        $tags.push($tag);
+    }};
+}
+
+fn decode_props(
+    reader: &mut Reader,
+    strings: &HashMap<u16, String>,
+) -> Result<DecodedProps, ProtocolError> {
+    let count = reader.read_u16()? as usize;
+    if count > MAX_PROPS_PER_NODE {
+        return Err(ProtocolError::LimitExceeded("prop_count"));
     }
 
-    // ═══════════════════════════════════════════════════════════════════
-    // Original v1 tests (backward compatibility)
-    // ═══════════════════════════════════════════════════════════════════
+    let mut props = Props::default();
+    let mut tags = Vec::new();
 
-    #[test]
-    fn test_read_u8() {
-        let bytes = vec![0xAB];
-        let mut i = 0;
-        assert_eq!(read_u8(&bytes, &mut i), 0xAB);
-        assert_eq!(i, 1);
-    }
+    for _ in 0..count {
+        let tag = reader.read_u8()?;
+        let len = reader.read_u16()? as usize;
+        if len > MAX_STRING_LENGTH {
+            return Err(ProtocolError::LimitExceeded("property_length"));
+        }
+        let payload = reader.take(len)?;
 
-    #[test]
-    fn test_read_u16_le() {
-        let bytes = vec![0x34, 0x12]; // 0x1234 in little-endian
-        let mut i = 0;
-        assert_eq!(read_u16(&bytes, &mut i), 0x1234);
-        assert_eq!(i, 2);
-    }
-
-    #[test]
-    fn test_read_u32_le() {
-        let bytes = vec![0x78, 0x56, 0x34, 0x12]; // 0x12345678
-        let mut i = 0;
-        assert_eq!(read_u32(&bytes, &mut i), 0x12345678);
-        assert_eq!(i, 4);
-    }
-
-    #[test]
-    fn test_read_u64_le() {
-        let bytes = vec![0xEF, 0xCD, 0xAB, 0x89, 0x67, 0x45, 0x23, 0x01];
-        let mut i = 0;
-        assert_eq!(read_u64(&bytes, &mut i), 0x0123456789ABCDEF);
-        assert_eq!(i, 8);
-    }
-
-    #[test]
-    fn test_read_f32_le() {
-        let bytes = 123.45f32.to_le_bytes();
-        let mut i = 0;
-        let val = read_f32(&bytes, &mut i);
-        assert!((val - 123.45).abs() < 0.01);
-        assert_eq!(i, 4);
-    }
-
-    #[test]
-    fn test_read_string_inline() {
-        let mut bytes = vec![];
-        let s = "Hello";
-        bytes.extend_from_slice(&(s.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(s.as_bytes());
-
-        let mut i = 0;
-        let result = read_string_inline(&bytes, &mut i);
-        assert_eq!(result, "Hello");
-        assert_eq!(i, 7); // 2 (len) + 5 (string)
-    }
-    // ═══════════════════════════════════════════════════════════════════
-    // v3 protocol tests
-    // ═══════════════════════════════════════════════════════════════════
-
-    /// Helper to build a v3 header: [0xDA][0xA1][u16 version=3][u16 patch_count]
-    fn v3_header(patch_count: u16) -> Vec<u8> {
-        let mut bytes = vec![];
-        bytes.push(MAGIC_BYTE_0);
-        bytes.push(MAGIC_BYTE_1);
-        bytes.extend_from_slice(&VERSION.to_le_bytes());
-        bytes.extend_from_slice(&patch_count.to_le_bytes());
-        bytes
-    }
-
-    #[test]
-    fn test_v3_header_detection() {
-        // v3 header should be detected correctly
-        let bytes = v3_header(0);
-        assert_eq!(bytes[0], MAGIC_BYTE_0);
-        assert_eq!(bytes[1], MAGIC_BYTE_1);
-        let mut i = 2;
-        let version = read_u16(&bytes, &mut i);
-        assert_eq!(version, VERSION);
-    }
-
-    #[test]
-    fn test_v3_create_node() {
-        let mut bytes = v3_header(1);
-
-        // CREATE_NODE: id=1, parent=0, index=0, type=TEXT, layout_hash=0x1234567890ABCDEF
-        bytes.push(OP_CREATE_NODE);
-        bytes.extend_from_slice(&1u64.to_le_bytes()); // id
-        bytes.extend_from_slice(&0u64.to_le_bytes()); // parent
-        bytes.extend_from_slice(&0u32.to_le_bytes()); // index
-        bytes.push(NODE_TEXT); // type
-        bytes.extend_from_slice(&0x1234567890ABCDEFu64.to_le_bytes()); // layout_hash
-
-        // Props: 1 field
-        bytes.push(1); // field_count=1
-        bytes.push(FIELD_TEXT);
-        let text = "Hello v3";
-        bytes.extend_from_slice(&(text.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(text.as_bytes());
-
-        // Children: count=0
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-
-        let mut tree = make_tree();
-        decode_and_apply(&mut tree, &bytes).unwrap();
-
-        // Verify the node was inserted
-        let node = tree.nodes.get(&1).unwrap();
-        assert_eq!(node.id, 1);
-        assert_eq!(node.kind, NodeKind::Text);
-        assert_eq!(node.props.text.as_deref(), Some("Hello v3"));
-        assert_eq!(node.layout_hash, 0x1234567890ABCDEF);
-    }
-
-    #[test]
-    fn test_v3_frame_batching() {
-        let mut bytes = v3_header(4);
-
-        // FRAME_BEGIN
-        bytes.push(OP_FRAME_BEGIN);
-
-        // CREATE_NODE inside frame
-        bytes.push(OP_CREATE_NODE);
-        bytes.extend_from_slice(&1u64.to_le_bytes()); // id
-        bytes.extend_from_slice(&0u64.to_le_bytes()); // parent
-        bytes.extend_from_slice(&0u32.to_le_bytes()); // index
-        bytes.push(NODE_TEXT); // type
-        bytes.extend_from_slice(&0u64.to_le_bytes()); // layout_hash
-        bytes.push(0); // no props
-        bytes.extend_from_slice(&0u32.to_le_bytes()); // no children
-
-        // REMOVE inside frame
-        bytes.push(OP_REMOVE);
-        bytes.extend_from_slice(&2u64.to_le_bytes());
-
-        // FRAME_END
-        bytes.push(OP_FRAME_END);
-
-        let mut tree = make_tree();
-        decode_and_apply(&mut tree, &bytes).unwrap();
-    }
-
-    #[test]
-    fn test_v3_patch_node_field_mask() {
-        // First, insert a node
-        let mut bytes = v3_header(2);
-
-        // CREATE_NODE: id=10, parent=0, index=0
-        bytes.push(OP_CREATE_NODE);
-        bytes.extend_from_slice(&10u64.to_le_bytes()); // id
-        bytes.extend_from_slice(&0u64.to_le_bytes()); // parent
-        bytes.extend_from_slice(&0u32.to_le_bytes()); // index
-        bytes.push(NODE_TEXT); // type
-        bytes.extend_from_slice(&0u64.to_le_bytes()); // layout_hash
-        bytes.push(2); // field_count=2
-        bytes.push(FIELD_TEXT);
-        let text = "Original";
-        bytes.extend_from_slice(&(text.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(text.as_bytes());
-        bytes.push(FIELD_COLOR);
-        let color = "red";
-        bytes.extend_from_slice(&(color.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(color.as_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes()); // no children
-
-        // PATCH_NODE: id=10, field_mask=0x0001 (bit 0 = text field)
-        bytes.push(OP_PATCH_NODE);
-        bytes.extend_from_slice(&10u64.to_le_bytes()); // id
-        bytes.extend_from_slice(&0x0001u16.to_le_bytes()); // field_mask: only text
-                                                           // Only the text field is present
-        let new_text = "Updated";
-        bytes.extend_from_slice(&(new_text.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(new_text.as_bytes());
-
-        let mut tree = make_tree();
-        decode_and_apply(&mut tree, &bytes).unwrap();
-
-        // Verify the node was patched
-        let node = tree.nodes.get(&10).unwrap();
-        assert_eq!(node.props.text.as_deref(), Some("Updated"));
-        // Color should remain unchanged
-        assert_eq!(node.props.color.as_deref(), Some("red"));
-    }
-
-    #[test]
-    fn test_v3_patch_node_multiple_fields() {
-        // Insert a node first
-        let mut bytes = v3_header(2);
-
-        bytes.push(OP_CREATE_NODE);
-        bytes.extend_from_slice(&20u64.to_le_bytes());
-        bytes.extend_from_slice(&0u64.to_le_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        bytes.push(NODE_ROW);
-        bytes.extend_from_slice(&0u64.to_le_bytes()); // layout_hash
-        bytes.push(0); // no props
-        bytes.extend_from_slice(&0u32.to_le_bytes()); // no children
-
-        // PATCH_NODE: update width (bit 5) and height (bit 6) and padding (bit 7)
-        // field_mask = (1 << 5) | (1 << 6) | (1 << 7) = 0x00E0
-        bytes.push(OP_PATCH_NODE);
-        bytes.extend_from_slice(&20u64.to_le_bytes());
-        bytes.extend_from_slice(&0x00E0u16.to_le_bytes()); // field_mask
-        bytes.extend_from_slice(&100.0f32.to_le_bytes()); // width
-        bytes.extend_from_slice(&50.0f32.to_le_bytes()); // height
-        bytes.extend_from_slice(&10.0f32.to_le_bytes()); // padding
-
-        let mut tree = make_tree();
-        decode_and_apply(&mut tree, &bytes).unwrap();
-
-        let node = tree.nodes.get(&20).unwrap();
-        assert_eq!(node.props.width, Some(100.0));
-        assert_eq!(node.props.height, Some(50.0));
-        assert_eq!(node.props.padding, Some(10.0));
-    }
-
-    #[test]
-    fn test_v3_string_interning() {
-        let mut bytes = v3_header(3);
-
-        // REGISTER_STRING: string_id=1, "Hello World"
-        bytes.push(OP_REGISTER_STRING);
-        bytes.extend_from_slice(&1u16.to_le_bytes()); // string_id
-        let s1 = "Hello World";
-        bytes.extend_from_slice(&(s1.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(s1.as_bytes());
-
-        // REGISTER_STRING: string_id=2, "primary"
-        bytes.push(OP_REGISTER_STRING);
-        bytes.extend_from_slice(&2u16.to_le_bytes()); // string_id
-        let s2 = "primary";
-        bytes.extend_from_slice(&(s2.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(s2.as_bytes());
-
-        // CREATE_NODE using interned strings
-        bytes.push(OP_CREATE_NODE);
-        bytes.extend_from_slice(&100u64.to_le_bytes()); // id
-        bytes.extend_from_slice(&0u64.to_le_bytes()); // parent
-        bytes.extend_from_slice(&0u32.to_le_bytes()); // index
-        bytes.push(NODE_TEXT); // type
-        bytes.extend_from_slice(&0u64.to_le_bytes()); // layout_hash
-        bytes.push(2); // field_count=2
-        bytes.push(FIELD_TEXT_INTERNED);
-        bytes.extend_from_slice(&1u16.to_le_bytes()); // string_id=1
-        bytes.push(FIELD_COLOR_INTERNED);
-        bytes.extend_from_slice(&2u16.to_le_bytes()); // string_id=2
-        bytes.extend_from_slice(&0u32.to_le_bytes()); // no children
-
-        let mut tree = make_tree();
-        decode_and_apply(&mut tree, &bytes).unwrap();
-
-        let node = tree.nodes.get(&100).unwrap();
-        assert_eq!(node.props.text.as_deref(), Some("Hello World"));
-        assert_eq!(node.props.color.as_deref(), Some("primary"));
-    }
-
-    #[test]
-    fn test_v3_set_text_opcode() {
-        // First insert a node
-        let mut bytes = v3_header(2);
-
-        bytes.push(OP_CREATE_NODE);
-        bytes.extend_from_slice(&50u64.to_le_bytes()); // id
-        bytes.extend_from_slice(&0u64.to_le_bytes()); // parent
-        bytes.extend_from_slice(&0u32.to_le_bytes()); // index
-        bytes.push(NODE_TEXT); // type
-        bytes.extend_from_slice(&0u64.to_le_bytes()); // layout_hash
-        bytes.push(1); // field_count=1
-        bytes.push(FIELD_TEXT);
-        let old_text = "Old text";
-        bytes.extend_from_slice(&(old_text.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(old_text.as_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes()); // no children
-
-        // SET_TEXT: fast path for text-only update
-        bytes.push(OP_SET_TEXT);
-        bytes.extend_from_slice(&50u64.to_le_bytes()); // id
-        let new_text = "New text";
-        bytes.extend_from_slice(&(new_text.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(new_text.as_bytes());
-
-        let mut tree = make_tree();
-        decode_and_apply(&mut tree, &bytes).unwrap();
-
-        let node = tree.nodes.get(&50).unwrap();
-        assert_eq!(node.props.text.as_deref(), Some("New text"));
-    }
-
-    #[test]
-    fn test_v3_set_style_opcode() {
-        // First insert a node
-        let mut bytes = v3_header(2);
-
-        bytes.push(OP_CREATE_NODE);
-        bytes.extend_from_slice(&60u64.to_le_bytes()); // id
-        bytes.extend_from_slice(&0u64.to_le_bytes()); // parent
-        bytes.extend_from_slice(&0u32.to_le_bytes()); // index
-        bytes.push(NODE_TEXT); // type
-        bytes.extend_from_slice(&0u64.to_le_bytes()); // layout_hash
-        bytes.push(1); // field_count=1
-        bytes.push(FIELD_TEXT);
-        let text = "Styled text";
-        bytes.extend_from_slice(&(text.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(text.as_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes()); // no children
-
-        // SET_STYLE: update only style props
-        bytes.push(OP_SET_STYLE);
-        bytes.extend_from_slice(&60u64.to_le_bytes()); // id
-        bytes.push(3); // field_count=3
-        bytes.push(FIELD_WIDTH);
-        bytes.extend_from_slice(&200.0f32.to_le_bytes());
-        bytes.push(FIELD_HEIGHT);
-        bytes.extend_from_slice(&100.0f32.to_le_bytes());
-        bytes.push(FIELD_PADDING);
-        bytes.extend_from_slice(&8.0f32.to_le_bytes());
-
-        let mut tree = make_tree();
-        decode_and_apply(&mut tree, &bytes).unwrap();
-
-        let node = tree.nodes.get(&60).unwrap();
-        assert_eq!(node.props.text.as_deref(), Some("Styled text")); // preserved
-        assert_eq!(node.props.width, Some(200.0)); // updated
-        assert_eq!(node.props.height, Some(100.0)); // updated
-        assert_eq!(node.props.padding, Some(8.0)); // updated
-    }
-
-    #[test]
-    fn test_v3_event_opcode() {
-        let mut bytes = v3_header(1);
-
-        // EVENT: target_id=42, event_type=CLICK(0), timestamp=1000000, payload="click_data"
-        bytes.push(OP_EVENT);
-        bytes.extend_from_slice(&42u64.to_le_bytes()); // target_id
-        bytes.push(EVENT_CLICK); // event_type
-        bytes.extend_from_slice(&1000000u64.to_le_bytes()); // timestamp
-        let payload = b"click_data";
-        bytes.extend_from_slice(&(payload.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(payload);
-
-        let mut tree = make_tree();
-        decode_and_apply(&mut tree, &bytes).unwrap();
-        // Event is consumed but not applied to the tree — just verify no error
-    }
-
-    #[test]
-    fn test_v3_event_all_types() {
-        let event_types = [
-            EVENT_CLICK,
-            EVENT_SCROLL,
-            EVENT_DRAG,
-            EVENT_TEXT_INPUT,
-            EVENT_FOCUS,
-            EVENT_KEYBOARD,
-        ];
-
-        for (idx, event_type) in event_types.iter().enumerate() {
-            let mut bytes = v3_header(1);
-            bytes.push(OP_EVENT);
-            bytes.extend_from_slice(&(idx as u64).to_le_bytes()); // target_id
-            bytes.push(*event_type);
-            bytes.extend_from_slice(&1000u64.to_le_bytes()); // timestamp
-            bytes.extend_from_slice(&0u16.to_le_bytes()); // payload_len=0
-
-            let mut tree = make_tree();
-            decode_and_apply(&mut tree, &bytes).unwrap();
+        match tag {
+            FIELD_TEXT => {
+                let value = parse_prop_string(payload)?;
+                set_field!(props, tags, FIELD_TEXT, text, value);
+            }
+            FIELD_TITLE => {
+                let value = parse_prop_string(payload)?;
+                set_field!(props, tags, FIELD_TITLE, title, value);
+            }
+            FIELD_COLOR => {
+                let value = parse_prop_string(payload)?;
+                set_field!(props, tags, FIELD_COLOR, color, value);
+            }
+            FIELD_BACKGROUND => {
+                let value = parse_prop_string(payload)?;
+                set_field!(props, tags, FIELD_BACKGROUND, background, value);
+            }
+            FIELD_ON_TAP => {
+                ensure_len(tag, payload, 8)?;
+                set_field!(props, tags, FIELD_ON_TAP, on_tap, parse_u64(payload));
+            }
+            FIELD_WIDTH => {
+                ensure_len(tag, payload, 4)?;
+                set_field!(props, tags, FIELD_WIDTH, width, parse_f32(payload));
+            }
+            FIELD_HEIGHT => {
+                ensure_len(tag, payload, 4)?;
+                set_field!(props, tags, FIELD_HEIGHT, height, parse_f32(payload));
+            }
+            FIELD_PADDING => {
+                ensure_len(tag, payload, 4)?;
+                set_field!(props, tags, FIELD_PADDING, padding, parse_f32(payload));
+            }
+            FIELD_FLEX_GROW => {
+                ensure_len(tag, payload, 4)?;
+                set_field!(props, tags, FIELD_FLEX_GROW, flex_grow, parse_f32(payload));
+            }
+            FIELD_FLEX_DIRECTION => {
+                ensure_len(tag, payload, 1)?;
+                let value = match payload[0] {
+                    ENUM_FLEX_DIRECTION_COLUMN => FlexDirection::Column,
+                    ENUM_FLEX_DIRECTION_ROW => FlexDirection::Row,
+                    other => return Err(ProtocolError::InvalidEnumValue { tag, value: other }),
+                };
+                set_direct!(props, tags, FIELD_FLEX_DIRECTION, flex_direction, value);
+            }
+            FIELD_JUSTIFY_CONTENT => {
+                ensure_len(tag, payload, 1)?;
+                let value = match payload[0] {
+                    ENUM_JUSTIFY_CONTENT_START => JustifyContent::Start,
+                    ENUM_JUSTIFY_CONTENT_CENTER => JustifyContent::Center,
+                    ENUM_JUSTIFY_CONTENT_END => JustifyContent::End,
+                    ENUM_JUSTIFY_CONTENT_SPACE_BETWEEN => JustifyContent::SpaceBetween,
+                    other => return Err(ProtocolError::InvalidEnumValue { tag, value: other }),
+                };
+                set_direct!(props, tags, FIELD_JUSTIFY_CONTENT, justify_content, value);
+            }
+            FIELD_ALIGN_ITEMS => {
+                ensure_len(tag, payload, 1)?;
+                let value = match payload[0] {
+                    ENUM_ALIGN_ITEMS_START => AlignItems::Start,
+                    ENUM_ALIGN_ITEMS_CENTER => AlignItems::Center,
+                    ENUM_ALIGN_ITEMS_END => AlignItems::End,
+                    ENUM_ALIGN_ITEMS_STRETCH => AlignItems::Stretch,
+                    other => return Err(ProtocolError::InvalidEnumValue { tag, value: other }),
+                };
+                set_direct!(props, tags, FIELD_ALIGN_ITEMS, align_items, value);
+            }
+            FIELD_THICKNESS => {
+                ensure_len(tag, payload, 4)?;
+                set_field!(props, tags, FIELD_THICKNESS, thickness, parse_f32(payload));
+            }
+            FIELD_FIXED_SIZE => {
+                ensure_len(tag, payload, 4)?;
+                set_field!(
+                    props,
+                    tags,
+                    FIELD_FIXED_SIZE,
+                    fixed_size,
+                    parse_f32(payload)
+                );
+            }
+            FIELD_ON_CHANGE => {
+                ensure_len(tag, payload, 8)?;
+                set_field!(props, tags, FIELD_ON_CHANGE, on_change, parse_u64(payload));
+            }
+            FIELD_ON_ACTION => {
+                ensure_len(tag, payload, 8)?;
+                set_field!(props, tags, FIELD_ON_ACTION, on_action, parse_u64(payload));
+            }
+            FIELD_ON_DISMISS => {
+                ensure_len(tag, payload, 8)?;
+                set_field!(
+                    props,
+                    tags,
+                    FIELD_ON_DISMISS,
+                    on_dismiss,
+                    parse_u64(payload)
+                );
+            }
+            FIELD_LABEL => {
+                let value = parse_prop_string(payload)?;
+                set_field!(props, tags, FIELD_LABEL, label, value);
+            }
+            FIELD_URL => {
+                let value = parse_prop_string(payload)?;
+                set_field!(props, tags, FIELD_URL, url, value);
+            }
+            FIELD_PLACEHOLDER => {
+                let value = parse_prop_string(payload)?;
+                set_field!(props, tags, FIELD_PLACEHOLDER, placeholder, value);
+            }
+            FIELD_DISABLED => {
+                let value = parse_bool(tag, payload)?;
+                set_field!(props, tags, FIELD_DISABLED, disabled, value);
+            }
+            FIELD_UNDERLINE => {
+                let value = parse_bool(tag, payload)?;
+                set_field!(props, tags, FIELD_UNDERLINE, underline, value);
+            }
+            FIELD_SHOW_INDICATOR => {
+                let value = parse_bool(tag, payload)?;
+                set_field!(props, tags, FIELD_SHOW_INDICATOR, show_indicator, value);
+            }
+            FIELD_INDEX => {
+                ensure_len(tag, payload, 4)?;
+                set_field!(props, tags, FIELD_INDEX, index, parse_i32(payload));
+            }
+            FIELD_VALUE => {
+                let parsed = parse_prop_string(payload)?;
+                set_field!(props, tags, FIELD_VALUE, value, parsed);
+            }
+            FIELD_OPTIONS => {
+                let value = parse_json(tag, payload)?;
+                set_field!(props, tags, FIELD_OPTIONS, options, value);
+            }
+            FIELD_SPANS => {
+                let value = parse_json(tag, payload)?;
+                set_field!(props, tags, FIELD_SPANS, spans, value);
+            }
+            FIELD_LEADING_ACTIONS => {
+                let value = parse_json(tag, payload)?;
+                set_field!(props, tags, FIELD_LEADING_ACTIONS, leading_actions, value);
+            }
+            FIELD_TRAILING_ACTIONS => {
+                let value = parse_json(tag, payload)?;
+                set_field!(props, tags, FIELD_TRAILING_ACTIONS, trailing_actions, value);
+            }
+            FIELD_TEXT_INTERNED => {
+                let value = parse_interned_string(tag, payload, strings)?;
+                set_field!(props, tags, FIELD_TEXT, text, value);
+            }
+            FIELD_TITLE_INTERNED => {
+                let value = parse_interned_string(tag, payload, strings)?;
+                set_field!(props, tags, FIELD_TITLE, title, value);
+            }
+            FIELD_COLOR_INTERNED => {
+                let value = parse_interned_string(tag, payload, strings)?;
+                set_field!(props, tags, FIELD_COLOR, color, value);
+            }
+            FIELD_BACKGROUND_INTERNED => {
+                let value = parse_interned_string(tag, payload, strings)?;
+                set_field!(props, tags, FIELD_BACKGROUND, background, value);
+            }
+            _ => {
+                // Unknown tag: payload was already consumed by its TLV length.
+            }
         }
     }
 
-    #[test]
-    fn test_v3_mixed_opcodes() {
-        let mut bytes = v3_header(6);
+    Ok(DecodedProps { props, tags })
+}
 
-        // 1. REGISTER_STRING
-        bytes.push(OP_REGISTER_STRING);
-        bytes.extend_from_slice(&1u16.to_le_bytes()); // string_id
-        let s = "interned_text";
-        bytes.extend_from_slice(&(s.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(s.as_bytes());
+fn merge_props(base: &Props, patch: &Props, tags: &[u8]) -> Props {
+    let mut merged = base.clone();
 
-        // 2. FRAME_BEGIN
-        bytes.push(OP_FRAME_BEGIN);
-
-        // 3. CREATE_NODE
-        bytes.push(OP_CREATE_NODE);
-        bytes.extend_from_slice(&1u64.to_le_bytes()); // id
-        bytes.extend_from_slice(&0u64.to_le_bytes()); // parent
-        bytes.extend_from_slice(&0u32.to_le_bytes()); // index
-        bytes.push(NODE_COLUMN); // type
-        bytes.extend_from_slice(&0u64.to_le_bytes()); // layout_hash
-        bytes.push(1); // field_count=1
-        bytes.push(FIELD_TEXT_INTERNED);
-        bytes.extend_from_slice(&1u16.to_le_bytes()); // string_id=1
-        bytes.extend_from_slice(&0u32.to_le_bytes()); // no children
-
-        // 4. SET_TEXT
-        bytes.push(OP_SET_TEXT);
-        bytes.extend_from_slice(&1u64.to_le_bytes()); // id
-        let new_text = "direct text";
-        bytes.extend_from_slice(&(new_text.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(new_text.as_bytes());
-
-        // 5. EVENT
-        bytes.push(OP_EVENT);
-        bytes.extend_from_slice(&1u64.to_le_bytes()); // target_id
-        bytes.push(EVENT_CLICK); // event_type
-        bytes.extend_from_slice(&9999u64.to_le_bytes()); // timestamp
-        bytes.extend_from_slice(&0u16.to_le_bytes()); // payload_len=0
-
-        // 6. FRAME_END
-        bytes.push(OP_FRAME_END);
-
-        let mut tree = make_tree();
-        decode_and_apply(&mut tree, &bytes).unwrap();
-
-        let node = tree.nodes.get(&1).unwrap();
-        assert_eq!(node.props.text.as_deref(), Some("direct text"));
+    for &tag in tags {
+        match tag {
+            FIELD_TEXT => merged.text = patch.text.clone(),
+            FIELD_TITLE => merged.title = patch.title.clone(),
+            FIELD_COLOR => merged.color = patch.color.clone(),
+            FIELD_BACKGROUND => merged.background = patch.background.clone(),
+            FIELD_ON_TAP => merged.on_tap = patch.on_tap,
+            FIELD_WIDTH => merged.width = patch.width,
+            FIELD_HEIGHT => merged.height = patch.height,
+            FIELD_PADDING => merged.padding = patch.padding,
+            FIELD_FLEX_GROW => merged.flex_grow = patch.flex_grow,
+            FIELD_FLEX_DIRECTION => merged.flex_direction = patch.flex_direction,
+            FIELD_JUSTIFY_CONTENT => merged.justify_content = patch.justify_content,
+            FIELD_ALIGN_ITEMS => merged.align_items = patch.align_items,
+            FIELD_THICKNESS => merged.thickness = patch.thickness,
+            FIELD_FIXED_SIZE => merged.fixed_size = patch.fixed_size,
+            FIELD_ON_CHANGE => merged.on_change = patch.on_change,
+            FIELD_ON_ACTION => merged.on_action = patch.on_action,
+            FIELD_ON_DISMISS => merged.on_dismiss = patch.on_dismiss,
+            FIELD_LABEL => merged.label = patch.label.clone(),
+            FIELD_URL => merged.url = patch.url.clone(),
+            FIELD_PLACEHOLDER => merged.placeholder = patch.placeholder.clone(),
+            FIELD_DISABLED => merged.disabled = patch.disabled,
+            FIELD_UNDERLINE => merged.underline = patch.underline,
+            FIELD_SHOW_INDICATOR => merged.show_indicator = patch.show_indicator,
+            FIELD_INDEX => merged.index = patch.index,
+            FIELD_VALUE => merged.value = patch.value.clone(),
+            FIELD_OPTIONS => merged.options = patch.options.clone(),
+            FIELD_SPANS => merged.spans = patch.spans.clone(),
+            FIELD_LEADING_ACTIONS => merged.leading_actions = patch.leading_actions.clone(),
+            FIELD_TRAILING_ACTIONS => merged.trailing_actions = patch.trailing_actions.clone(),
+            _ => {}
+        }
     }
 
-    #[test]
-    fn test_read_varint() {
-        // Single byte: 0x00 = 0
-        let bytes = vec![0x00];
-        let mut i = 0;
-        assert_eq!(read_varint(&bytes, &mut i), 0);
-        assert_eq!(i, 1);
+    merged
+}
 
-        // Single byte: 0x7F = 127
-        let bytes = vec![0x7F];
-        let mut i = 0;
-        assert_eq!(read_varint(&bytes, &mut i), 127);
-        assert_eq!(i, 1);
-
-        // Two bytes: 0x80 0x01 = 128
-        let bytes = vec![0x80, 0x01];
-        let mut i = 0;
-        assert_eq!(read_varint(&bytes, &mut i), 128);
-        assert_eq!(i, 2);
-
-        // Two bytes: 0xFF 0x01 = 255
-        let bytes = vec![0xFF, 0x01];
-        let mut i = 0;
-        assert_eq!(read_varint(&bytes, &mut i), 255);
-        assert_eq!(i, 2);
-
-        // Larger: 300 = 0xAC 0x02
-        let bytes = vec![0xAC, 0x02];
-        let mut i = 0;
-        assert_eq!(read_varint(&bytes, &mut i), 300);
-        assert_eq!(i, 2);
-
-        // u64 max value: 0xFFFFFFFFFFFFFFFF
-        let bytes = vec![0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01];
-        let mut i = 0;
-        assert_eq!(read_varint(&bytes, &mut i), u64::MAX);
-        assert_eq!(i, 10);
+fn mask_for_tags(tags: &[u8]) -> Result<u64, ProtocolError> {
+    let mut mask = 0u64;
+    for &tag in tags {
+        if tag == 0 || tag > 64 {
+            return Err(ProtocolError::UnmaskablePropertyTag(tag));
+        }
+        mask |= 1u64 << (tag - 1);
     }
+    Ok(mask)
+}
 
-    #[test]
-    fn test_v3_layout_hash_in_create_node() {
-        let mut bytes = v3_header(1);
-
-        bytes.push(OP_CREATE_NODE);
-        bytes.extend_from_slice(&200u64.to_le_bytes()); // id
-        bytes.extend_from_slice(&0u64.to_le_bytes()); // parent
-        bytes.extend_from_slice(&0u32.to_le_bytes()); // index
-        bytes.push(NODE_ROW); // type
-        bytes.extend_from_slice(&0xDEADBEEFCAFEBABEu64.to_le_bytes()); // layout_hash
-        bytes.push(0); // no props
-        bytes.extend_from_slice(&0u32.to_le_bytes()); // no children
-
-        let mut tree = make_tree();
-        decode_and_apply(&mut tree, &bytes).unwrap();
-
-        let node = tree.nodes.get(&200).unwrap();
-        assert_eq!(node.layout_hash, 0xDEADBEEFCAFEBABE);
+fn ensure_len(tag: u8, payload: &[u8], expected: usize) -> Result<(), ProtocolError> {
+    if payload.len() == expected {
+        Ok(())
+    } else {
+        Err(ProtocolError::InvalidPropWidth {
+            tag,
+            len: payload.len(),
+        })
     }
+}
 
-    #[test]
-    fn test_v3_patch_node_with_interned_strings() {
-        let mut bytes = v3_header(3);
+fn parse_prop_string(payload: &[u8]) -> Result<String, ProtocolError> {
+    String::from_utf8(payload.to_vec()).map_err(|_| ProtocolError::InvalidUtf8)
+}
 
-        // REGISTER_STRING: string_id=10, "blue"
-        bytes.push(OP_REGISTER_STRING);
-        bytes.extend_from_slice(&10u16.to_le_bytes());
-        let s = "blue";
-        bytes.extend_from_slice(&(s.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(s.as_bytes());
-
-        // CREATE_NODE
-        bytes.push(OP_CREATE_NODE);
-        bytes.extend_from_slice(&300u64.to_le_bytes());
-        bytes.extend_from_slice(&0u64.to_le_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        bytes.push(NODE_TEXT);
-        bytes.extend_from_slice(&0u64.to_le_bytes()); // layout_hash
-        bytes.push(1); // field_count=1
-        bytes.push(FIELD_TEXT);
-        let text = "original";
-        bytes.extend_from_slice(&(text.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(text.as_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes()); // no children
-
-        // PATCH_NODE with interned background string
-        // field_mask: bit 0 (text) | bit 3 (background) = 0x0009
-        bytes.push(OP_PATCH_NODE);
-        bytes.extend_from_slice(&300u64.to_le_bytes());
-        bytes.extend_from_slice(&0x0009u16.to_le_bytes()); // field_mask
-                                                           // text field (bit 0)
-        let new_text = "patched";
-        bytes.extend_from_slice(&(new_text.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(new_text.as_bytes());
-        // background field (bit 3) — interned
-        bytes.push(FIELD_BACKGROUND_INTERNED);
-        bytes.extend_from_slice(&10u16.to_le_bytes()); // string_id=10
-
-        let mut tree = make_tree();
-        decode_and_apply(&mut tree, &bytes).unwrap();
-
-        let node = tree.nodes.get(&300).unwrap();
-        assert_eq!(node.props.text.as_deref(), Some("patched"));
-        assert_eq!(node.props.background.as_deref(), Some("blue"));
+fn parse_bool(tag: u8, payload: &[u8]) -> Result<bool, ProtocolError> {
+    ensure_len(tag, payload, 1)?;
+    match payload[0] {
+        0 => Ok(false),
+        1 => Ok(true),
+        value => Err(ProtocolError::InvalidBoolValue { tag, value }),
     }
+}
 
-    #[test]
-    fn test_v3_invalid_magic_header() {
-        let mut bytes = vec![];
-        bytes.push(0xDA);
-        bytes.push(0xA1);
-        bytes.extend_from_slice(&3u16.to_le_bytes()); // version=3
-        bytes.extend_from_slice(&0u16.to_le_bytes()); // patch_count=0
+fn parse_json(tag: u8, payload: &[u8]) -> Result<serde_json::Value, ProtocolError> {
+    serde_json::from_slice(payload).map_err(|_| ProtocolError::InvalidJson { tag })
+}
 
-        // This should work — valid v3 header
-        let mut tree = make_tree();
-        assert!(decode_and_apply(&mut tree, &bytes).is_ok());
+fn parse_interned_string(
+    tag: u8,
+    payload: &[u8],
+    strings: &HashMap<u16, String>,
+) -> Result<String, ProtocolError> {
+    ensure_len(tag, payload, 2)?;
+    let string_id = u16::from_le_bytes([payload[0], payload[1]]);
+    strings
+        .get(&string_id)
+        .cloned()
+        .ok_or(ProtocolError::UnknownInternedString(string_id))
+}
 
-        // Invalid magic
-        let mut bad_bytes = vec![];
-        bad_bytes.push(0xFF);
-        bad_bytes.push(0xFF);
-        bad_bytes.extend_from_slice(&3u16.to_le_bytes());
-        bad_bytes.extend_from_slice(&0u16.to_le_bytes());
+fn parse_f32(payload: &[u8]) -> f32 {
+    f32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]])
+}
 
-        // This should fail — not a valid v1 or v3 header
-        // (version 0xFFFF is unknown)
-        assert!(decode_and_apply(&mut tree, &bad_bytes).is_err());
-    }
+fn parse_i32(payload: &[u8]) -> i32 {
+    i32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]])
+}
 
-    #[test]
-    fn test_v3_empty_patch_list() {
-        let bytes = v3_header(0);
-        let mut tree = make_tree();
-        decode_and_apply(&mut tree, &bytes).unwrap();
-    }
-
-    #[test]
-    fn test_v3_remove_opcode() {
-        // First insert, then remove
-        let mut bytes = v3_header(2);
-
-        bytes.push(OP_CREATE_NODE);
-        bytes.extend_from_slice(&500u64.to_le_bytes());
-        bytes.extend_from_slice(&0u64.to_le_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        bytes.push(NODE_TEXT);
-        bytes.extend_from_slice(&0u64.to_le_bytes()); // layout_hash
-        bytes.push(0); // no props
-        bytes.extend_from_slice(&0u32.to_le_bytes()); // no children
-
-        bytes.push(OP_REMOVE);
-        bytes.extend_from_slice(&500u64.to_le_bytes());
-
-        let mut tree = make_tree();
-        decode_and_apply(&mut tree, &bytes).unwrap();
-        assert!(tree.nodes.get(&500).is_none());
-    }
-
-    #[test]
-    fn test_v3_update_opcode() {
-        let mut bytes = v3_header(2);
-
-        // CREATE_NODE
-        bytes.push(OP_CREATE_NODE);
-        bytes.extend_from_slice(&600u64.to_le_bytes());
-        bytes.extend_from_slice(&0u64.to_le_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        bytes.push(NODE_TEXT);
-        bytes.extend_from_slice(&0u64.to_le_bytes()); // layout_hash
-        bytes.push(0); // no props
-        bytes.extend_from_slice(&0u32.to_le_bytes()); // no children
-
-        // UPDATE with new props
-        bytes.push(OP_UPDATE);
-        bytes.extend_from_slice(&600u64.to_le_bytes());
-        bytes.push(2); // field_count=2
-        bytes.push(FIELD_TEXT);
-        let text = "Updated via v3";
-        bytes.extend_from_slice(&(text.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(text.as_bytes());
-        bytes.push(FIELD_WIDTH);
-        bytes.extend_from_slice(&300.0f32.to_le_bytes());
-
-        let mut tree = make_tree();
-        decode_and_apply(&mut tree, &bytes).unwrap();
-
-        let node = tree.nodes.get(&600).unwrap();
-        assert_eq!(node.props.text.as_deref(), Some("Updated via v3"));
-        assert_eq!(node.props.width, Some(300.0));
-    }
-
-    #[test]
-    fn test_string_table() {
-        let mut table = StringTable::new();
-
-        table.register(1, "hello".to_string());
-        table.register(2, "world".to_string());
-
-        assert_eq!(table.get(1).unwrap(), "hello");
-        assert_eq!(table.get(2).unwrap(), "world");
-        assert!(table.get(3).is_none());
-
-        table.clear();
-        assert!(table.get(1).is_none());
-    }
-
-    #[test]
-    fn test_v3_full_tree() {
-        // Build a v3 full tree binary
-        let mut bytes = vec![];
-        bytes.push(MAGIC_BYTE_0);
-        bytes.push(MAGIC_BYTE_1);
-        bytes.extend_from_slice(&VERSION.to_le_bytes());
-        bytes.extend_from_slice(&0u16.to_le_bytes()); // flags
-        bytes.extend_from_slice(&1u64.to_le_bytes()); // node_count
-
-        // Root node: id=1, type=Column, layout_hash=0
-        bytes.extend_from_slice(&1u64.to_le_bytes()); // id
-        bytes.push(NODE_COLUMN); // type
-        bytes.extend_from_slice(&0u64.to_le_bytes()); // layout_hash
-                                                      // Props: 1 field
-        bytes.push(1);
-        bytes.push(FIELD_PADDING);
-        bytes.extend_from_slice(&10.0f32.to_le_bytes());
-        // Children count: 0
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-
-        let mut tree = make_tree();
-        decode_full_tree(&mut tree, &bytes);
-
-        assert!(tree.root.is_some());
-        let root = tree.nodes.get(&1).unwrap();
-        assert_eq!(root.kind, NodeKind::Column);
-        assert_eq!(root.props.padding, Some(10.0));
-    }
-
-    #[test]
-    fn test_layout_hash_computation() {
-        // Create a node and verify layout_hash is computed
-        let node = Node {
-            id: 1,
-            kind: NodeKind::Column,
-            props: Props {
-                width: Some(100.0),
-                height: Some(50.0),
-                padding: Some(10.0),
-                flex_grow: Some(1.0),
-                ..Props::default()
-            },
-            parent: None,
-            children: vec![2, 3],
-            layout: crate::tree::Layout::default(),
-            dirty_layout: true,
-            dirty_paint: true,
-            layout_hash: 0,
-        };
-
-        let hash = node.compute_layout_hash();
-        assert_ne!(hash, 0); // Should be non-zero for a node with props
-
-        // Same props should produce same hash
-        let node2 = Node {
-            id: 999, // different id shouldn't matter
-            kind: NodeKind::Column,
-            props: Props {
-                width: Some(100.0),
-                height: Some(50.0),
-                padding: Some(10.0),
-                flex_grow: Some(1.0),
-                ..Props::default()
-            },
-            parent: None,
-            children: vec![2, 3],
-            layout: crate::tree::Layout::default(),
-            dirty_layout: true,
-            dirty_paint: true,
-            layout_hash: 0,
-        };
-        assert_eq!(hash, node2.compute_layout_hash());
-
-        // Different props should produce different hash
-        let node3 = Node {
-            id: 1,
-            kind: NodeKind::Row, // different kind
-            props: Props {
-                width: Some(100.0),
-                height: Some(50.0),
-                padding: Some(10.0),
-                flex_grow: Some(1.0),
-                ..Props::default()
-            },
-            parent: None,
-            children: vec![2, 3],
-            layout: crate::tree::Layout::default(),
-            dirty_layout: true,
-            dirty_paint: true,
-            layout_hash: 0,
-        };
-        assert_ne!(hash, node3.compute_layout_hash());
-    }
+fn parse_u64(payload: &[u8]) -> u64 {
+    u64::from_le_bytes([
+        payload[0], payload[1], payload[2], payload[3], payload[4], payload[5], payload[6],
+        payload[7],
+    ])
 }

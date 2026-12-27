@@ -125,8 +125,7 @@ pub fn exit_app() {
 // ============================================================================
 
 pub fn safe_area() -> super::common::SafeArea {
-    // SAFETY: This function dispatches a block to the main queue to access UIKit.
-    // UIEdgeInsets must be accessed from the main thread.
+    // SAFETY: UIEdgeInsets must be accessed from the main thread.
     // dispatch_sync_f is used instead of block transmute (no UB).
     unsafe {
         let mut insets = objc::runtime::UIEdgeInsets {
@@ -136,17 +135,40 @@ pub fn safe_area() -> super::common::SafeArea {
             right: 0.0,
         };
 
-        // SAFETY: dispatch_sync_f calls the C function on the main queue.
-        // The context pointer points to a valid UIEdgeInsets on the stack.
-        // safe_area_block_f is a proper extern "C" function, not a transmute.
-        let queue: *mut Object = msg_send![class!(dispatch_get_main_queue)];
+        unsafe extern "C" fn safe_area_block_f(context: *mut std::ffi::c_void) {
+            if context.is_null() {
+                return;
+            }
+            let out = context as *mut objc::runtime::UIEdgeInsets;
+            let app: *mut Object = msg_send![class!(UIApplication), sharedApplication];
+            if app.is_null() {
+                return;
+            }
+            let windows: *mut Object = msg_send![app, windows];
+            if windows.is_null() {
+                return;
+            }
+            let count: usize = msg_send![windows, count];
+            if count == 0 {
+                return;
+            }
+            let window: *mut Object = msg_send![windows, objectAtIndex: 0usize];
+            if window.is_null() {
+                return;
+            }
+            let value: objc::runtime::UIEdgeInsets = msg_send![window, safeAreaInsets];
+            *out = value;
+        }
+
         extern "C" {
+            fn dispatch_get_main_queue() -> *mut std::ffi::c_void;
             fn dispatch_sync_f(
-                queue: *mut Object,
+                queue: *mut std::ffi::c_void,
                 context: *mut std::ffi::c_void,
-                work: extern "C" fn(*mut std::ffi::c_void),
+                work: unsafe extern "C" fn(*mut std::ffi::c_void),
             );
         }
+        let queue = dispatch_get_main_queue();
         dispatch_sync_f(
             queue,
             &mut insets as *mut _ as *mut std::ffi::c_void,
@@ -161,9 +183,6 @@ pub fn safe_area() -> super::common::SafeArea {
         }
     }
 }
-
-// safe_area_block_f is defined above inside safe_area()
-// This extern "C" fn is no longer needed as a separate function.
 
 // ============================================================================
 // UI Tree (test harness)
@@ -213,7 +232,7 @@ pub fn tap_xy(x: f64, y: f64) {
         if vm.is_null() {
             return;
         }
-        let _: () = msg_send![vm, tapAtX: x, y: y];
+        let _: () = msg_send![vm, tapAtX: x y: y];
     }
 }
 
@@ -279,7 +298,7 @@ pub fn long_press_xy(x: f64, y: f64, _ms: u64) {
         if vm.is_null() {
             return;
         }
-        let _: () = msg_send![vm, longPressAtX: x, y: y];
+        let _: () = msg_send![vm, longPressAtX: x y: y];
     }
 }
 
@@ -291,7 +310,7 @@ pub fn swipe_xy(x1: f64, y1: f64, x2: f64, y2: f64) {
         if vm.is_null() {
             return;
         }
-        let _: () = msg_send![vm, swipeFromX: x1, y: y1, toX: x2, y: y2];
+        let _: () = msg_send![vm, swipeFromX: x1 y: y1 toX: x2 y: y2];
     }
 }
 
@@ -345,7 +364,7 @@ pub fn share_text(text: &str) {
     unsafe {
         let ns_text = ns_string_from_str(text);
         let activity: *mut Object = msg_send![class!(UIActivityViewController), alloc];
-        let init: *mut Object = msg_send![activity, initWithActivityItems: ns_text, applicationActivities: std::ptr::null_mut::<Object>()];
+        let init: *mut Object = msg_send![activity, initWithActivityItems: ns_text applicationActivities: std::ptr::null_mut::<Object>()];
         let app: *mut Object = msg_send![class!(UIApplication), sharedApplication];
         let scene: *mut Object = msg_send![app, connectedScenes];
         // Simplified: present from first window scene
@@ -464,19 +483,42 @@ pub fn nfc_stop_scan() {
 // UI / Rendering
 // ============================================================================
 
-pub fn set_root_binary(data: &[u8], transition: &str) {
+pub fn set_root_binary(data: &[u8], transition: &str) -> Result<(), String> {
     unsafe {
         let vm: *mut Object = msg_send![class!(DalaViewModel), shared];
         if vm.is_null() {
-            eprintln!("[Dala] set_root_binary: DalaViewModel.shared is nil");
-            return;
+            return Err("ios setRootFromBinary: DalaViewModel.shared is nil".to_string());
         }
         let ns_data: *mut Object = msg_send![class!(NSData),
-            dataWithBytes: data.as_ptr() as *const std::ffi::c_void,
+            dataWithBytes: data.as_ptr() as *const std::ffi::c_void
             length: data.len()
         ];
         let ns_transition = ns_string_from_str(transition);
-        let _: () = msg_send![vm, setRootFromBinary: ns_data, transition: ns_transition];
+        let ok: bool = msg_send![vm, setRootFromBinary: ns_data transition: ns_transition];
+        if ok {
+            Ok(())
+        } else {
+            Err("ios setRootFromBinary failed".to_string())
+        }
+    }
+}
+
+pub fn apply_patches(data: &[u8]) -> Result<(), String> {
+    unsafe {
+        let vm: *mut Object = msg_send![class!(DalaViewModel), shared];
+        if vm.is_null() {
+            return Err("ios applyPatches: DalaViewModel.shared is nil".to_string());
+        }
+        let ns_data: *mut Object = msg_send![class!(NSData),
+            dataWithBytes: data.as_ptr() as *const std::ffi::c_void
+            length: data.len()
+        ];
+        let ok: bool = msg_send![vm, applyPatches: ns_data];
+        if ok {
+            Ok(())
+        } else {
+            Err("ios applyPatches failed".to_string())
+        }
     }
 }
 

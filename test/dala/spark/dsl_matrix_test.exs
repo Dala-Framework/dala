@@ -61,7 +61,7 @@ defmodule Dala.Spark.DslMatrixTest do
     assert :dsl_matrix = mod.__spark_dsl__().screen_name
   end
 
-  test "pubsub section generates handle_info forwarding to the handler" do
+  test "pubsub section generates scoped subscription routing" do
     source = """
     defmodule Dala.Spark.DslMatrixTest.PubsubScreen do
       use Dala.Spark.Dsl
@@ -84,8 +84,15 @@ defmodule Dala.Spark.DslMatrixTest do
 
     [{mod, _beam}] = Code.compile_string(source, "dala_spark_dsl_matrix_pubsub.ex")
 
-    # The transformer wires subscriptions into handle_info/2
-    assert {:noreply, :sentinel_socket} == mod.handle_info({:chat, "hi"}, :sentinel_socket)
+    assert function_exported?(mod, :__dala_pubsub_subscribe__, 0)
+    assert function_exported?(mod, :__dala_pubsub_unsubscribe__, 0)
+    assert :passthrough == mod.__dala_pubsub_handle__({:chat, "hi"}, :sentinel_socket)
+
+    assert {:handled, {:noreply, :sentinel_socket}} ==
+             mod.__dala_pubsub_handle__(
+               {:dala_pubsub, "matrix:topic", {:chat, "hi"}},
+               :sentinel_socket
+             )
   end
 
   test "containers nest inside containers (recursive_as)" do

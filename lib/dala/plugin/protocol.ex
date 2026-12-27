@@ -113,6 +113,21 @@ defmodule Dala.Plugin.Protocol do
   @event_opcode 0xF2
 
   @doc """
+  Returns the current runtime UI protocol version.
+  """
+  @spec current_version() :: pos_integer()
+  def current_version do
+    Dala.Ui.Renderer.Protocol.version()
+  end
+
+  @doc """
+  Checks whether a declared protocol version is compatible with the runtime.
+  """
+  @spec compatible?(term()) :: boolean()
+  def compatible?(version) when is_integer(version), do: version == current_version()
+  def compatible?(_version), do: false
+
+  @doc """
   Generates protocol specification for a plugin.
 
   Returns a map containing field mappings and encoding helpers.
@@ -128,6 +143,8 @@ defmodule Dala.Plugin.Protocol do
       plugin: plugin.name,
       schema_version: plugin.schema_version,
       protocol_version: plugin.protocol_version,
+      runtime_protocol_version: current_version(),
+      compatible: compatible?(plugin.protocol_version),
       components: components,
       field_map: build_field_map(components)
     }
@@ -326,22 +343,55 @@ defmodule Dala.Plugin.Protocol do
   end
 
   @doc """
-  Decodes a binary event message back to a map.
-  """
-  @spec decode_event(binary()) :: {atom(), map()}
-  def decode_event(
-        <<@event_opcode, name_len::16, name::binary-size(name_len), field_count::16,
-          rest::binary>>
-      ) do
-    {fields, _} =
-      Enum.reduce(1..field_count, {%{}, rest}, fn _, {acc, data} ->
-        <<key_len::16, key::binary-size(key_len), type_tag, value_data::binary>> = data
-        key_atom = String.to_atom(key)
-        {value, remaining} = decode_value(type_tag, value_data)
-        {Map.put(acc, key_atom, value), remaining}
-      end)
+  Decodes a binary event message back to `{event, payload}`.
 
-    {String.to_atom(name), fields}
+  Returns `{:error, reason}` for malformed/truncated binaries, unknown type
+  tags, or unknown event/field names instead of raising or creating atoms.
+  """
+  @spec decode_event(binary()) ::
+          {atom(), map()} | {:error, term()}
+  def decode_event(binary) when is_binary(binary) do
+    case binary do
+      <<@event_opcode, name_len::16, name::binary-size(name_len), field_count::16, rest::binary>> ->
+        with {:ok, event_atom} <- existing_atom(name),
+             {:ok, fields} <- decode_event_fields(field_count, rest, %{}) do
+          {event_atom, fields}
+        end
+
+      _ ->
+        {:error, :malformed_event}
+    end
+  end
+
+  def decode_event(_other), do: {:error, :malformed_event}
+
+  defp decode_event_fields(0, <<>>, acc), do: {:ok, acc}
+  defp decode_event_fields(0, _rest, _acc), do: {:error, :trailing_data}
+
+  defp decode_event_fields(count, data, acc) when count > 0 do
+    case data do
+      <<key_len::16, key::binary-size(key_len), type_tag, value_data::binary>> ->
+        with {:ok, key_atom} <- existing_atom(key) do
+          case decode_value(type_tag, value_data) do
+            {:error, reason} ->
+              {:error, reason}
+
+            {value, remaining} ->
+              decode_event_fields(count - 1, remaining, Map.put(acc, key_atom, value))
+          end
+        end
+
+      _ ->
+        {:error, :truncated_event}
+    end
+  end
+
+  defp existing_atom(name) when is_binary(name) do
+    try do
+      {:ok, String.to_existing_atom(name)}
+    rescue
+      ArgumentError -> {:error, {:unknown_name, name}}
+    end
   end
 
   @doc false
@@ -354,7 +404,7 @@ defmodule Dala.Plugin.Protocol do
   def guess_type(value) when is_map(value), do: :map
 
   @doc false
-  @spec decode_value(byte(), binary()) :: {term(), binary()}
+  @spec decode_value(byte(), binary()) :: {term(), binary()} | {:error, term()}
   def decode_value(0x01, <<len::16, value::binary-size(len), rest::binary>>),
     do: {value, rest}
 
@@ -380,28 +430,59 @@ defmodule Dala.Plugin.Protocol do
     do: {value, rest}
 
   def decode_value(0x09, <<len::32, items::binary-size(len), rest::binary>>) do
-    values = decode_list_items(items)
-    {values, rest}
+    case decode_list_items(items) do
+      {:ok, values} -> {values, rest}
+      {:error, reason} -> {:error, reason}
+    end
   end
 
   def decode_value(0x0A, <<len::32, items::binary-size(len), rest::binary>>) do
-    map = decode_map_items(items)
-    {map, rest}
+    case decode_map_items(items) do
+      {:ok, map} -> {map, rest}
+      {:error, reason} -> {:error, reason}
+    end
   end
 
-  defp decode_map_items(<<>>), do: %{}
+  def decode_value(type_tag, _data)
+      when type_tag in [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A] do
+    {:error, {:truncated_value, type_tag}}
+  end
+
+  def decode_value(type_tag, _data), do: {:error, {:unsupported_type, type_tag}}
+
+  defp decode_map_items(<<>>), do: {:ok, %{}}
 
   defp decode_map_items(<<klen::16, key::binary-size(klen), type_tag, vrest::binary>>) do
-    {val, rest} = decode_value(type_tag, vrest)
-    Map.put(decode_map_items(rest), key, val)
+    case decode_value(type_tag, vrest) do
+      {:error, reason} ->
+        {:error, reason}
+
+      {val, rest} ->
+        case decode_map_items(rest) do
+          {:ok, tail} -> {:ok, Map.put(tail, key, val)}
+          {:error, reason} -> {:error, reason}
+        end
+    end
   end
 
-  defp decode_list_items(<<>>), do: []
+  defp decode_map_items(_other), do: {:error, :truncated_map}
+
+  defp decode_list_items(<<>>), do: {:ok, []}
 
   defp decode_list_items(<<type_tag, rest::binary>>) do
-    {value, remaining} = decode_value(type_tag, rest)
-    [value | decode_list_items(remaining)]
+    case decode_value(type_tag, rest) do
+      {:error, reason} ->
+        {:error, reason}
+
+      {value, remaining} ->
+        case decode_list_items(remaining) do
+          {:ok, tail} -> {:ok, [value | tail]}
+          {:error, reason} -> {:error, reason}
+        end
+    end
   end
+
+  defp decode_list_items(_other), do: {:error, :truncated_list}
 
   @doc """
   Generates example encoded data for documentation.

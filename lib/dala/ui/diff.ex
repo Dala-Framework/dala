@@ -31,32 +31,13 @@ defmodule Dala.Ui.Diff do
   ## Field masks
 
   When only a few props change, `{:patch_node, id, mask, props}` is emitted
-  instead of `{:update_props, id, props}`. The mask is a 16-bit bitmask
-  where bit N corresponds to field tag (N+1). If more than half the fields
-  changed, a full `{:update_props, ...}` is sent instead.
+  instead of `{:update_props, id, props}`. The mask is a 64-bit bitmask
+  where bit `tag - 1` corresponds to the canonical protocol property tag.
+  If any changed prop has no canonical tag, a value is removed, or more
+  than half the known fields changed, a full `{:update_props, ...}` is sent.
   """
 
-  @original_mask_props [
-    :text,
-    :title,
-    :color,
-    :background,
-    :on_tap,
-    :width,
-    :height,
-    :padding,
-    :flex_grow,
-    :flex_direction,
-    :justify_content,
-    :align_items
-  ]
-
-  @field_mask_bits @original_mask_props
-                   |> Enum.with_index()
-                   |> Enum.map(fn {prop, idx} -> {prop, 1 <<< idx} end)
-                   |> Map.new()
-
-  @known_props @original_mask_props
+  alias Dala.Ui.Renderer.Protocol
 
   @type node_id :: String.t() | atom()
 
@@ -133,11 +114,19 @@ defmodule Dala.Ui.Diff do
       []
     else
       {mask, changed} = compute_field_mask(old_props, new_props)
-      known_count = Enum.count(@known_props, &Map.has_key?(new_props, &1))
+
+      known_count =
+        Enum.count(new_props, fn {key, _value} -> Protocol.property_to_tag(key) != nil end)
+
       changed_count = map_size(changed)
 
-      # If more than half the known fields changed, send full update
-      if known_count > 0 and changed_count > known_count / 2 do
+      untagged_changed? =
+        Enum.any?(Map.keys(changed), fn key -> Protocol.field_mask_bit(key) == 0 end)
+
+      removed? = Enum.any?(changed, fn {_key, value} -> is_nil(value) end)
+
+      if untagged_changed? or removed? or
+           (known_count > 0 and changed_count > known_count / 2) do
         [{:update_props, id, new_props}]
       else
         [{:patch_node, id, mask, changed}]
@@ -148,8 +137,9 @@ defmodule Dala.Ui.Diff do
   @doc """
   Compute a field mask and changed props map from old and new props.
 
-  Returns a `{mask, changed_map}` tuple where `mask` is a 16-bit bitmask
-  and `changed_map` contains only the props that differ.
+  Returns a `{mask, changed_map}` tuple where `mask` is a 64-bit bitmask
+  using canonical protocol tags (`1 <<< (tag - 1)`) and `changed_map`
+  contains only the props that differ.
   """
   @spec compute_field_mask(map(), map()) :: {non_neg_integer(), map()}
   def compute_field_mask(old_props, new_props) when is_map(old_props) and is_map(new_props) do
@@ -160,14 +150,8 @@ defmodule Dala.Ui.Diff do
       new_val = Map.get(new_props, key)
 
       if old_val != new_val do
-        bit = Map.get(@field_mask_bits, key, 0)
-
-        if bit != 0 do
-          {mask ||| bit, Map.put(changed, key, new_val)}
-        else
-          # Unknown prop key — include in changed map but no mask bit
-          {mask, Map.put(changed, key, new_val)}
-        end
+        bit = Protocol.field_mask_bit(key)
+        {mask ||| bit, Map.put(changed, key, new_val)}
       else
         {mask, changed}
       end

@@ -1,6 +1,8 @@
 // DalaNode.m — Dala UI tree node implementation.
 
 #import "DalaNode.h"
+#import "DalaBinaryProtocol.h"
+#import "DalaProtocol.h"
 #import <math.h>
 
 @implementation DalaNode
@@ -396,70 +398,165 @@ return typeNum ? (DalaNodeType)typeNum.integerValue : DalaNodeTypeColumn;
     node.nativeViewProps = props;
 }
 
-/// Create a DalaNode tree from binary protocol v3 data.
+/// Create a DalaNode tree from binary protocol v4 data.
 + (nullable instancetype)fromBinary:(const UInt8 *)bytes length:(NSUInteger)length {
-    if (length < 16) return nil;
-
-    // Validate magic header
-    if (bytes[0] != 0xDA || bytes[1] != 0xA1) return nil;
-
-    NSUInteger i = 2;
-    uint16_t version = (uint16_t)(bytes[i] | (bytes[i+1] << 8));
-    i += 2;
-    if (version != 3) return nil;
-
-    // Skip flags (u16) and node_count (u64)
-    i += 2 + 8;
-
-    return [self decodeTreeNodeV3:bytes length:length index:&i];
+    NSData *data = [NSData dataWithBytes:bytes length:length];
+    return [self decodeBinaryData:data];
 }
 
-+ (nullable instancetype)decodeTreeNodeV3:(const UInt8 *)bytes length:(NSUInteger)length index:(NSUInteger *)i {
-    if (*i + 17 > length) return nil;
++ (nullable instancetype)decodeBinaryData:(NSData *)data {
+    NSError *error = nil;
+    NSDictionary *tree = [DalaBinaryProtocol decodeFullTree:data error:&error];
+    if (!tree) {
+        NSLog(@"[Dala] Failed to decode binary tree: %@", error.localizedDescription);
+        return nil;
+    }
+    if (tree.count == 0) {
+        DalaNode *empty = [[DalaNode alloc] init];
+        empty.nodeType = DalaNodeTypeColumn;
+        empty.protocolTree = tree;
+        return empty;
+    }
+    DalaNode *root = [self nodeFromProtocolNode:tree];
+    root.protocolTree = tree;
+    return root;
+}
 
++ (nullable instancetype)applyPatchesData:(NSData *)data toRoot:(DalaNode *)root {
+    if (!root.protocolTree) {
+        NSLog(@"[Dala] Cannot apply patches: no retained protocol tree");
+        return nil;
+    }
+    NSError *error = nil;
+    NSDictionary *updatedTree = [DalaBinaryProtocol applyPatches:data
+                                                           toTree:root.protocolTree
+                                                            error:&error];
+    if (!updatedTree) {
+        NSLog(@"[Dala] Failed to apply binary patches: %@", error.localizedDescription);
+        return nil;
+    }
+    DalaNode *newRoot = [self nodeFromProtocolNode:updatedTree];
+    newRoot.protocolTree = updatedTree;
+    return newRoot;
+}
+
++ (nullable instancetype)nodeFromProtocolNode:(NSDictionary *)dict {
     DalaNode *node = [[DalaNode alloc] init];
+    node.stableId = [dict[@"id"] unsignedLongLongValue];
+    node.layoutHash = [dict[@"layout_hash"] unsignedLongLongValue];
+    node.nodeId = [NSString stringWithFormat:@"%llu", node.stableId];
+    node.nodeType = [self nodeTypeFromByte:[dict[@"kind"] unsignedCharValue]];
+    [self applyProtocolProps:dict[@"props"] toNode:node];
 
-    // Node ID (u64)
-    // Skip ID for now - just advance
-    *i += 8;
-
-    // Node type (u8)
-    uint8_t typeByte = bytes[*i];
-    *i += 1;
-    node.nodeType = [self nodeTypeFromByte:typeByte];
-
-    // Props
-    if (*i >= length) return nil;
-    uint8_t fieldCount = bytes[*i];
-    *i += 1;
-    for (uint8_t f = 0; f < fieldCount && *i < length; f++) {
-        uint8_t tag = bytes[*i];
-        *i += 1;
-        [self decodeField:tag bytes:bytes length:length index:i toNode:node];
+    for (NSDictionary *childDict in dict[@"children"]) {
+        DalaNode *child = [self nodeFromProtocolNode:childDict];
+        if (child) [node.children addObject:child];
     }
-
-    // Children
-    if (*i + 4 > length) return nil;
-    uint32_t childCount = (uint32_t)(bytes[*i] | (bytes[*i+1] << 8) | (bytes[*i+2] << 16) | (bytes[*i+3] << 24));
-    *i += 4;
-
-    // Skip child IDs (u64 each)
-    if (*i + childCount * 8 > length) return nil;
-    *i += childCount * 8;
-
-    // Decode child nodes recursively
-    for (uint32_t c = 0; c < childCount; c++) {
-        DalaNode *child = [self decodeTreeNodeV3:bytes length:length index:i];
-        if (child) {
-            [node.children addObject:child];
-        }
-    }
-
     return node;
 }
 
++ (void)applyProtocolProps:(NSDictionary<NSNumber *, id> *)props toNode:(DalaNode *)node {
+    for (NSNumber *tagNumber in props) {
+        uint8_t tag = tagNumber.unsignedCharValue;
+        id value = props[tagNumber];
+        switch (tag) {
+            case DALA_FIELD_TEXT:
+            case DALA_FIELD_TITLE:
+            case DALA_FIELD_LABEL:
+                if ([value isKindOfClass:[NSString class]]) node.text = value;
+                break;
+            case DALA_FIELD_COLOR:
+                if ([value isKindOfClass:[NSString class]]) node.textColor = [self colorFromHex:value];
+                break;
+            case DALA_FIELD_BACKGROUND:
+                if ([value isKindOfClass:[NSString class]]) node.backgroundColor = [self colorFromHex:value];
+                break;
+            case DALA_FIELD_ON_TAP: {
+                int h = (int)[value unsignedLongLongValue];
+                node.onTap = ^{ extern void dala_send_tap(int handle); dala_send_tap(h); };
+                break;
+            }
+            case DALA_FIELD_WIDTH:
+                if ([value isKindOfClass:[NSNumber class]]) node.fixedWidth = [value doubleValue];
+                break;
+            case DALA_FIELD_HEIGHT:
+                if ([value isKindOfClass:[NSNumber class]]) node.fixedHeight = [value doubleValue];
+                break;
+            case DALA_FIELD_PADDING:
+                if ([value isKindOfClass:[NSNumber class]]) node.padding = [value doubleValue];
+                break;
+            case DALA_FIELD_JUSTIFY_CONTENT:
+                if ([value isKindOfClass:[NSNumber class]]) node.justifyContent = [value unsignedCharValue];
+                break;
+            case DALA_FIELD_ALIGN_ITEMS:
+                if ([value isKindOfClass:[NSNumber class]]) node.alignItems = [value unsignedCharValue];
+                break;
+            case DALA_FIELD_THICKNESS:
+                if ([value isKindOfClass:[NSNumber class]]) node.thickness = [value doubleValue];
+                break;
+            case DALA_FIELD_FIXED_SIZE:
+                if ([value isKindOfClass:[NSNumber class]]) node.fixedSize = [value doubleValue];
+                break;
+            case DALA_FIELD_ON_CHANGE:
+            case DALA_FIELD_ON_ACTION: {
+                int h = (int)[value unsignedLongLongValue];
+                node.onChangeStr = ^(NSString *v) {
+                    extern void dala_send_change_str(int handle, const char *value);
+                    dala_send_change_str(h, v.UTF8String ?: "");
+                };
+                node.onChangeFloat = ^(double v) {
+                    extern void dala_send_change_float(int handle, double value);
+                    dala_send_change_float(h, v);
+                };
+                break;
+            }
+            case DALA_FIELD_ON_DISMISS: {
+                int h = (int)[value unsignedLongLongValue];
+                node.onTap = ^{ extern void dala_send_tap(int handle); dala_send_tap(h); };
+                break;
+            }
+            case DALA_FIELD_URL:
+                if ([value isKindOfClass:[NSString class]]) node.webViewUrl = value;
+                break;
+            case DALA_FIELD_PLACEHOLDER:
+                if ([value isKindOfClass:[NSString class]]) node.placeholder = value;
+                break;
+            case DALA_FIELD_DISABLED:
+                if ([value isKindOfClass:[NSNumber class]]) node.disabled = [value boolValue];
+                break;
+            case DALA_FIELD_UNDERLINE:
+                if ([value isKindOfClass:[NSNumber class]]) node.underline = [value boolValue];
+                break;
+            case DALA_FIELD_SHOW_INDICATOR:
+                if ([value isKindOfClass:[NSNumber class]]) node.showIndicator = [value boolValue];
+                break;
+            case DALA_FIELD_INDEX:
+                if ([value isKindOfClass:[NSNumber class]]) node.selectedPage = [value intValue];
+                break;
+            case DALA_FIELD_VALUE:
+                if ([value isKindOfClass:[NSString class]]) node.selectedValue = value;
+                break;
+            case DALA_FIELD_OPTIONS:
+                if ([value isKindOfClass:[NSArray class]]) node.dropdownOptions = value;
+                break;
+            case DALA_FIELD_SPANS:
+                if ([value isKindOfClass:[NSArray class]]) node.richTextSpans = value;
+                break;
+            case DALA_FIELD_LEADING_ACTIONS:
+                if ([value isKindOfClass:[NSArray class]]) node.leadingActions = value;
+                break;
+            case DALA_FIELD_TRAILING_ACTIONS:
+                if ([value isKindOfClass:[NSArray class]]) node.trailingActions = value;
+                break;
+            default:
+                // flex_grow and future unknown tags are not rendered by DalaNode yet.
+                break;
+        }
+    }
+}
+
 + (DalaNodeType)nodeTypeFromByte:(uint8_t)byte {
-    // Must match Dala.Ui.Renderer.Encoder @component_kind_order indices.
+    // Must match the generated v4 protocol node kind IDs (DalaProtocol.h).
     switch (byte) {
         case 0:  return DalaNodeTypeActivityIndicator;
         case 1:  return DalaNodeTypeAppBar;
@@ -520,244 +617,6 @@ return typeNum ? (DalaNodeType)typeNum.integerValue : DalaNodeTypeColumn;
         case 56: return DalaNodeTypeRichText;
         case 57: return DalaNodeTypeSwipeActions;
         default: return DalaNodeTypeColumn;
-    }
-}
-
-+ (void)decodeField:(uint8_t)tag bytes:(const UInt8 *)bytes length:(NSUInteger)length index:(NSUInteger *)i toNode:(DalaNode *)node {
-    switch (tag) {
-        case 1: { // text
-            if (*i + 2 > length) return;
-            uint16_t len = (uint16_t)(bytes[*i] | (bytes[*i+1] << 8));
-            *i += 2;
-            if (*i + len > length) return;
-            node.text = [[NSString alloc] initWithBytes:bytes + *i length:len encoding:NSUTF8StringEncoding];
-            *i += len;
-            break;
-        }
-        case 2: { // title
-            if (*i + 2 > length) return;
-            uint16_t len = (uint16_t)(bytes[*i] | (bytes[*i+1] << 8));
-            *i += 2;
-            if (*i + len > length) return;
-            node.text = [[NSString alloc] initWithBytes:bytes + *i length:len encoding:NSUTF8StringEncoding];
-            *i += len;
-            break;
-        }
-        case 3: { // color
-            if (*i + 2 > length) return;
-            uint16_t len = (uint16_t)(bytes[*i] | (bytes[*i+1] << 8));
-            *i += 2;
-            if (*i + len > length) return;
-            NSString *hex = [[NSString alloc] initWithBytes:bytes + *i length:len encoding:NSUTF8StringEncoding];
-            node.textColor = [self colorFromHex:hex];
-            *i += len;
-            break;
-        }
-        case 4: { // background
-            if (*i + 2 > length) return;
-            uint16_t len = (uint16_t)(bytes[*i] | (bytes[*i+1] << 8));
-            *i += 2;
-            if (*i + len > length) return;
-            NSString *hex = [[NSString alloc] initWithBytes:bytes + *i length:len encoding:NSUTF8StringEncoding];
-            node.backgroundColor = [self colorFromHex:hex];
-            *i += len;
-            break;
-        }
-        case 5: { // on_tap handle
-            if (*i + 8 > length) return;
-            uint64_t handle = 0;
-            memcpy(&handle, bytes + *i, 8);
-            *i += 8;
-            int h = (int)handle;
-            node.onTap = ^{ extern void dala_send_tap(int handle); dala_send_tap(h); };
-            break;
-        }
-        case 6: { // width
-            if (*i + 4 > length) return;
-            float val;
-            memcpy(&val, bytes + *i, 4);
-            node.fixedWidth = val;
-            *i += 4;
-            break;
-        }
-        case 7: { // height
-            if (*i + 4 > length) return;
-            float val;
-            memcpy(&val, bytes + *i, 4);
-            node.fixedHeight = val;
-            *i += 4;
-            break;
-        }
-        case 8: { // padding
-            if (*i + 4 > length) return;
-            float val;
-            memcpy(&val, bytes + *i, 4);
-            node.padding = val;
-            *i += 4;
-            break;
-        }
-        case 9: { // flex_grow
-            if (*i + 4 > length) return;
-            // skip — not used on native side yet
-            *i += 4;
-            break;
-        }
-        case 10: { // flex_direction
-            if (*i + 1 > length) return;
-            // skip — node type already determines direction
-            *i += 1;
-            break;
-        }
-        case 11: { // justify_content
-            if (*i + 1 > length) return;
-            node.justifyContent = bytes[*i];
-            *i += 1;
-            break;
-        }
-        case 12: { // align_items
-            if (*i + 1 > length) return;
-            node.alignItems = bytes[*i];
-            *i += 1;
-            break;
-        }
-        case 13: { // thickness
-            if (*i + 4 > length) return;
-            float val;
-            memcpy(&val, bytes + *i, 4);
-            node.thickness = val;
-            *i += 4;
-            break;
-        }
-        case 14: { // fixed_size
-            if (*i + 4 > length) return;
-            float val;
-            memcpy(&val, bytes + *i, 4);
-            node.fixedSize = val;
-            *i += 4;
-            break;
-        }
-        case 15: { // on_change handle
-            if (*i + 8 > length) return;
-            uint64_t handle = 0; memcpy(&handle, bytes + *i, 8); *i += 8;
-            int h = (int)handle;
-            node.onChangeStr = ^(NSString *v) {
-                extern void dala_send_change_str(int handle, const char *value);
-                dala_send_change_str(h, v.UTF8String ?: "");
-            };
-            node.onChangeFloat = ^(double v) {
-                extern void dala_send_change_float(int handle, double value);
-                dala_send_change_float(h, v);
-            };
-            break;
-        }
-        case 16: { // on_action handle (string action id)
-            if (*i + 8 > length) return;
-            uint64_t handle = 0; memcpy(&handle, bytes + *i, 8); *i += 8;
-            int h = (int)handle;
-            node.onChangeStr = ^(NSString *v) {
-                extern void dala_send_change_str(int handle, const char *value);
-                dala_send_change_str(h, v.UTF8String ?: "");
-            };
-            break;
-        }
-        case 17: { // on_dismiss handle
-            if (*i + 8 > length) return;
-            uint64_t handle = 0; memcpy(&handle, bytes + *i, 8); *i += 8;
-            int h = (int)handle;
-            node.onTap = ^{ extern void dala_send_tap(int handle); dala_send_tap(h); };
-            break;
-        }
-        case 18: { // label
-            if (*i + 2 > length) return;
-            uint16_t len = (uint16_t)(bytes[*i] | (bytes[*i+1] << 8)); *i += 2;
-            if (*i + len > length) return;
-            node.text = [[NSString alloc] initWithBytes:bytes + *i length:len encoding:NSUTF8StringEncoding];
-            *i += len; break;
-        }
-        case 19: { // url
-            if (*i + 2 > length) return;
-            uint16_t len = (uint16_t)(bytes[*i] | (bytes[*i+1] << 8)); *i += 2;
-            if (*i + len > length) return;
-            node.webViewUrl = [[NSString alloc] initWithBytes:bytes + *i length:len encoding:NSUTF8StringEncoding];
-            *i += len; break;
-        }
-        case 20: { // placeholder
-            if (*i + 2 > length) return;
-            uint16_t len = (uint16_t)(bytes[*i] | (bytes[*i+1] << 8)); *i += 2;
-            if (*i + len > length) return;
-            node.placeholder = [[NSString alloc] initWithBytes:bytes + *i length:len encoding:NSUTF8StringEncoding];
-            *i += len; break;
-        }
-        case 21: { // disabled
-            if (*i + 1 > length) return;
-            node.disabled = bytes[*i] != 0; *i += 1; break;
-        }
-        case 22: { // underline
-            if (*i + 1 > length) return;
-            node.underline = bytes[*i] != 0; *i += 1; break;
-        }
-        case 23: { // show_indicator
-            if (*i + 1 > length) return;
-            node.showIndicator = bytes[*i] != 0; *i += 1; break;
-        }
-        case 24: { // index / selected_page
-            if (*i + 4 > length) return;
-            int32_t val = 0; memcpy(&val, bytes + *i, 4);
-            node.selectedPage = (int)val; *i += 4; break;
-        }
-        case 25: { // value / selected_value
-            if (*i + 2 > length) return;
-            uint16_t len = (uint16_t)(bytes[*i] | (bytes[*i+1] << 8)); *i += 2;
-            if (*i + len > length) return;
-            node.selectedValue = [[NSString alloc] initWithBytes:bytes + *i length:len encoding:NSUTF8StringEncoding];
-            *i += len; break;
-        }
-        case 26: { // options (json)
-            if (*i + 2 > length) return;
-            uint16_t len = (uint16_t)(bytes[*i] | (bytes[*i+1] << 8)); *i += 2;
-            if (*i + len > length) return;
-            NSString *json = [[NSString alloc] initWithBytes:bytes + *i length:len encoding:NSUTF8StringEncoding];
-            *i += len;
-            NSData *d = [json dataUsingEncoding:NSUTF8StringEncoding];
-            id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
-            if ([obj isKindOfClass:[NSArray class]]) node.dropdownOptions = obj;
-            break;
-        }
-        case 27: { // spans (json)
-            if (*i + 2 > length) return;
-            uint16_t len = (uint16_t)(bytes[*i] | (bytes[*i+1] << 8)); *i += 2;
-            if (*i + len > length) return;
-            NSString *json = [[NSString alloc] initWithBytes:bytes + *i length:len encoding:NSUTF8StringEncoding];
-            *i += len;
-            NSData *d = [json dataUsingEncoding:NSUTF8StringEncoding];
-            id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
-            if ([obj isKindOfClass:[NSArray class]]) node.richTextSpans = obj;
-            break;
-        }
-        case 28: { // leading_actions (json)
-            if (*i + 2 > length) return;
-            uint16_t len = (uint16_t)(bytes[*i] | (bytes[*i+1] << 8)); *i += 2;
-            if (*i + len > length) return;
-            NSString *json = [[NSString alloc] initWithBytes:bytes + *i length:len encoding:NSUTF8StringEncoding];
-            *i += len;
-            NSData *d = [json dataUsingEncoding:NSUTF8StringEncoding];
-            id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
-            if ([obj isKindOfClass:[NSArray class]]) node.leadingActions = obj;
-            break;
-        }
-        case 29: { // trailing_actions (json)
-            if (*i + 2 > length) return;
-            uint16_t len = (uint16_t)(bytes[*i] | (bytes[*i+1] << 8)); *i += 2;
-            if (*i + len > length) return;
-            NSString *json = [[NSString alloc] initWithBytes:bytes + *i length:len encoding:NSUTF8StringEncoding];
-            *i += len;
-            NSData *d = [json dataUsingEncoding:NSUTF8StringEncoding];
-            id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
-            if ([obj isKindOfClass:[NSArray class]]) node.trailingActions = obj;
-            break;
-        }
-        default:
-            break;
     }
 }
 

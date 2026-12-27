@@ -1,6 +1,6 @@
 // onnx.rs - ONNX Runtime wrapper for Dala NIF
 // Currently placeholder — real implementation will use dala_onnx crate.
-// Thread-safe session tracking via Mutex (no `static mut` UB).
+// Thread-safe session tracking via Mutex (no global mutable pointers).
 
 use std::ffi::{c_char, CStr};
 use std::ptr;
@@ -51,9 +51,9 @@ pub fn run(_session_id: u64, input_data: &[u8]) -> Option<Vec<u8>> {
 
 /// Check whether ONNX Runtime is available.
 pub fn is_available() -> bool {
-    // Placeholder: always available. Real implementation would
-    // check that the native ONNX Runtime library is linked and initialized.
-    true
+    // Placeholder session bridge is exposed on mobile targets; host builds use
+    // the documented :not_supported fallback.
+    cfg!(any(target_os = "ios", target_os = "android"))
 }
 
 /// Return the number of active sessions.

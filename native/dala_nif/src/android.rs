@@ -117,58 +117,69 @@ pub fn log_with_level(level: &str, msg: &str) {
 // App lifecycle
 // ============================================================================
 
-pub fn set_root_binary(data: &[u8], transition: &str) {
+pub fn set_root_binary(data: &[u8], transition: &str) -> Result<(), String> {
     unsafe {
         let mut jni_env = match get_jni_env() {
             Some(env) => env,
-            None => {
-                eprintln!("[Dala] set_root_binary: failed to get JNIEnv");
-                return;
+            None => return Err("android setRootFromBinary: failed to get JNIEnv".to_string()),
+        };
+
+        let class = match get_bridge_class(&mut jni_env) {
+            Some(class) => class,
+            None => return Err("android setRootFromBinary: DalaBridge class not found".to_string()),
+        };
+
+        let byte_array = match jni_env.new_byte_array(data.len() as i32) {
+            Ok(arr) => arr,
+            Err(e) => {
+                return Err(format!(
+                    "android setRootFromBinary: failed to allocate byte array: {:?}",
+                    e
+                ))
+            }
+        };
+        if let Err(e) = jni_env.set_byte_array_region(&byte_array, 0, data) {
+            return Err(format!(
+                "android setRootFromBinary: failed to copy bytes: {:?}",
+                e
+            ));
+        }
+
+        let jtransition = match jni_env.new_string(transition) {
+            Ok(s) => s,
+            Err(e) => {
+                return Err(format!(
+                    "android setRootFromBinary: failed to create transition string: {:?}",
+                    e
+                ))
             }
         };
 
-        if let Some(class) = get_bridge_class(&mut jni_env) {
-            // Create jbyteArray from the binary data
-            let byte_array = match jni_env.new_byte_array(data.len() as i32) {
-                Ok(arr) => arr,
-                Err(e) => {
-                    eprintln!(
-                        "[Dala] set_root_binary: failed to allocate byte array: {:?}",
-                        e
-                    );
-                    return;
+        let args = [
+            jni::objects::JValue::Object(byte_array.into()),
+            jni::objects::JValue::Object(jtransition.into()),
+        ];
+
+        match jni_env.call_static_method(
+            class,
+            "setRootFromBinary",
+            "([BLjava/lang/String;)Z",
+            &args,
+        ) {
+            Ok(value) => {
+                if value.z().unwrap_or(false) {
+                    Ok(())
+                } else {
+                    Err("android setRootFromBinary returned false".to_string())
                 }
-            };
-            if let Err(e) = jni_env.set_byte_array_region(&byte_array, 0, data) {
-                eprintln!("[Dala] set_root_binary: failed to copy bytes: {:?}", e);
-                return;
             }
-
-            // Create jstring for transition
-            let jtransition = match jni_env.new_string(transition) {
-                Ok(s) => s,
-                Err(e) => {
-                    eprintln!(
-                        "[Dala] set_root_binary: failed to create transition string: {:?}",
-                        e
-                    );
-                    return;
-                }
-            };
-
-            // Call DalaBridge.setRootFromBinary(byte[], String)
-            let args = [
-                jni::objects::JValue::Object(byte_array.into()),
-                jni::objects::JValue::Object(jtransition.into()),
-            ];
-            let _ = jni_env.call_static_method(
-                class,
-                "setRootFromBinary",
-                "([BLjava/lang/String;)V",
-                &args,
-            );
+            Err(e) => Err(format!("android setRootFromBinary failed: {:?}", e)),
         }
     }
+}
+
+pub fn apply_patches(_data: &[u8]) -> Result<(), String> {
+    Err("apply_patches not supported on android".to_string())
 }
 
 pub fn exit_app() {

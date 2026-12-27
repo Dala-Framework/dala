@@ -188,6 +188,32 @@ end
 
 **Rule of thumb:** Use `handle_event/3` for UI events. Use `handle_info/2` for device API results and raw process messages.
 
+### Opting in to canonical message delivery
+
+Device, platform, and native-originated messages (`{:camera, ...}`,
+`{:permission, ...}`, `{:dala_device, ...}`, webview, notifications, etc.) are
+normalized to `%Dala.Message{}` envelopes but delivered to existing screens in
+their legacy tuple shapes by default. Opt a screen in to canonical envelopes
+with `use Dala.Screen, message_delivery: :envelope` (the default is `:legacy`).
+Each message is delivered in exactly one shape.
+
+```elixir
+defmodule MyApp.PhotoScreen do
+  use Dala.Screen, message_delivery: :envelope
+
+  def handle_info({:dala_message, %Dala.Message{channel: {:platform, :camera}} = msg}, socket) do
+    {:noreply, Dala.Socket.assign(socket, :photo, msg.payload)}
+  end
+
+  def handle_info(_message, socket), do: {:noreply, socket}
+end
+```
+
+The envelope carries `kind`, `source`, `channel` (`{:platform, :camera}`,
+`{:platform, :permissions}`, `{:device, :lifecycle}`, ...), `event`, and
+`payload`. Malformed or unknown messages pass through safely. See
+[`message_bus.md`](message_bus.md) for the envelope contract and ingress rules.
+
 ## Lifecycle flow
 
 ```

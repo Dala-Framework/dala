@@ -11,6 +11,7 @@ void dala_handle_back(void);
 // Implemented in dala_nif.m; looks up :dala_screen and sends the appropriate tuple.
 void dala_deliver_webview_message(const char* json_utf8);
 void dala_deliver_webview_blocked(const char* url_utf8);
+void dala_deliver_webview_eval_result(const char* json_utf8);
 
 // Called from DalaNativeViewRegistry.send closure when a native view fires an event.
 // Implemented in dala_nif.m; looks up the component pid by handle and delivers

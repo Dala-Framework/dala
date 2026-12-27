@@ -40,10 +40,19 @@ defmodule Dala.Device.Ios do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
   end
 
-  @doc "Subscribe the calling process to iOS-specific device events."
-  @spec subscribe() :: :ok
-  def subscribe do
-    GenServer.call(__MODULE__, {:subscribe, self()})
+  @doc """
+  Subscribe the calling process to iOS-specific device events.
+
+  Options:
+    * `:delivery` - `:raw` (default, existing `{:dala_device_ios, ...}` tuples)
+      or `:envelope` (canonical `{:dala_message, %Dala.Message{}}` envelopes)
+  """
+  @spec subscribe(keyword()) :: :ok | {:error, term()}
+  def subscribe(opts \\ []) when is_list(opts) do
+    case validate_delivery(Keyword.get(opts, :delivery, :raw)) do
+      {:ok, delivery} -> GenServer.call(__MODULE__, {:subscribe, self(), delivery})
+      {:error, _} = error -> error
+    end
   end
 
   @doc "Unsubscribe the calling process."
@@ -75,7 +84,12 @@ defmodule Dala.Device.Ios do
 
   @impl true
   def handle_call({:subscribe, pid}, _from, state) do
-    state = put_subscriber(state, pid)
+    state = put_subscriber(state, pid, :raw)
+    {:reply, :ok, state}
+  end
+
+  def handle_call({:subscribe, pid, delivery}, _from, state) do
+    state = put_subscriber(state, pid, delivery)
     {:reply, :ok, state}
   end
 
@@ -107,14 +121,17 @@ defmodule Dala.Device.Ios do
 
   def handle_info(_other, state), do: {:noreply, state}
 
-  defp put_subscriber(state, pid) do
+  defp validate_delivery(delivery) when delivery in [:raw, :envelope], do: {:ok, delivery}
+  defp validate_delivery(other), do: {:error, {:invalid_delivery, other}}
+
+  defp put_subscriber(state, pid, delivery) do
     monitors =
       case Map.get(state.monitors, pid) do
         nil -> Map.put(state.monitors, pid, Process.monitor(pid))
         _ref -> state.monitors
       end
 
-    %{state | subscribers: Map.put(state.subscribers, pid, true), monitors: monitors}
+    %{state | subscribers: Map.put(state.subscribers, pid, delivery), monitors: monitors}
   end
 
   defp drop_subscriber(state, pid) do
@@ -129,6 +146,26 @@ defmodule Dala.Device.Ios do
   end
 
   defp fan_out(state, msg) do
-    Enum.each(state.subscribers, fn {pid, _} -> send(pid, msg) end)
+    envelope =
+      case Dala.Message.Ingress.classify(msg) do
+        {:ok, envelope} ->
+          Dala.Message.Trace.broadcast(envelope)
+          envelope
+
+        :passthrough ->
+          nil
+      end
+
+    Enum.each(state.subscribers, fn {pid, delivery} ->
+      deliver(pid, msg, envelope, delivery)
+    end)
   end
+
+  defp deliver(pid, msg, _envelope, :raw), do: send(pid, msg)
+
+  defp deliver(pid, _msg, envelope, :envelope) when not is_nil(envelope) do
+    send(pid, {:dala_message, envelope})
+  end
+
+  defp deliver(_pid, _msg, _envelope, :envelope), do: :ok
 end

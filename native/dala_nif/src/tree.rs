@@ -1,5 +1,6 @@
 // Patch-based rendering structures
 
+use crate::protocol_generated::*;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
@@ -7,102 +8,198 @@ use std::hash::{Hash, Hasher};
 pub type NodeId = u64;
 
 // NodeKind - represents the type of UI node.
-// The discriminant values match the binary protocol node type tags (u8)
-// as defined in protocol.rs and the Elixir Dala.Ui.Component registry.
-// Leaf components: 0-35, Container components: 36-46.
-#[derive(Debug, Clone, PartialEq)]
+// The discriminant values are the canonical v4 protocol node kind IDs
+// generated from priv/protocol/v4.json (append-only, matches the Elixir
+// Dala.Ui.Component catalog order).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum NodeKind {
-    // Leaf components (indices match Elixir Component.all() |> Enum.with_index)
-    Text = 0,
-    Button = 1,
-    Icon = 2,
-    Divider = 3,
-    Spacer = 4,
-    TextField = 5,
-    Toggle = 6,
-    Slider = 7,
-    Switch = 8,
-    Image = 9,
-    Video = 10,
-    ActivityIndicator = 11,
-    ProgressBar = 12,
-    StatusBar = 13,
-    RefreshControl = 14,
-    WebView = 15,
-    CameraPreview = 16,
-    NativeView = 17,
-    TabBar = 18,
-    List = 19,
-    Checkbox = 20,
-    Radio = 21,
-    Chip = 22,
-    Snackbar = 23,
-    Fab = 24,
-    IconButton = 25,
-    SegmentedButton = 26,
-    AppBar = 27,
-    NavBar = 28,
-    NavDrawer = 29,
-    NavRail = 30,
-    Menu = 31,
-    DatePicker = 32,
-    TimePicker = 33,
-    SearchBar = 34,
-    Carousel = 35,
-    // Container components
-    Column = 36,
-    Row = 37,
-    Box = 38,
-    Scroll = 39,
-    Modal = 40,
-    Pressable = 41,
-    SafeArea = 42,
-    Card = 43,
-    Badge = 44,
-    BottomSheet = 45,
-    Tooltip = 46,
+    ActivityIndicator = 0,
+    AppBar = 1,
+    Avatar = 2,
+    Badge = 3,
+    BottomSheet = 4,
+    Box = 5,
+    Button = 6,
+    CameraPreview = 7,
+    Card = 8,
+    Carousel = 9,
+    Checkbox = 10,
+    Chip = 11,
+    Column = 12,
+    DatePicker = 13,
+    Divider = 14,
+    EmptyState = 15,
+    Fab = 16,
+    Grid = 17,
+    Icon = 18,
+    IconButton = 19,
+    Image = 20,
+    List = 21,
+    ListItem = 22,
+    Menu = 23,
+    Modal = 24,
+    NativeView = 25,
+    NavBar = 26,
+    NavDrawer = 27,
+    NavRail = 28,
+    Pressable = 29,
+    ProgressBar = 30,
+    Radio = 31,
+    RefreshControl = 32,
+    Row = 33,
+    SafeArea = 34,
+    Scroll = 35,
+    SearchBar = 36,
+    SegmentedButton = 37,
+    Skeleton = 38,
+    Slider = 39,
+    Snackbar = 40,
+    Spacer = 41,
+    StatusBar = 42,
+    Stepper = 43,
+    Switch = 44,
+    TabBar = 45,
+    Text = 46,
+    TextField = 47,
+    TimePicker = 48,
+    Toggle = 49,
+    Tooltip = 50,
+    Video = 51,
+    WebView = 52,
+    DropdownSelect = 53,
+    Link = 54,
+    Pager = 55,
+    RichText = 56,
+    SwipeActions = 57,
+}
+
+impl NodeKind {
+    pub fn from_u8(byte: u8) -> Option<Self> {
+        match byte {
+            NODE_ACTIVITY_INDICATOR => Some(NodeKind::ActivityIndicator),
+            NODE_APP_BAR => Some(NodeKind::AppBar),
+            NODE_AVATAR => Some(NodeKind::Avatar),
+            NODE_BADGE => Some(NodeKind::Badge),
+            NODE_BOTTOM_SHEET => Some(NodeKind::BottomSheet),
+            NODE_BOX => Some(NodeKind::Box),
+            NODE_BUTTON => Some(NodeKind::Button),
+            NODE_CAMERA_PREVIEW => Some(NodeKind::CameraPreview),
+            NODE_CARD => Some(NodeKind::Card),
+            NODE_CAROUSEL => Some(NodeKind::Carousel),
+            NODE_CHECKBOX => Some(NodeKind::Checkbox),
+            NODE_CHIP => Some(NodeKind::Chip),
+            NODE_COLUMN => Some(NodeKind::Column),
+            NODE_DATE_PICKER => Some(NodeKind::DatePicker),
+            NODE_DIVIDER => Some(NodeKind::Divider),
+            NODE_EMPTY_STATE => Some(NodeKind::EmptyState),
+            NODE_FAB => Some(NodeKind::Fab),
+            NODE_GRID => Some(NodeKind::Grid),
+            NODE_ICON => Some(NodeKind::Icon),
+            NODE_ICON_BUTTON => Some(NodeKind::IconButton),
+            NODE_IMAGE => Some(NodeKind::Image),
+            NODE_LIST => Some(NodeKind::List),
+            NODE_LIST_ITEM => Some(NodeKind::ListItem),
+            NODE_MENU => Some(NodeKind::Menu),
+            NODE_MODAL => Some(NodeKind::Modal),
+            NODE_NATIVE_VIEW => Some(NodeKind::NativeView),
+            NODE_NAV_BAR => Some(NodeKind::NavBar),
+            NODE_NAV_DRAWER => Some(NodeKind::NavDrawer),
+            NODE_NAV_RAIL => Some(NodeKind::NavRail),
+            NODE_PRESSABLE => Some(NodeKind::Pressable),
+            NODE_PROGRESS_BAR => Some(NodeKind::ProgressBar),
+            NODE_RADIO => Some(NodeKind::Radio),
+            NODE_REFRESH_CONTROL => Some(NodeKind::RefreshControl),
+            NODE_ROW => Some(NodeKind::Row),
+            NODE_SAFE_AREA => Some(NodeKind::SafeArea),
+            NODE_SCROLL => Some(NodeKind::Scroll),
+            NODE_SEARCH_BAR => Some(NodeKind::SearchBar),
+            NODE_SEGMENTED_BUTTON => Some(NodeKind::SegmentedButton),
+            NODE_SKELETON => Some(NodeKind::Skeleton),
+            NODE_SLIDER => Some(NodeKind::Slider),
+            NODE_SNACKBAR => Some(NodeKind::Snackbar),
+            NODE_SPACER => Some(NodeKind::Spacer),
+            NODE_STATUS_BAR => Some(NodeKind::StatusBar),
+            NODE_STEPPER => Some(NodeKind::Stepper),
+            NODE_SWITCH => Some(NodeKind::Switch),
+            NODE_TAB_BAR => Some(NodeKind::TabBar),
+            NODE_TEXT => Some(NodeKind::Text),
+            NODE_TEXT_FIELD => Some(NodeKind::TextField),
+            NODE_TIME_PICKER => Some(NodeKind::TimePicker),
+            NODE_TOGGLE => Some(NodeKind::Toggle),
+            NODE_TOOLTIP => Some(NodeKind::Tooltip),
+            NODE_VIDEO => Some(NodeKind::Video),
+            NODE_WEBVIEW => Some(NodeKind::WebView),
+            NODE_DROPDOWN_SELECT => Some(NodeKind::DropdownSelect),
+            NODE_LINK => Some(NodeKind::Link),
+            NODE_PAGER => Some(NodeKind::Pager),
+            NODE_RICH_TEXT => Some(NodeKind::RichText),
+            NODE_SWIPE_ACTIONS => Some(NodeKind::SwipeActions),
+            _ => None,
+        }
+    }
+
+    pub fn as_u8(self) -> u8 {
+        self as u8
+    }
 }
 
 // FlexDirection
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum FlexDirection {
     Row,
+    #[default]
     Column,
 }
 
-impl Default for FlexDirection {
-    fn default() -> Self {
-        FlexDirection::Column
+impl FlexDirection {
+    pub fn as_byte(self) -> u8 {
+        match self {
+            FlexDirection::Row => 1,
+            FlexDirection::Column => 0,
+        }
     }
 }
 
 // JustifyContent
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum JustifyContent {
+    #[default]
     Start,
     Center,
     End,
     SpaceBetween,
 }
 
-impl Default for JustifyContent {
-    fn default() -> Self {
-        JustifyContent::Start
+impl JustifyContent {
+    pub fn as_byte(self) -> u8 {
+        match self {
+            JustifyContent::Start => 0,
+            JustifyContent::Center => 1,
+            JustifyContent::End => 2,
+            JustifyContent::SpaceBetween => 3,
+        }
     }
 }
 
 // AlignItems
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum AlignItems {
+    #[default]
     Start,
     Center,
     End,
     Stretch,
 }
 
-impl Default for AlignItems {
-    fn default() -> Self {
-        AlignItems::Start
+impl AlignItems {
+    pub fn as_byte(self) -> u8 {
+        match self {
+            AlignItems::Start => 0,
+            AlignItems::Center => 1,
+            AlignItems::End => 2,
+            AlignItems::Stretch => 3,
+        }
     }
 }
 
@@ -115,7 +212,7 @@ pub struct Constraints {
 }
 
 // Props - all visual, content, and layout properties in one struct
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Props {
     // Content props
     pub text: Option<String>,
@@ -131,25 +228,24 @@ pub struct Props {
     pub flex_direction: FlexDirection,
     pub justify_content: JustifyContent,
     pub align_items: AlignItems,
-}
-
-impl Default for Props {
-    fn default() -> Self {
-        Props {
-            text: None,
-            title: None,
-            color: None,
-            background: None,
-            on_tap: None,
-            width: None,
-            height: None,
-            padding: None,
-            flex_grow: None,
-            flex_direction: FlexDirection::default(),
-            justify_content: JustifyContent::default(),
-            align_items: AlignItems::default(),
-        }
-    }
+    // Extended canonical props (v4 tags 13-29)
+    pub thickness: Option<f32>,
+    pub fixed_size: Option<f32>,
+    pub on_change: Option<u64>,
+    pub on_action: Option<u64>,
+    pub on_dismiss: Option<u64>,
+    pub label: Option<String>,
+    pub url: Option<String>,
+    pub placeholder: Option<String>,
+    pub disabled: Option<bool>,
+    pub underline: Option<bool>,
+    pub show_indicator: Option<bool>,
+    pub index: Option<i32>,
+    pub value: Option<String>,
+    pub options: Option<serde_json::Value>,
+    pub spans: Option<serde_json::Value>,
+    pub leading_actions: Option<serde_json::Value>,
+    pub trailing_actions: Option<serde_json::Value>,
 }
 
 #[allow(dead_code)]
@@ -207,34 +303,46 @@ pub struct Node {
 
 #[allow(dead_code)]
 impl Node {
-    /// Compute a layout hash from kind + props + children count.
-    /// This is used to skip layout recomputation when the node hasn't structurally changed.
+    /// Compute the canonical v4 FNV-1a 64-bit layout hash.
+    /// Must match Dala.Protocol.Hash.layout_hash/3 in Elixir.
     pub fn compute_layout_hash(&self) -> u64 {
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        const FNV_OFFSET_BASIS: u64 = 14_695_981_039_346_656_037;
+        const FNV_PRIME: u64 = 1_099_511_628_211;
 
-        // Hash the kind
-        let kind_byte = self.kind.clone() as u8;
+        fn feed(hash: &mut u64, bytes: &[u8]) {
+            for &byte in bytes {
+                *hash ^= byte as u64;
+                *hash = hash.wrapping_mul(FNV_PRIME);
+            }
+        }
 
-        kind_byte.hash(&mut hasher);
+        fn feed_optional_f32(hash: &mut u64, value: Option<f32>) {
+            match value {
+                Some(v) => {
+                    feed(hash, &[1]);
+                    feed(hash, &v.to_bits().to_le_bytes());
+                }
+                None => feed(hash, &[0]),
+            }
+        }
 
-        // Hash layout-relevant props (f32 doesn't impl Hash, so use to_bits)
-        self.props.width.map(|v| v.to_bits()).hash(&mut hasher);
-        self.props.height.map(|v| v.to_bits()).hash(&mut hasher);
-        self.props.padding.map(|v| v.to_bits()).hash(&mut hasher);
-        self.props.flex_grow.map(|v| v.to_bits()).hash(&mut hasher);
-        std::mem::discriminant(&self.props.flex_direction).hash(&mut hasher);
-        std::mem::discriminant(&self.props.justify_content).hash(&mut hasher);
-        std::mem::discriminant(&self.props.align_items).hash(&mut hasher);
-
-        // Hash children count
-        (self.children.len() as u64).hash(&mut hasher);
-
-        hasher.finish()
+        let mut hash = FNV_OFFSET_BASIS;
+        feed(&mut hash, &[self.kind.as_u8()]);
+        feed_optional_f32(&mut hash, self.props.width);
+        feed_optional_f32(&mut hash, self.props.height);
+        feed_optional_f32(&mut hash, self.props.padding);
+        feed_optional_f32(&mut hash, self.props.flex_grow);
+        feed(&mut hash, &[self.props.flex_direction.as_byte()]);
+        feed(&mut hash, &[self.props.justify_content.as_byte()]);
+        feed(&mut hash, &[self.props.align_items.as_byte()]);
+        feed(&mut hash, &(self.children.len() as u32).to_le_bytes());
+        hash
     }
 }
 
 // Patch - represents a change to apply to the tree
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub enum Patch {
     Insert {
         parent: NodeId,
@@ -251,6 +359,7 @@ pub enum Patch {
 }
 
 // Tree - the retained UI tree
+#[derive(Clone, Debug)]
 pub struct Tree {
     pub nodes: HashMap<NodeId, Node>,
     pub root: Option<NodeId>,
@@ -285,6 +394,150 @@ impl Tree {
         self.mark_dirty_layout(id);
     }
 
+    /// Build a tree from a fully decoded node map.
+    pub fn from_nodes(root: Option<NodeId>, nodes: HashMap<NodeId, Node>) -> Self {
+        let mut tree = Tree {
+            nodes,
+            root,
+            dirty_layout: Vec::new(),
+            dirty_paint: Vec::new(),
+        };
+
+        if let Some(root_id) = root {
+            tree.mark_dirty_layout(root_id);
+            tree.dirty_paint.push(root_id);
+        }
+
+        tree
+    }
+
+    /// Insert a decoded subtree (root plus descendants) under `parent`.
+    pub fn insert_subtree(
+        &mut self,
+        parent: NodeId,
+        index: usize,
+        mut root: Node,
+        nodes: HashMap<NodeId, Node>,
+    ) -> Result<(), String> {
+        if !self.nodes.contains_key(&parent) {
+            return Err(format!("unknown parent node {}", parent));
+        }
+
+        let root_id = root.id;
+
+        for id in nodes.keys().chain(std::iter::once(&root_id)) {
+            if self.nodes.contains_key(id) {
+                return Err(format!("duplicate node id {}", id));
+            }
+        }
+
+        root.parent = Some(parent);
+        root.dirty_layout = true;
+        root.dirty_paint = true;
+
+        let mut all = nodes;
+        all.insert(root_id, root);
+        self.nodes.extend(all);
+
+        if let Some(parent_node) = self.nodes.get_mut(&parent) {
+            if index <= parent_node.children.len() {
+                parent_node.children.insert(index, root_id);
+            } else {
+                parent_node.children.push(root_id);
+            }
+        }
+
+        self.mark_dirty_layout(parent);
+        Ok(())
+    }
+
+    /// Replace `old_id` and its subtree with a decoded subtree, preserving
+    /// the node's parent and position.
+    pub fn replace_subtree(
+        &mut self,
+        old_id: NodeId,
+        mut root: Node,
+        nodes: HashMap<NodeId, Node>,
+    ) -> Result<(), String> {
+        let old_node = match self.nodes.get(&old_id) {
+            Some(node) => node.clone(),
+            None => return Err(format!("unknown node id {}", old_id)),
+        };
+
+        let was_root = self.root == Some(old_id);
+        let parent_id = old_node.parent;
+        let parent_index = match parent_id {
+            Some(pid) => match self.nodes.get(&pid) {
+                Some(parent) => parent.children.iter().position(|&c| c == old_id),
+                None => return Err(format!("unknown parent node {}", pid)),
+            },
+            None => None,
+        };
+
+        let mut to_remove = Vec::new();
+        let mut stack = vec![old_id];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            to_remove.push(id);
+            if let Some(node) = self.nodes.get(&id) {
+                for child in &node.children {
+                    stack.push(*child);
+                }
+            }
+        }
+
+        for id in &to_remove {
+            self.nodes.remove(id);
+        }
+
+        if was_root {
+            self.root = None;
+        }
+
+        let root_id = root.id;
+        for id in nodes.keys().chain(std::iter::once(&root_id)) {
+            if self.nodes.contains_key(id) {
+                return Err(format!("duplicate node id {}", id));
+            }
+        }
+
+        if let Some(pid) = parent_id {
+            if !self.nodes.contains_key(&pid) {
+                return Err(format!("unknown parent node {}", pid));
+            }
+            root.parent = Some(pid);
+        } else {
+            root.parent = None;
+        }
+
+        root.dirty_layout = true;
+        root.dirty_paint = true;
+
+        let mut all = nodes;
+        all.insert(root_id, root);
+        self.nodes.extend(all);
+
+        if let Some(pid) = parent_id {
+            if let Some(parent) = self.nodes.get_mut(&pid) {
+                match parent_index {
+                    Some(idx) if idx < parent.children.len() => {
+                        parent.children[idx] = root_id;
+                    }
+                    _ => parent.children.push(root_id),
+                }
+            }
+            self.mark_dirty_layout(pid);
+        } else {
+            self.root = Some(root_id);
+            self.mark_dirty_layout(root_id);
+        }
+
+        Ok(())
+    }
+
     // Apply a list of patches
     pub fn apply_patches(&mut self, patches: Vec<Patch>) {
         for patch in patches {
@@ -303,8 +556,7 @@ impl Tree {
                 index,
                 mut node,
             } => {
-                // Compute layout_hash for the new node if not already set (v1/v2)
-                // For v3, the layout_hash is already set from the wire protocol
+                // Compute layout_hash when the caller did not provide one.
                 if node.layout_hash == 0 {
                     node.layout_hash = node.compute_layout_hash();
                 }
@@ -343,6 +595,10 @@ impl Tree {
     // Remove a node and its subtree
     fn remove(&mut self, id: NodeId) {
         if let Some(node) = self.nodes.remove(&id) {
+            if self.root == Some(id) {
+                self.root = None;
+            }
+
             // Remove from parent's children
             if let Some(parent_id) = node.parent {
                 if let Some(parent) = self.nodes.get_mut(&parent_id) {
@@ -412,7 +668,7 @@ impl Tree {
     }
 
     // Recompute layout for dirty nodes
-    fn recompute_layout(&mut self) {
+    pub(crate) fn recompute_layout(&mut self) {
         if let Some(root) = self.root {
             let constraints = Constraints {
                 max_width: 800.0,
@@ -430,7 +686,7 @@ impl Tree {
                 (
                     node.props.flex_direction(),
                     node.children.clone(),
-                    node.kind.clone(),
+                    node.kind,
                 )
             } else {
                 return Layout::default();
@@ -579,9 +835,7 @@ impl Tree {
 
             y += layout.height;
 
-            if matches!(justify_content, JustifyContent::SpaceBetween) {
-                y += gap;
-            } else if i == 0 {
+            if matches!(justify_content, JustifyContent::SpaceBetween) || i == 0 {
                 y += gap;
             }
         }
@@ -704,9 +958,7 @@ impl Tree {
 
             x += layout.width;
 
-            if matches!(justify_content, JustifyContent::SpaceBetween) {
-                x += gap;
-            } else if i == 0 {
+            if matches!(justify_content, JustifyContent::SpaceBetween) || i == 0 {
                 x += gap;
             }
         }
@@ -725,7 +977,7 @@ impl Tree {
             .nodes
             .iter()
             .filter(|(_, node)| node.dirty_paint)
-            .map(|(id, node)| (*id, node.kind.clone(), node.layout.clone()))
+            .map(|(id, node)| (*id, node.kind, node.layout))
             .collect();
 
         for (id, kind, layout) in dirty_nodes {

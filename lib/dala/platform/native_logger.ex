@@ -42,7 +42,7 @@ defmodule Dala.Platform.NativeLogger do
   Logger handler is present so logs appear in the console.
 
   Options:
-  - `:nif` — NIF module to use (default `Dala.Platform.Native`; override in tests)
+  - `:nif` — NIF module to use (defaults to the platform NIF module; override in tests)
   """
   @spec install(keyword()) :: :ok
   def install(opts \\ []) do

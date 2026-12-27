@@ -58,7 +58,25 @@ defmodule Dala.Plugin.Definition do
           String.t() => Dala.Plugin.Component.t()
         }
   def normalize_components(nil), do: %{}
-  def normalize_components(comps), do: Enum.into(Enum.reverse(comps), %{}, &{&1.name, &1})
+
+  def normalize_components(comps) do
+    duplicates =
+      comps
+      |> Enum.map(& &1.name)
+      |> Enum.frequencies()
+      |> Enum.filter(fn {_name, count} -> count > 1 end)
+      |> Enum.map(&elem(&1, 0))
+      |> Enum.sort()
+
+    if duplicates != [] do
+      plugin = comps |> List.first() |> Map.get(:plugin)
+
+      raise ArgumentError,
+            "duplicate component declaration(s) in #{inspect(plugin)}: #{Enum.join(duplicates, ", ")}"
+    end
+
+    Enum.into(Enum.reverse(comps), %{}, &{&1.name, &1})
+  end
 
   @spec normalize_capabilities(map(), [atom()]) :: [atom()]
   def normalize_capabilities(components_map, capabilities_from_opts) do
@@ -71,6 +89,7 @@ defmodule Dala.Plugin.Definition do
   @spec build(attrs()) :: Dala.Plugin.t()
   def build(attrs) do
     %Dala.Plugin{
+      module: attrs.module,
       name: normalize_name(attrs.name, attrs.module),
       description: attrs.description,
       schema_version: attrs.schema_version,

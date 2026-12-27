@@ -31,7 +31,7 @@ defmodule Dala.Platform.State do
 
   ## Lifecycle
 
-  Started automatically by `Dala.App.start/0` — no setup required.
+  Started automatically by `Dala.App.start/1` — no setup required.
   The backing file is stored at `dala_DATA_DIR/dala_state.dets` on device,
   or `priv/repo/dala_state.dets` in local dev (same directory as the SQLite DB).
   """

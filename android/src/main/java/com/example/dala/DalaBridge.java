@@ -127,15 +127,26 @@ public class DalaBridge {
      * @param data       Binary-encoded UI tree (Dala binary protocol v3)
      * @param transition Navigation transition type (e.g. "none", "push", "pop")
      */
-    public static void setRootFromBinary(byte[] data, String transition) {
-        Log.i(TAG, "setRootFromBinary: " + data.length + " bytes, transition=" + transition);
-        // TODO: Decode binary protocol and update the Android UI tree.
-        // This requires a DalaViewModel equivalent on Android that can
-        // observe the decoded node tree and trigger Compose re-rendering.
-        //
-        // For now, this method serves as the JNI bridge endpoint so that
-        // the Rust NIF can successfully deliver binary data to the Java side.
-        // The actual Compose rendering integration is tracked separately.
+    public static boolean setRootFromBinary(byte[] data, String transition) {
+        try {
+            DalaBinaryProtocol.Node root = DalaBinaryProtocol.decodeFullTree(data);
+            Log.i(TAG, "setRootFromBinary: decoded v4 tree root=" + root.id
+                    + ", transition=" + transition);
+            // Compose rendering integration is tracked separately.
+            return true;
+        } catch (DalaBinaryProtocol.ProtocolException e) {
+            Log.e(TAG, "setRootFromBinary: " + e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Incremental patches are not wired to Compose yet; report failure so the
+     * renderer falls back to a full-tree render.
+     */
+    public static boolean applyPatches(byte[] data) {
+        Log.w(TAG, "applyPatches: not supported on Android yet (" + data.length + " bytes)");
+        return false;
     }
 
     // ========================================================================

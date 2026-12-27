@@ -266,8 +266,14 @@ defmodule Dala.ML.Burn do
   * `:device` — Device: `:cpu` or `:gpu` (default: auto-detected)
   * `:weight_decay` — L2 regularization coefficient (default: 0.0)
   """
-  @spec compile(Axon.ModelState.t(), keyword()) :: ExBurn.Model.t()
-  def compile(%Axon.ModelState{} = model, opts \\ []) do
+  @spec compile(Axon.t() | Axon.ModelState.t() | struct(), keyword()) :: ExBurn.Model.t()
+  def compile(model, opts \\ [])
+
+  def compile(%Axon{} = graph, opts) do
+    ExBurn.Model.compile(graph, opts)
+  end
+
+  def compile(%Axon.ModelState{} = model, opts) do
     ExBurn.Model.compile(model, opts)
   end
 

@@ -82,10 +82,11 @@ defmodule Dala.Plugin do
 
   ## Versioning
 
-  Plugins MUST declare versions for compatibility:
+  Plugins declare versions for compatibility. `protocol_version` defaults to
+  the runtime's current UI protocol version when omitted:
 
       schema_version "1.0.0"
-      protocol_version 3
+      protocol_version 4
       native_api_version "2.0.0"
 
   This prevents ecosystem fragmentation.
@@ -148,7 +149,7 @@ defmodule Dala.Plugin do
   Plugins interpret semantics. Core stays tiny.
   """
 
-  @type plugin_name :: atom()
+  @type plugin_name :: atom() | String.t()
   @type component_name :: String.t()
   @type prop_name :: String.t()
   @type prop_type ::
@@ -168,6 +169,7 @@ defmodule Dala.Plugin do
   @type status :: :registered | :initialized | :active | :error | :unloaded
 
   defstruct [
+    :module,
     :name,
     :description,
     :schema_version,
@@ -258,6 +260,7 @@ defmodule Dala.Plugin do
     plugin_dala_requires = opts[:dala_requires]
     plugin_capabilities = opts[:capabilities] || []
     plugin_metadata = opts[:metadata]
+    default_protocol_version = Dala.Ui.Renderer.Protocol.version()
 
     base_quote =
       quote bind_quoted: [
@@ -265,7 +268,8 @@ defmodule Dala.Plugin do
               plugin_version: plugin_version,
               plugin_platforms: plugin_platforms,
               plugin_dala_requires: plugin_dala_requires,
-              plugin_capabilities: plugin_capabilities
+              plugin_capabilities: plugin_capabilities,
+              default_protocol_version: default_protocol_version
             ] do
         @behaviour Dala.Plugin
 
@@ -305,7 +309,7 @@ defmodule Dala.Plugin do
         @plugin_capabilities_from_opts plugin_capabilities
 
         schema_version("1.0.0")
-        protocol_version(3)
+        @plugin_protocol_version default_protocol_version
         native_api_version("2.0.0")
       end
 
@@ -850,9 +854,7 @@ defmodule Dala.Plugin do
       Auto-registers the plugin if configured.
       """
       def __auto_register__ do
-        if Application.get_env(:dala, :auto_register_plugins, true) do
-          register()
-        end
+        Dala.Plugin.__auto_register_module__(__MODULE__)
       end
 
       # Allow user overrides of optional callbacks
@@ -868,40 +870,186 @@ defmodule Dala.Plugin do
     end
   end
 
+  @doc """
+  Dispatches a component event to a registered plugin's `handle_event/3`
+  callback with its current runtime state and persists a successful returned
+  state.
+  """
+  @spec dispatch_event(term(), atom() | String.t(), map()) :: {:ok, term()} | {:error, term()}
+  def dispatch_event(plugin_identifier, event, payload \\ %{}) do
+    case Dala.Plugin.Registry.resolve(plugin_identifier) do
+      {:ok, identity, plugin} ->
+        state = Dala.Plugin.Registry.get_state(identity)
+        module = plugin.module
+
+        if is_atom(module) and not is_nil(module) and callback_exported?(module, :handle_event, 3) do
+          try do
+            case apply(module, :handle_event, [event, payload, state]) do
+              {:ok, new_state} ->
+                Dala.Plugin.Registry.set_state(identity, new_state)
+                {:ok, new_state}
+
+              {:error, reason} ->
+                {:error, reason}
+
+              other ->
+                {:error, {:invalid_callback_return, other}}
+            end
+          rescue
+            error -> {:error, Exception.message(error)}
+          catch
+            kind, reason -> {:error, {kind, reason}}
+          end
+        else
+          {:ok, state}
+        end
+
+      {:error, :not_found} ->
+        {:error, :not_registered}
+    end
+  end
+
+  defp callback_exported?(module, function, arity) do
+    try do
+      Code.ensure_loaded?(module) and function_exported?(module, function, arity)
+    rescue
+      _ -> false
+    catch
+      _, _ -> false
+    end
+  end
+
   # ── Utility ────────────────────────────────────────────────────────────────
 
+  require Logger
+
+  @doc false
+  @spec __auto_register_module__(module()) :: :ok
+  def __auto_register_module__(module) do
+    case Application.get_env(:dala, :auto_register_plugins, true) do
+      false ->
+        :ok
+
+      list when is_list(list) ->
+        if module in list, do: register_module_safely(module), else: :ok
+
+      _enabled ->
+        register_module_safely(module)
+    end
+  end
+
+  @doc false
+  @spec register_module_safely(module()) :: :ok
+  def register_module_safely(module) do
+    try do
+      case Dala.Plugin.Registry.get_plugin(module) do
+        {:ok, _plugin} ->
+          :ok
+
+        {:error, :not_found} ->
+          case module.__plugin_info__() do
+            %Dala.Plugin{} = plugin ->
+              case Dala.Plugin.Registry.register(plugin) do
+                :ok ->
+                  :ok
+
+                {:error, reason} ->
+                  Logger.warning(
+                    "Dala.Plugin: failed to auto-register #{inspect(module)}: #{inspect(reason)}"
+                  )
+
+                  :ok
+              end
+
+            _other ->
+              :ok
+          end
+      end
+    rescue
+      error ->
+        Logger.warning(
+          "Dala.Plugin: skipping malformed plugin #{inspect(module)}: #{Exception.message(error)}"
+        )
+
+        :ok
+    catch
+      kind, reason ->
+        Logger.warning(
+          "Dala.Plugin: skipping malformed plugin #{inspect(module)}: #{kind} #{inspect(reason)}"
+        )
+
+        :ok
+    end
+  end
+
   @doc """
-  Auto-registers all plugins found in loaded applications.
+  Auto-registers plugins implementing the `Dala.Plugin` behaviour found in
+  loaded applications (or an explicit `:auto_register_plugins` module list).
   """
   @spec auto_register() :: :ok
   def auto_register do
-    apps = Application.loaded_applications() |> Enum.map(fn {app, _, _} -> app end)
+    case Application.get_env(:dala, :auto_register_plugins, true) do
+      false ->
+        :ok
 
-    for app <- apps do
-      try do
-        app_modules = Application.spec(app, :modules) || []
+      modules when is_list(modules) ->
+        modules
+        |> Enum.uniq()
+        |> Enum.sort_by(&inspect/1)
+        |> Enum.each(fn module ->
+          if plugin_module?(module), do: register_module_safely(module)
+        end)
 
-        for module <- app_modules do
-          try do
-            behaviours =
-              module.module_info(:attributes)
-              |> Enum.find_value([], fn
-                {:__behaviour__, [Dala.Plugin]} -> true
-                _ -> false
-              end)
+      _enabled ->
+        apps =
+          Application.loaded_applications()
+          |> Enum.map(fn {app, _, _} -> app end)
+          |> Enum.sort()
 
-            if behaviours do
-              module.__auto_register__()
+        app_modules =
+          apps
+          |> Enum.flat_map(fn app ->
+            try do
+              Application.spec(app, :modules) || []
+            rescue
+              _ -> []
             end
-          rescue
-            _ -> :ok
-          end
-        end
-      rescue
-        _ -> :ok
-      end
+          end)
+
+        loaded_modules =
+          :code.all_loaded()
+          |> Enum.map(fn {module, _file} -> module end)
+
+        modules =
+          (app_modules ++ loaded_modules)
+          |> Enum.uniq()
+          |> Enum.sort_by(&inspect/1)
+
+        Enum.each(modules, fn module ->
+          if plugin_module?(module), do: register_module_safely(module)
+        end)
     end
 
     :ok
   end
+
+  defp plugin_module?(module) when is_atom(module) do
+    try do
+      attributes = module.module_info(:attributes)
+
+      Enum.any?(attributes, fn
+        {kind, behaviours} when kind in [:behaviour, :behavior] and is_list(behaviours) ->
+          Dala.Plugin in behaviours
+
+        _ ->
+          false
+      end) and function_exported?(module, :__plugin_info__, 0)
+    rescue
+      _ -> false
+    catch
+      _, _ -> false
+    end
+  end
+
+  defp plugin_module?(_module), do: false
 end

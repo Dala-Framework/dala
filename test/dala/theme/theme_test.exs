@@ -243,4 +243,17 @@ defmodule Dala.ThemeTest do
       assert theme.radius_md == Theme.default().radius_md
     end
   end
+
+  describe "edge cases" do
+    test "resolve returns nil for unknown token" do
+      assert Dala.Theme.Theme.resolve(:not_a_real_token) == nil
+    end
+
+    test "current returns a theme struct with expected defaults" do
+      theme = Dala.Theme.Theme.current()
+      assert %Dala.Theme.Theme{} = theme
+      assert is_integer(theme.radius_md)
+      assert is_number(theme.space_scale)
+    end
+  end
 end

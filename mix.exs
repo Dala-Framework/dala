@@ -4,7 +4,7 @@ defmodule Dala.MixProject do
   def project do
     [
       app: :dala,
-      version: "0.10.1",
+      version: "0.12.0",
       elixir: "~> 1.18",
       erlang: ">= 27.0",
       start_permanent: Mix.env() == :prod,
@@ -51,6 +51,8 @@ defmodule Dala.MixProject do
         "guides/screen_manager_pubsub.md": [title: "Screen Manager"],
         "guides/device_capabilities.md": [title: "Device Capabilities"],
         "guides/data.md": [title: "Data & Persistence"],
+        "guides/storage.md": [title: "Storage"],
+        "guides/device_setup.md": [title: "Device Setup & Diagnostics"],
         "guides/render_engine.md": [title: "Render Engine"],
         "guides/binary_protocol.md": [title: "Binary Protocol"],
         "guides/ui_design.md": [title: "UI Design"],
@@ -66,6 +68,7 @@ defmodule Dala.MixProject do
         "guides/liveview.md": [title: "LiveView Integration"],
         "guides/ios_ml_support.md": [title: "iOS ML Support"],
         "guides/ex_burn.md": [title: "ExBurn (Burn) Integration"],
+        "guides/ml_training.md": [title: "ML Training"],
         "guides/ios_physical_device.md": [title: "iOS Physical Device"],
         "guides/rustler_complete.md": [title: "Rustler in Mobile"],
         "guides/emlx_ios_summary.md": [title: "EMLX iOS Summary"],
@@ -80,10 +83,11 @@ defmodule Dala.MixProject do
         "UI & Components":
           ~r/guides\/(components|styling|theming|ui_|render_engine|binary_protocol|spark_dsl|screen_lifecycle|navigation|screen_manager_pubsub)\.md/,
         "Events & Interaction": ~r/guides\/(events|event_)\.md/,
-        "Data & Device APIs": ~r/guides\/(data|device_capabilities)\.md/,
+        "Data & Device APIs": ~r/guides\/(data|device_capabilities|storage|device_setup)\.md/,
         "Media & GPU": ~r/guides\/(media_runtime|gpu_render_pipeline|gpu_compute)\.md/,
         "Testing & Development": ~r/guides\/(testing|agentic_coding)\.md/,
-        "iOS & Rust": ~r/guides\/(ios_|rustler_|emlx_|ex_burn)\.md/,
+        "ML & Training": ~r/guides\/(ios_ml_support|emlx_ios_summary|ex_burn|ml_training)\.md/,
+        "iOS & Rust": ~r/guides\/(ios_physical|rustler_)\.md/,
         Plugins: ~r/guides\/plugin_\.md/,
         "Advanced Topics": ~r/guides\/(liveview|publishing|security|troubleshooting)\.md/
       ],
@@ -111,6 +115,7 @@ defmodule Dala.MixProject do
         ],
         Navigation: [Dala.Nav.Registry],
         "Device APIs": [
+          Dala.Storage,
           Dala.Hardware.Haptic,
           Dala.Platform.Clipboard,
           Dala.Platform.Share,
@@ -142,7 +147,14 @@ defmodule Dala.MixProject do
           Dala.ML,
           Dala.ML.Burn,
           Dala.ML.Burn.Training,
-          Dala.ML.Burn.Serving
+          Dala.ML.Burn.Serving,
+          Dala.ML.Dataset,
+          Dala.ML.Training,
+          Dala.ML.Vision,
+          Dala.ML.Text,
+          Dala.ML.Text.Vocabulary,
+          Dala.ML.Unstructured,
+          Dala.ML.Unstructured.Encoder
         ],
         Internals: [Dala.Dist, Dala.NativeLogger, Dala.List]
       ],
@@ -194,6 +206,7 @@ defmodule Dala.MixProject do
       files: ~w(
         lib native priv
         android ios assets
+        guides
         mix.exs mix.lock
         README.md LICENSE
       )
@@ -219,18 +232,18 @@ defmodule Dala.MixProject do
       # ML dependencies — optional. Core UI/runtime works without them.
       # Apps that use Dala.ML / Dala.Gpu.Compute should add these to their
       # own mix.exs. All calls into these libraries are runtime-guarded.
-      {:nx, "~> 0.12", optional: true},
-      {:emlx, "~> 0.3", optional: true},
-      {:polaris, "~> 0.1", optional: true},
-      {:scholar, "~> 0.4", optional: true},
-      {:nx_signal, "~> 0.3", optional: true},
-      {:axon, "~> 0.8", optional: true},
+      {:nx, "~> 1.1", optional: true},
+      {:emlx, "~> 0.6", optional: true},
+      {:polaris, "~> 0.2", optional: true},
+      {:scholar, "~> 0.5", optional: true},
+      {:nx_signal, "~> 0.4", optional: true},
+      {:axon, "~> 0.9", optional: true},
 
       # GPU compute runtime (CubeCL via Rust NIFs) — optional
-      {:ex_cubecl, "~> 0.8", optional: true},
+      {:ex_cubecl, "~> 0.9", optional: true},
 
       # Burn deep learning framework (Nx backend via Rust NIF) — optional
-      {:ex_burn, "~> 0.6", optional: true}
+      {:ex_burn, "~> 0.7", optional: true}
     ]
   end
 end

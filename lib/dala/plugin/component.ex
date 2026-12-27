@@ -62,6 +62,11 @@ defmodule Dala.Plugin.Component do
   """
   @spec add_prop(t(), Plugin.prop_name(), Plugin.prop_type(), keyword()) :: t()
   def add_prop(component, name, type, opts \\ []) do
+    if Enum.any?(component.props, &(&1.name == name)) do
+      raise ArgumentError,
+            "duplicate prop #{inspect(name)} on component #{inspect(component.name)}"
+    end
+
     prop = %{
       name: name,
       type: type,
@@ -82,6 +87,11 @@ defmodule Dala.Plugin.Component do
   """
   @spec add_event(t(), Plugin.event_name(), keyword()) :: t()
   def add_event(component, name, opts \\ []) do
+    if Enum.any?(component.events, &(&1.name == name)) do
+      raise ArgumentError,
+            "duplicate event #{inspect(name)} on component #{inspect(component.name)}"
+    end
+
     event = %{
       name: name,
       payload: Keyword.get(opts, :payload, %{}),

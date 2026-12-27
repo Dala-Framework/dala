@@ -7,6 +7,92 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-27
+
+### Breaking
+
+- **UI binary protocol v4** — canonical schema in `priv/protocol/v4.json` with
+  generated constants (`mix dala.protocol.gen`) for Elixir, Rust, Objective-C,
+  and Java. Header is now `[magic][u16 version=4][u16 flags][u8 msg_type][u8 reserved][u32 count]`;
+  node records include `layout_hash`; properties use self-delimiting
+  `[u8 tag][u16 len][payload]` TLV entries; patch frames carry an exact opcode
+  count with no frame markers; `PATCH_NODE` uses a 64-bit field mask; v3
+  payloads are rejected with an unsupported-version error.
+- **Native rebuild required** — runtime and native bridges must be rebuilt
+  together (`mix dala.deploy --native`) because the wire format and native
+  decode entry points changed.
+
+### Added
+
+- `Dala.Storage` facade (`resolve_dir/1`, `dir/1`, `resolve_path/2`) with safe `{location, relative_path}` handling and documented location errors.
+- `Dala.Setup` feature requirement model (`requirements/1`, `check/2`, `apply/2`) covering Bluetooth, WiFi, and storage platform requirements, with structured per-requirement results.
+- `Dala.Storage.Blob.release/1` for explicit native blob handle release.
+- Shared golden vectors in `priv/protocol/vectors/` with Elixir, Rust,
+  Objective-C, and host-JVM Java harnesses
+  (`ios/tests/run_protocol_harness.sh`, `android/tests/run_protocol_harness.sh`).
+- `Dala.Ui.Renderer.Decoder` v4 reference decoder and canonical
+  `Dala.Protocol.Hash` (FNV-1a layout hashes, matching Rust/native).
+- iOS pure-Foundation `DalaBinaryProtocol` v4 decoder/applier, `DalaNode`
+  conversion, and `DalaViewModel.applyPatches` returning success/failure.
+- Android `DalaBinaryProtocol.java` v4 decoder wired into
+  `DalaBridge.setRootFromBinary` (returns boolean); `applyPatches` reports
+  not-supported so the renderer uses its full-tree fallback.
+- NIF bridge contract tests (`test/dala/nif_bridge_contract_test.exs`) and
+  full declaration/export parity (126 NIFs).
+
+### Changed
+
+- Storage location resolution falls back to a deterministic writable host directory when native storage is unavailable; missing native capabilities return structured errors instead of crashing.
+- Async storage APIs (`Dala.Storage.Files.pick/2`, `Dala.Storage.Apple.save_to_photo_library/2`, `Dala.Storage.Android.save_to_media_store/3`) deliver documented result/error messages to the calling process.
+- Setup automation targets the current project (or an explicit root), packages setup assets under `priv/setup/` (with `scripts/` wrappers), and applies platform config changes idempotently without runtime `Mix.shell/0`.
+- `mix dala.setup_bluetooth_wifi` / `mix dala.bt_setup` delegate to the shared setup implementation while preserving existing switches.
+- Plugin metadata is normalized across DSL styles with canonical module identity/name aliases, default protocol version aligned to runtime, and duplicate component/prop/event rejection.
+- Plugin registry/lifecycle hardened for deterministic indexing, atomic conflict handling, structured transition/dependency errors, and behaviour-based auto-registration with configurable filtering.
+- Render dispatch is full-tree-first: initial render sends a full tree, later
+  renders send patches, and `:not_supported`/patch failures fall back to a
+  full-tree render.
+- Rust protocol NIFs (`set_root_binary`, `apply_patches`) are DirtyCpu,
+  bounds-checked, transactional, release the retained-tree lock before native
+  calls, and return `{:error, reason}` for malformed/native failures.
+- Restored missing NIF wrappers into domain modules (`native/dala_nif/src/nifs/`),
+  including device, media, connectivity, UI/test harness, settings, blobs,
+  texture/video, and platform APIs; fixed `wakelock_enabled?` export name.
+- CoreML/ONNX calls route through `Dala.Native` -> `Dala.Platform.Native` NIFs
+  with documented host fallbacks; ONNX placeholder availability reports false
+  on host.
+
+### Fixed
+
+- Full-tree decoder now retains every node recursively; `layout_hash`, TLV
+  properties, all 58 kinds, and all 29 canonical property tags decode
+  consistently across languages.
+- `encode_tree_with_taps` recursive node count and multi-branch tap handle
+  accumulation; `Diff` field masks cover extended tags and fall back to
+  `update_props` for untagged/removed props.
+- Removed unsafe `GLOBAL_ENV`/`transmute` callback cache in favor of Rustler
+  `OwnedEnv` callback delivery; removed committed `.bak`/`.orig`/`.rej`
+  patch artifacts.
+- Blob operations handle invalid/released/out-of-range references safely without crashing or reusing freed handles.
+- Plugin manifest/protocol decoding validates untrusted input without creating atoms from unknown strings and returns structured bounds/format errors.
+- Plugin native-view component events dispatch to `handle_event/3` with persisted runtime state; failed handlers are logged without killing the component.
+
+## [0.11.0] - 2026-12-27
+
+### Added
+
+- `Dala.Gpu.Compute.runtime_info/0` and `select_runtime/1` pass-throughs for ExCubecl 0.9 runtime/backend selection.
+- Test coverage for previously untested modules/wrappers: `Dala.Node`, `Dala.Event` facade, `Dala.Gpu.Compute`/`Buffer`/`Kernel`/`Pipeline`, `Dala.ML.Gpu.Inference`, `Dala.Media.Gpu.Processor`, and `Dala.ML.Burn*` wrappers, plus edge-case expansions in diff/renderer/socket/theme tests.
+
+### Changed
+
+- Bumped optional ML/GPU dependency targets: `nx ~> 1.1`, `emlx ~> 0.6`, `polaris ~> 0.2`, `scholar ~> 0.5`, `nx_signal ~> 0.4`, `axon ~> 0.9`, `ex_cubecl ~> 0.9`, `ex_burn ~> 0.7`.
+- Adapted GPU compute wrappers to ExCubecl 0.9 API contracts (pipeline params passed as maps; buffer binary upload path).
+
+### Fixed
+
+- ExCubecl 0.9 pipeline compatibility: pass kernel params as maps in `Dala.Gpu.Compute.Pipeline` and `Dala.ML.Gpu.Inference` (removed binary term encoding).
+- `Dala.ML.Gpu.Inference.load_model/1`: avoid pre-building placeholder pipeline stages with invalid buffer refs (ExCubecl 0.9 NIF resource contract); pipeline stages are bound at predict time.
+
 ## [0.10.1] - 2026-12-27
 
 ### Added

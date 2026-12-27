@@ -168,6 +168,25 @@ def handle_info({:dala_device, :thermal_state_changed, :serious}, socket), do: .
 def handle_info({:dala_device, :battery_level_changed, pct}, socket), do: ...
 ```
 
+### Canonical envelope opt-in for device and platform messages
+
+By default screens keep receiving legacy tuples (`{:camera, :photo, ...}`,
+`{:permission, ...}`, `{:dala_device, ...}`, `{:webview, ...}`, etc.). Opt in
+to canonical `%Dala.Message{}` envelopes per screen with
+`use Dala.Screen, message_delivery: :envelope`; the framework then delivers
+only `{:dala_message, %Dala.Message{}}` instead of the legacy tuple:
+
+```elixir
+use Dala.Screen, message_delivery: :envelope
+
+def handle_info({:dala_message, %Dala.Message{channel: {:platform, :camera}} = msg}, socket) do
+  {:noreply, Dala.Socket.assign(socket, :photo, msg.payload)}
+end
+```
+
+See [`message_bus.md`](message_bus.md) for channel/event normalization and
+compatibility rules.
+
 See [`event_model.md`](event_model.md) for the full event vocabulary.
 
 ## When to use Tier 1 vs Tier 2 vs Tier 3 (scroll)
@@ -496,4 +515,4 @@ receive" it's a footgun.
 
 - [`event_model.md`](event_model.md) — design contract, address shape, ID rules
 - [`event_audit.md`](event_audit.md) — current native emitters, migration plan
-- [`PLAN.md`](../PLAN.md) — roadmap; what's done, what's coming
+- `PLAN.md` — roadmap; what's done, what's coming

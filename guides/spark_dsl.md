@@ -560,7 +560,7 @@ def handle_event(:back, _p, socket),
 
 ```elixir
 pubsub do
-  subscribe "chat:room:123", on_message: :handle_chat
+  subscribe "chat:room:123", on_message: :handle_chat, pubsub: MyApp.PubSub
 end
 
 def handle_chat({:message, text}, socket) do
@@ -569,7 +569,30 @@ def handle_chat({:message, text}, socket) do
 end
 ```
 
-Subscriptions attach on mount and detach on terminate.
+Subscriptions attach on mount and detach on terminate, and only declared topics
+are routed to their handler (unrelated messages are not forwarded).
+
+Options:
+
+- `:pubsub` — PubSub instance name (defaults to `Dala.PubSub`)
+- `:delivery` — `:raw` (default; handler receives the legacy raw message shape
+  from `Dala.PubSub.broadcast/3`) or `:envelope` (handler receives
+  `%Dala.Message{}` from `Dala.PubSub.publish/4-5`)
+
+```elixir
+pubsub do
+  subscribe {:chat, "room:123"},
+    on_message: :handle_chat,
+    pubsub: MyApp.PubSub,
+    delivery: :envelope
+end
+
+def handle_chat(%Dala.Message{event: :message, payload: text}, socket) do
+  {:noreply, Dala.Socket.assign(socket, :last_message, text)}
+end
+```
+
+See `guides/message_bus.md` for the canonical envelope contract.
 
 ## Compile-time guarantees
 

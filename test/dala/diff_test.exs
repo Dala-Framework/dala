@@ -1,6 +1,7 @@
 defmodule Dala.DiffTest do
   use ExUnit.Case, async: true
   doctest Dala.Diff
+  alias Dala.Ui.Renderer.Decoder
 
   describe "diff/2" do
     test "returns empty list when trees are identical" do
@@ -263,6 +264,70 @@ defmodule Dala.DiffTest do
       assert mask == 0x0FFF
       assert map_size(changed) == 12
     end
+
+    test "patch_node mask covers extended canonical property tags" do
+      old_props = %{label: "Old", disabled: false}
+      new_props = %{label: "New", disabled: true}
+
+      {mask, changed} = Dala.Diff.compute_field_mask(old_props, new_props)
+      # label tag 18 -> bit 17 (0x20000), disabled tag 21 -> bit 20 (0x100000)
+      assert mask == 0x0012_0000
+      assert changed == new_props
+
+      old_patch_props = %{label: "Old", disabled: false, placeholder: "Pick"}
+      new_patch_props = %{label: "New", disabled: false, placeholder: "Pick"}
+
+      old_tree = %Dala.Node{
+        id: "root",
+        type: :dropdown_select,
+        props: old_patch_props,
+        children: []
+      }
+
+      new_tree = %Dala.Node{
+        id: "root",
+        type: :dropdown_select,
+        props: new_patch_props,
+        children: []
+      }
+
+      assert [{:patch_node, "root", mask, %{label: "New"}}] =
+               Dala.Diff.diff(old_tree, new_tree)
+
+      assert mask == 0x0002_0000
+    end
+
+    test "diff falls back to update_props when a changed prop has no canonical tag" do
+      old_tree = %Dala.Node{
+        id: "root",
+        type: :text,
+        props: %{text: "a", custom: "x"},
+        children: []
+      }
+
+      new_tree = %Dala.Node{
+        id: "root",
+        type: :text,
+        props: %{text: "a", custom: "y"},
+        children: []
+      }
+
+      assert [{:update_props, "root", %{text: "a", custom: "y"}}] =
+               Dala.Diff.diff(old_tree, new_tree)
+    end
+
+    test "diff falls back to update_props when a prop is removed" do
+      old_tree = %Dala.Node{
+        id: "root",
+        type: :text,
+        props: %{text: "a", label: "x"},
+        children: []
+      }
+
+      new_tree = %Dala.Node{id: "root", type: :text, props: %{text: "a"}, children: []}
+
+      assert [{:update_props, "root", %{text: "a"}}] = Dala.Diff.diff(old_tree, new_tree)
+    end
   end
 
   describe "Dala.Diff.compute_field_mask/2" do
@@ -454,46 +519,51 @@ defmodule Dala.DiffTest do
     end
   end
 
-  describe "binary protocol v3 encoder" do
-    test "encode_frame produces valid v3 header for remove patch" do
-      patches = [{:remove, "test_id"}]
-      binary = Dala.Renderer.encode_frame(patches)
+  describe "binary protocol v4 encoder" do
+    test "encode_frame produces valid v4 header for remove patch" do
+      binary = Dala.Renderer.encode_frame([{:remove, "test_id"}])
 
-      <<0xDA::8, 0xA1::8, version::little-16, patch_count::little-16, frame_begin::8,
-        _rest::binary>> = binary
+      <<0xDA::8, 0xA1::8, version::little-16, flags::little-16, msg_type::8, reserved::8,
+        op_count::little-32, opcode::8, _rest::binary>> = binary
 
-      assert version == 3
-      assert patch_count == 1
-      assert frame_begin == 0x00
+      assert version == 4
+      assert flags == 0
+      assert msg_type == 2
+      assert reserved == 0
+      assert op_count == 1
+      assert opcode == 0x02
     end
 
-    test "encode_frame produces valid v3 header for insert patch" do
+    test "encode_frame produces valid v4 header for insert patch" do
       node = %Dala.Node{id: "t1", type: :text, props: %{text: "Hello"}, children: []}
-      patches = [{:insert, "root", 0, node}]
-      binary = Dala.Renderer.encode_frame(patches)
+      binary = Dala.Renderer.encode_frame([{:insert, "root", 0, node}])
 
-      <<0xDA::8, 0xA1::8, version::little-16, patch_count::little-16, frame_begin::8,
-        _rest::binary>> = binary
+      <<0xDA::8, 0xA1::8, version::little-16, 0::little-16, 2::8, 0::8, op_count::little-32,
+        opcode::8, _rest::binary>> = binary
 
-      assert version == 3
-      assert patch_count == 1
-      assert frame_begin == 0x00
-      assert byte_size(binary) > 8
+      assert version == 4
+      assert op_count == 1
+      assert opcode == 0x01
+
+      {:ok, [op]} = Decoder.decode_frame(binary)
+      assert op.op == :create_node
+      assert op.node.id == Dala.Node.stable_id("t1")
+      assert op.node.props.text == "Hello"
     end
 
     test "encode_frame handles update_props patch" do
-      patches = [{:update_props, "b1", %{title: "Click"}}]
-      binary = Dala.Renderer.encode_frame(patches)
+      binary = Dala.Renderer.encode_frame([{:update_props, "b1", %{title: "Click"}}])
 
-      <<0xDA::8, 0xA1::8, version::little-16, patch_count::little-16, _frame_begin::8,
+      <<0xDA::8, 0xA1::8, 4::little-16, 0::little-16, 2::8, 0::8, 1::little-32, 0x03::8,
         _rest::binary>> = binary
 
-      assert version == 3
-      assert patch_count == 1
-      assert byte_size(binary) > 8
+      {:ok, [op]} = Decoder.decode_frame(binary)
+      assert op.op == :update
+      assert op.id == Dala.Node.stable_id("b1")
+      assert op.props.title == "Click"
     end
 
-    test "encode_frame handles multiple patches" do
+    test "encode_frame handles multiple patches with exact count" do
       patches = [
         {:remove, "old_id"},
         {:insert, "root", 0,
@@ -502,19 +572,18 @@ defmodule Dala.DiffTest do
 
       binary = Dala.Renderer.encode_frame(patches)
 
-      <<0xDA::8, 0xA1::8, version::little-16, patch_count::little-16, _frame_begin::8,
+      <<0xDA::8, 0xA1::8, 4::little-16, 0::little-16, 2::8, 0::8, op_count::little-32,
         _rest::binary>> = binary
 
-      assert version == 3
-      assert patch_count == 2
+      assert op_count == 2
+      {:ok, [remove_op, insert_op]} = Decoder.decode_frame(binary)
+      assert remove_op.op == :remove
+      assert insert_op.op == :create_node
     end
 
     test "encode_frame includes inline strings in insert" do
       node = %Dala.Node{id: "t1", type: :text, props: %{text: "Hello World"}, children: []}
-      patches = [{:insert, "root", 0, node}]
-      binary = Dala.Renderer.encode_frame(patches)
-
-      # The string "Hello World" should appear inline in the binary
+      binary = Dala.Renderer.encode_frame([{:insert, "root", 0, node}])
       assert binary =~ "Hello World"
     end
 
@@ -526,64 +595,57 @@ defmodule Dala.DiffTest do
         children: []
       }
 
-      patches = [{:insert, "root", 0, node}]
-      binary = Dala.Renderer.encode_frame(patches)
-
-      <<0xDA::8, 0xA1::8, _version::little-16, _count::little-16, _frame_begin::8, _rest::binary>> =
-        binary
-
-      # Should encode without error and contain the padding float
-      assert byte_size(binary) > 8
+      binary = Dala.Renderer.encode_frame([{:insert, "root", 0, node}])
+      {:ok, [op]} = Decoder.decode_frame(binary)
+      assert op.node.props.padding == 16.0
+      assert op.node.props.flex_direction == :row
     end
 
-    test "encode_frame ends with FRAME_END (0xFF)" do
-      patches = [{:remove, "test_id"}]
-      binary = Dala.Renderer.encode_frame(patches)
+    test "encode_frame has no frame markers" do
+      binary = Dala.Renderer.encode_frame([{:remove, "test_id"}])
 
-      # Last byte should be FRAME_END
-      assert :binary.last(binary) == 0xFF
+      # 12-byte v4 header, then the first opcode directly
+      <<_header::binary-size(12), first_opcode::8, _rest::binary>> = binary
+      assert first_opcode == 0x02
     end
 
-    test "encode_frame wraps patches between FRAME_BEGIN and FRAME_END" do
-      patches = [{:remove, "test_id"}]
-      binary = Dala.Renderer.encode_frame(patches)
+    test "encode_frame handles patch_node patch with u64 mask" do
+      binary = Dala.Renderer.encode_frame([{:patch_node, "root", 0x0001, %{text: "World"}}])
 
-      # After header (6 bytes), first byte should be FRAME_BEGIN (0x00)
-      <<_magic::binary-size(4), _count::little-16, frame_begin::8, _rest::binary>> = binary
-      assert frame_begin == 0x00
+      <<0xDA::8, 0xA1::8, 4::little-16, 0::little-16, 2::8, 0::8, 1::little-32, 0x04::8,
+        id::little-64, mask::little-64, _rest::binary>> = binary
 
-      # Last byte should be FRAME_END (0xFF)
-      assert :binary.last(binary) == 0xFF
+      assert id == Dala.Node.stable_id("root")
+      assert mask == 0x0001
+
+      {:ok, [op]} = Decoder.decode_frame(binary)
+      assert op.op == :patch_node
+      assert op.props.text == "World"
     end
 
-    test "encode_frame handles patch_node patch" do
-      patches = [{:patch_node, "root", 0x0001, %{text: "World"}}]
-      binary = Dala.Renderer.encode_frame(patches)
+    test "encode_frame encodes replace as a single replace_node opcode" do
+      node = %Dala.Node{id: "root", type: :button, props: %{text: "Go"}, children: []}
+      binary = Dala.Renderer.encode_frame([{:replace, "root", node}])
 
-      <<0xDA::8, 0xA1::8, version::little-16, patch_count::little-16, frame_begin::8,
+      <<0xDA::8, 0xA1::8, 4::little-16, 0::little-16, 2::8, 0::8, 1::little-32, 0x09::8,
         _rest::binary>> = binary
 
-      assert version == 3
-      assert patch_count == 1
-      assert frame_begin == 0x00
-      assert byte_size(binary) > 8
+      {:ok, [op]} = Decoder.decode_frame(binary)
+      assert op.op == :replace_node
+      assert op.node.kind == :button
     end
 
-    test "v3 header has correct magic bytes" do
-      patches = [{:remove, "x"}]
-      binary = Dala.Renderer.encode_frame(patches)
-
+    test "v4 header has correct magic bytes" do
+      binary = Dala.Renderer.encode_frame([{:remove, "x"}])
       <<magic0::8, magic1::8, _rest::binary>> = binary
       assert magic0 == 0xDA
       assert magic1 == 0xA1
     end
 
-    test "v3 header version field is 3" do
-      patches = [{:remove, "x"}]
-      binary = Dala.Renderer.encode_frame(patches)
-
+    test "v4 header version field is 4" do
+      binary = Dala.Renderer.encode_frame([{:remove, "x"}])
       <<0xDA::8, 0xA1::8, version::little-16, _rest::binary>> = binary
-      assert version == 3
+      assert version == 4
     end
   end
 
@@ -685,7 +747,7 @@ defmodule Dala.DiffTest do
     test "encodes PATCH_NODE command with id, field_mask, and changed props" do
       binary = Dala.Renderer.encode_patch_node("root", 0x0001, %{text: "World"})
       # PATCH_NODE opcode = 0x04
-      <<opcode::8, _id_hash::little-64, field_mask::little-16, _rest::binary>> = binary
+      <<opcode::8, _id_hash::little-64, field_mask::little-64, _rest::binary>> = binary
       assert opcode == 0x04
       assert field_mask == 0x0001
     end
@@ -693,7 +755,7 @@ defmodule Dala.DiffTest do
     test "encode_patch_node with multiple fields in mask" do
       # text (0x0001) + color (0x0004) = 0x0005
       binary = Dala.Renderer.encode_patch_node("root", 0x0005, %{text: "Hi", color: "red"})
-      <<opcode::8, _id_hash::little-64, field_mask::little-16, _rest::binary>> = binary
+      <<opcode::8, _id_hash::little-64, field_mask::little-64, _rest::binary>> = binary
       assert opcode == 0x04
       assert field_mask == 0x0005
     end
@@ -701,7 +763,7 @@ defmodule Dala.DiffTest do
     test "encode_patch_node with zero mask" do
       binary = Dala.Renderer.encode_patch_node("root", 0x0000, %{})
 
-      <<opcode::8, _id_hash::little-64, field_mask::little-16, _rest::binary>> = binary
+      <<opcode::8, _id_hash::little-64, field_mask::little-64, _rest::binary>> = binary
       assert opcode == 0x04
       assert field_mask == 0x0000
     end
@@ -730,22 +792,17 @@ defmodule Dala.DiffTest do
     end
   end
 
-  describe "frame batching (FRAME_BEGIN / FRAME_END)" do
-    test "single remove patch is wrapped in frame" do
-      patches = [{:remove, "x"}]
-      binary = Dala.Renderer.encode_frame(patches)
+  describe "v4 patch framing (exact op count, no markers)" do
+    test "single remove patch frame contains one opcode" do
+      binary = Dala.Renderer.encode_frame([{:remove, "x"}])
 
-      # After 4-byte magic+version + 2-byte count, we should see FRAME_BEGIN
-      <<_magic_and_version::binary-size(4), _count::little-16, frame_begin::8, _body::binary>> =
-        binary
-
-      assert frame_begin == 0x00
-
-      # Last byte should be FRAME_END
-      assert :binary.last(binary) == 0xFF
+      <<_header::binary-size(12), opcode::8, _body::binary>> = binary
+      assert opcode == 0x02
+      {:ok, ops} = Decoder.decode_frame(binary)
+      assert length(ops) == 1
     end
 
-    test "multiple patches are wrapped in single frame" do
+    test "multiple patches are decoded exactly once each" do
       patches = [
         {:remove, "old_id"},
         {:insert, "root", 0,
@@ -754,71 +811,64 @@ defmodule Dala.DiffTest do
 
       binary = Dala.Renderer.encode_frame(patches)
 
-      # Header: 4 bytes magic+version, 2 bytes count, then FRAME_BEGIN
-      <<_magic::binary-size(4), count::little-16, frame_begin::8, _rest::binary>> = binary
+      <<0xDA::8, 0xA1::8, 4::little-16, 0::little-16, 2::8, 0::8, count::little-32,
+        _rest::binary>> = binary
+
       assert count == 2
-      assert frame_begin == 0x00
-      assert :binary.last(binary) == 0xFF
+      {:ok, ops} = Decoder.decode_frame(binary)
+      assert Enum.map(ops, & &1.op) == [:remove, :create_node]
     end
 
-    test "empty patch list still produces valid frame" do
-      patches = []
-      binary = Dala.Renderer.encode_frame(patches)
+    test "empty patch list produces a valid empty v4 frame" do
+      binary = Dala.Renderer.encode_frame([])
 
-      <<0xDA::8, 0xA1::8, version::little-16, count::little-16, frame_begin::8, frame_end::8>> =
+      <<0xDA::8, 0xA1::8, version::little-16, 0::little-16, msg_type::8, 0::8, count::little-32>> =
         binary
 
-      assert version == 3
+      assert version == 4
+      assert msg_type == 2
       assert count == 0
-      assert frame_begin == 0x00
-      assert frame_end == 0xFF
+      assert {:ok, []} = Decoder.decode_frame(binary)
     end
 
     test "patch_node patch is properly encoded in frame" do
-      patches = [{:patch_node, "root", 0x0005, %{text: "New", color: "red"}}]
-      binary = Dala.Renderer.encode_frame(patches)
+      binary = Dala.Renderer.encode_frame([{:patch_node, "root", 0x0001, %{text: "New"}}])
 
-      <<0xDA::8, 0xA1::8, version::little-16, count::little-16, frame_begin::8, _body::binary>> =
-        binary
+      <<0xDA::8, 0xA1::8, 4::little-16, 0::little-16, 2::8, 0::8, count::little-32, 0x04::8,
+        _rest::binary>> = binary
 
-      assert version == 3
       assert count == 1
-      assert frame_begin == 0x00
-      assert :binary.last(binary) == 0xFF
+      {:ok, [op]} = Decoder.decode_frame(binary)
+      assert op.op == :patch_node
+      assert op.props.text == "New"
     end
 
-    test "insert patch includes CREATE_NODE opcode (0x01)" do
+    test "insert patch starts with CREATE_NODE opcode (0x01)" do
       node = %Dala.Node{id: "t1", type: :text, props: %{text: "Hello"}, children: []}
-      patches = [{:insert, "root", 0, node}]
-      binary = Dala.Renderer.encode_frame(patches)
+      binary = Dala.Renderer.encode_frame([{:insert, "root", 0, node}])
 
-      # Skip header: 4 bytes magic+version, 2 bytes count, 1 byte FRAME_BEGIN
-      <<_header::binary-size(7), create_opcode::8, _rest::binary>> = binary
+      <<_header::binary-size(12), create_opcode::8, _rest::binary>> = binary
       assert create_opcode == 0x01
     end
 
-    test "remove patch includes REMOVE opcode (0x02)" do
-      patches = [{:remove, "test_id"}]
-      binary = Dala.Renderer.encode_frame(patches)
+    test "remove patch starts with REMOVE opcode (0x02)" do
+      binary = Dala.Renderer.encode_frame([{:remove, "test_id"}])
 
-      # Skip header: 4 bytes magic+version, 2 bytes count, 1 byte FRAME_BEGIN
-      <<_header::binary-size(7), remove_opcode::8, _rest::binary>> = binary
+      <<_header::binary-size(12), remove_opcode::8, _rest::binary>> = binary
       assert remove_opcode == 0x02
     end
 
-    test "update_props patch includes UPDATE opcode (0x03)" do
-      patches = [{:update_props, "root", %{text: "Updated"}}]
-      binary = Dala.Renderer.encode_frame(patches)
+    test "update_props patch starts with UPDATE opcode (0x03)" do
+      binary = Dala.Renderer.encode_frame([{:update_props, "root", %{text: "Updated"}}])
 
-      <<_header::binary-size(7), update_opcode::8, _rest::binary>> = binary
+      <<_header::binary-size(12), update_opcode::8, _rest::binary>> = binary
       assert update_opcode == 0x03
     end
 
-    test "patch_node patch includes PATCH_NODE opcode (0x04)" do
-      patches = [{:patch_node, "root", 0x0001, %{text: "New"}}]
-      binary = Dala.Renderer.encode_frame(patches)
+    test "patch_node patch starts with PATCH_NODE opcode (0x04)" do
+      binary = Dala.Renderer.encode_frame([{:patch_node, "root", 0x0001, %{text: "New"}}])
 
-      <<_header::binary-size(7), patch_opcode::8, _rest::binary>> = binary
+      <<_header::binary-size(12), patch_opcode::8, _rest::binary>> = binary
       assert patch_opcode == 0x04
     end
   end
@@ -1001,6 +1051,42 @@ defmodule Dala.DiffTest do
       {mask, changed} = Dala.Diff.compute_field_mask(old, new)
       assert mask == 0
       assert map_size(changed) == 1
+    end
+  end
+
+  describe "edge cases" do
+    test "identical trees produce no patches" do
+      tree = %Dala.Node{
+        id: "root",
+        type: :column,
+        props: %{gap: 8},
+        children: [%Dala.Node{id: "c1", type: :text, props: %{text: "hi"}, children: []}]
+      }
+
+      assert Dala.Diff.diff(tree, tree) == []
+    end
+
+    test "root type change emits replace patch" do
+      old = %Dala.Node{id: "root", type: :text, props: %{text: "a"}, children: []}
+      new = %Dala.Node{id: "root", type: :button, props: %{title: "a"}, children: []}
+
+      assert [{:replace, "root", %Dala.Node{type: :button}}] = Dala.Diff.diff(old, new)
+    end
+
+    test "removed nested children are reported" do
+      old = %Dala.Node{
+        id: "root",
+        type: :column,
+        props: %{},
+        children: [
+          %Dala.Node{id: "a", type: :text, props: %{text: "a"}, children: []},
+          %Dala.Node{id: "b", type: :text, props: %{text: "b"}, children: []}
+        ]
+      }
+
+      new = %Dala.Node{id: "root", type: :column, props: %{}, children: [hd(old.children)]}
+      patches = Dala.Diff.diff(old, new)
+      assert Enum.any?(patches, fn p -> match?({:remove, "b"}, p) end)
     end
   end
 end
