@@ -62,6 +62,11 @@ typedef NS_ENUM(NSInteger, DalaNodeType) {
     DalaNodeTypeActivityIndicator,
     DalaNodeTypeRefreshControl,
     DalaNodeTypeStatusBar,
+    DalaNodeTypeDropdownSelect,
+    DalaNodeTypeLink,
+    DalaNodeTypePager,
+    DalaNodeTypeRichText,
+    DalaNodeTypeSwipeActions,
 };
 
 NS_ASSUME_NONNULL_BEGIN

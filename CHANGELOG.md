@@ -5,6 +5,28 @@ All notable changes to Dala are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **UI component catalog (Elixir-side)** — new components `dropdown_select`,
+  `link`, `pager`, `rich_text`, `swipe_actions` added to `Dala.Ui.Component`
+  registry, widget constructors (`Dala.Ui.Widgets.*`), and Spark DSL surface
+  (auto-derived from registry), with docs/examples.
+- **Tests** for new component contracts and renderer encoder kind mapping.
+
+### Changed
+
+- `Dala.Ui.Renderer.Encoder` uses a stable explicit component-kind order
+  (preserves legacy indices, appends new components) and falls back to
+  deterministic registry-derived kinds for unknown components.
+
+### Notes
+
+- Native iOS/Android renderer implementation + platform smoke verification for
+  the new components was deferred by explicit scope confirmation; unverified iOS
+  scaffolding patches were prepared (`ios/DalaNode.{h,m}`, `ios/DalaRootView.swift`).
+
 ## [0.10.0]
 
 ### Added

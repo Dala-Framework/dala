@@ -150,6 +150,12 @@ defmodule Dala.Ui.Widgets do
   @spec button(keyword() | map()) :: map()
   defdelegate button(props \\ []), to: Dala.Ui.Widgets.Content
 
+  @spec link(keyword() | map()) :: map()
+  defdelegate link(props \\ []), to: Dala.Ui.Widgets.Content
+
+  @spec rich_text(keyword() | map()) :: map()
+  defdelegate rich_text(props \\ []), to: Dala.Ui.Widgets.Content
+
   @doc """
   Returns an `:icon` leaf node. Displays a platform-native icon.
 
@@ -619,6 +625,12 @@ defmodule Dala.Ui.Widgets do
   @spec list(keyword() | map()) :: map()
   defdelegate list(props \\ []), to: Dala.Ui.Widgets.Containers
 
+  @spec pager(keyword() | map(), list()) :: map()
+  defdelegate pager(props, children \\ []), to: Dala.Ui.Widgets.Containers
+
+  @spec swipe_actions(keyword() | map(), list()) :: map()
+  defdelegate swipe_actions(props, children \\ []), to: Dala.Ui.Widgets.Containers
+
   @doc """
   Returns a `:webview` component node. Renders a native web view inline.
 
@@ -1053,6 +1065,9 @@ defmodule Dala.Ui.Widgets do
   """
   @spec search_bar(keyword() | map()) :: map()
   defdelegate search_bar(props \\ []), to: Dala.Ui.Widgets.Inputs
+
+  @spec dropdown_select(keyword() | map()) :: map()
+  defdelegate dropdown_select(props \\ []), to: Dala.Ui.Widgets.Inputs
 
   @doc """
   Returns a `:carousel` leaf node. A horizontally scrolling carousel of items.

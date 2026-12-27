@@ -240,4 +240,55 @@ defmodule Dala.Ui.Widgets.Containers do
       children: []
     }
   end
+
+  @spec pager(keyword() | map(), list()) :: map()
+  def pager(props, children \\ [])
+  def pager(props, children) when is_list(props), do: pager(Map.new(props), children)
+
+  def pager(%{} = props, children) when is_list(children) do
+    %{
+      type: :pager,
+      props:
+        Map.take(props, [
+          :index,
+          :selected_page,
+          :on_change,
+          :show_indicator,
+          :accessibility_id,
+          :accessibility_label,
+          :accessibility_hint,
+          :accessibility_role,
+          :accessibility_value,
+          :accessibility_hidden
+        ]),
+      children: children
+    }
+  end
+
+  @spec swipe_actions(keyword() | map(), list()) :: map()
+  def swipe_actions(props, children \\ [])
+
+  def swipe_actions(props, children) when is_list(props),
+    do: swipe_actions(Map.new(props), children)
+
+  def swipe_actions(%{} = props, children) when is_list(children) do
+    %{
+      type: :swipe_actions,
+      props:
+        Map.take(props, [
+          :leading_actions,
+          :trailing_actions,
+          :on_action,
+          :on_dismiss,
+          :disabled,
+          :accessibility_id,
+          :accessibility_label,
+          :accessibility_hint,
+          :accessibility_role,
+          :accessibility_value,
+          :accessibility_hidden
+        ]),
+      children: children
+    }
+  end
 end

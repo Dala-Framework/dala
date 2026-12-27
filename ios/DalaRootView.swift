@@ -877,6 +877,64 @@ struct DalaNodeView: View, Equatable {
                 }
                 .ifLet(node.accessibilityId) { view, id in view.accessibilityIdentifier(id) }
 
+            case .link:
+                Button(action: {
+                    if let tap = node.onTap { tap() }
+                    else if let urlStr = node.webViewUrl, let url = URL(string: urlStr) {
+                        UIApplication.shared.open(url)
+                    }
+                }) {
+                    Text(node.text ?? node.webViewUrl ?? "")
+                        .font(.system(size: node.textSize > 0 ? node.textSize : 16))
+                        .foregroundColor(node.textColor.map { Color($0) } ?? Color.accentColor)
+                        .underline()
+                }
+                .buttonStyle(.plain)
+                .ifLet(node.accessibilityId) { view, id in view.accessibilityIdentifier(id) }
+
+            case .richText:
+                Text(node.text ?? "")
+                    .font(.system(size: node.textSize > 0 ? node.textSize : 16))
+                    .foregroundColor(node.textColor.map { Color($0) } ?? Color.primary)
+                    .frame(maxWidth: node.fillWidth ? .infinity : nil, alignment: node.swiftUIAlignment)
+                    .padding(node.paddingEdgeInsets)
+                    .ifLet(node.accessibilityId) { view, id in view.accessibilityIdentifier(id) }
+
+            case .dropdownSelect:
+                Picker(node.placeholder ?? node.text ?? "", selection: Binding(
+                    get: { node.text ?? "" },
+                    set: { newValue in node.onChangeStr?(newValue) }
+                )) {
+                    ForEach(Array((node.tabs ?? []).enumerated()), id: \.offset) { _, item in
+                        let value = (item["value"] as? String) ?? (item["label"] as? String) ?? ""
+                        let label = (item["label"] as? String) ?? value
+                        Text(label).tag(value)
+                    }
+                }
+                .pickerStyle(.menu)
+                .disabled(node.disabled)
+                .ifLet(node.accessibilityId) { view, id in view.accessibilityIdentifier(id) }
+
+            case .pager:
+                TabView(selection: Binding(
+                    get: { Int(node.progressValue) },
+                    set: { newValue in node.onChangeFloat?(Double(newValue)) }
+                )) {
+                    ForEach(Array(node.childNodes.enumerated()), id: \.offset) { index, child in
+                        DalaNodeView(node: child).tag(index)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: node.showUrl ? .always : .never))
+                .ifLet(node.accessibilityId) { view, id in view.accessibilityIdentifier(id) }
+
+            case .swipeActions:
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(node.childNodes) { child in
+                        DalaNodeView(node: child)
+                    }
+                }
+                .ifLet(node.accessibilityId) { view, id in view.accessibilityIdentifier(id) }
+
             case .statusBar:
                 // Status bar styling is handled at the UIApplication level.
                 // This node is a no-op in SwiftUI — children render normally.

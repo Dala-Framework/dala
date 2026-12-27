@@ -35,4 +35,57 @@ defmodule Dala.Ui.Widgets.Content do
 
     %{type: :button, props: Map.take(props, allowed), children: []}
   end
+
+  @spec link(keyword() | map()) :: map()
+  def link(props \\ [])
+  def link(props) when is_list(props), do: link(Map.new(props))
+
+  def link(%{} = props) do
+    %{
+      type: :link,
+      props:
+        Map.take(props, [
+          :text,
+          :url,
+          :on_tap,
+          :disabled,
+          :text_color,
+          :text_size,
+          :underline,
+          :accessibility_id,
+          :accessibility_label,
+          :accessibility_hint,
+          :accessibility_role,
+          :accessibility_value,
+          :accessibility_hidden
+        ]),
+      children: []
+    }
+  end
+
+  @spec rich_text(keyword() | map()) :: map()
+  def rich_text(props \\ [])
+  def rich_text(props) when is_list(props), do: rich_text(Map.new(props))
+
+  def rich_text(%{} = props) do
+    %{
+      type: :rich_text,
+      props:
+        Map.take(props, [
+          :text,
+          :spans,
+          :text_color,
+          :text_size,
+          :text_align,
+          :line_height,
+          :accessibility_id,
+          :accessibility_label,
+          :accessibility_hint,
+          :accessibility_role,
+          :accessibility_value,
+          :accessibility_hidden
+        ]),
+      children: []
+    }
+  end
 end

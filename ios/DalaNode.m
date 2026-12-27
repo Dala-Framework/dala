@@ -136,6 +136,11 @@
             @"activity_indicator": @(DalaNodeTypeActivityIndicator),
             @"refresh_control": @(DalaNodeTypeRefreshControl),
             @"status_bar":    @(DalaNodeTypeStatusBar),
+            @"dropdown_select": @(DalaNodeTypeDropdownSelect),
+            @"link":          @(DalaNodeTypeLink),
+            @"pager":         @(DalaNodeTypePager),
+            @"rich_text":     @(DalaNodeTypeRichText),
+            @"swipe_actions": @(DalaNodeTypeSwipeActions),
         };
     });
     NSNumber *typeNum = map[str];
@@ -474,6 +479,11 @@ return typeNum ? (DalaNodeType)typeNum.integerValue : DalaNodeTypeColumn;
         case 43: return DalaNodeTypeActivityIndicator;
         case 44: return DalaNodeTypeRefreshControl;
         case 45: return DalaNodeTypeStatusBar;
+        case 46: return DalaNodeTypeDropdownSelect;
+        case 47: return DalaNodeTypeLink;
+        case 48: return DalaNodeTypePager;
+        case 49: return DalaNodeTypeRichText;
+        case 50: return DalaNodeTypeSwipeActions;
         default: return DalaNodeTypeColumn;
     }
 }

@@ -1,8 +1,6 @@
 defmodule Dala.Ui.Renderer.Encoder do
   @moduledoc false
 
-  alias Dala.Ui.Component
-
   @protocol_version 3
   @magic_byte_0 0xDA
   @magic_byte_1 0xA1
@@ -18,11 +16,83 @@ defmodule Dala.Ui.Renderer.Encoder do
   @op_event 0x08
   @op_frame_end 0xFF
 
-  @component_kinds Component.all()
-                   |> Enum.map(fn {_name, comp} -> comp end)
-                   |> Enum.with_index()
-                   |> Enum.map(fn {comp, idx} -> {comp.name, idx} end)
-                   |> Map.new()
+  # Stable kind order. Original components are in the pre-0.8 alphabetical order
+  # to preserve binary protocol indices; new components are appended.
+  # Stable kind order. Original components are in the pre-0.8 alphabetical order
+  # to preserve binary protocol indices; new components are appended.
+  @component_kind_order [
+    :activity_indicator,
+    :app_bar,
+    :avatar,
+    :badge,
+    :bottom_sheet,
+    :box,
+    :button,
+    :camera_preview,
+    :card,
+    :carousel,
+    :checkbox,
+    :chip,
+    :column,
+    :date_picker,
+    :divider,
+    :empty_state,
+    :fab,
+    :grid,
+    :icon,
+    :icon_button,
+    :image,
+    :list,
+    :list_item,
+    :menu,
+    :modal,
+    :native_view,
+    :nav_bar,
+    :nav_drawer,
+    :nav_rail,
+    :pressable,
+    :progress_bar,
+    :radio,
+    :refresh_control,
+    :row,
+    :safe_area,
+    :scroll,
+    :search_bar,
+    :segmented_button,
+    :skeleton,
+    :slider,
+    :snackbar,
+    :spacer,
+    :status_bar,
+    :stepper,
+    :switch,
+    :tab_bar,
+    :text,
+    :text_field,
+    :time_picker,
+    :toggle,
+    :tooltip,
+    :video,
+    :webview,
+    :dropdown_select,
+    :link,
+    :pager,
+    :rich_text,
+    :swipe_actions
+  ]
+
+  @component_kinds (
+                     known = @component_kind_order
+                     known_set = MapSet.new(known)
+
+                     extras =
+                       Dala.Ui.Component.all()
+                       |> Enum.map(fn {name, _} -> name end)
+                       |> Enum.reject(&MapSet.member?(known_set, &1))
+                       |> Enum.sort()
+
+                     (known ++ extras) |> Enum.with_index() |> Map.new()
+                   )
 
   @spec encode_tree(Dala.Node.t()) :: binary()
   def encode_tree(%Dala.Node{} = node) do

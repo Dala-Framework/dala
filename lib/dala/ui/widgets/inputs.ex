@@ -225,4 +225,32 @@ defmodule Dala.Ui.Widgets.Inputs do
       children: []
     }
   end
+
+  @spec dropdown_select(keyword() | map()) :: map()
+  def dropdown_select(props \\ [])
+  def dropdown_select(props) when is_list(props), do: dropdown_select(Map.new(props))
+
+  def dropdown_select(%{} = props) do
+    %{
+      type: :dropdown_select,
+      props:
+        Map.take(props, [
+          :label,
+          :placeholder,
+          :options,
+          :value,
+          :on_change,
+          :disabled,
+          :text_color,
+          :background,
+          :accessibility_id,
+          :accessibility_label,
+          :accessibility_hint,
+          :accessibility_role,
+          :accessibility_value,
+          :accessibility_hidden
+        ]),
+      children: []
+    }
+  end
 end

@@ -1426,6 +1426,130 @@ end)
         examples: [
           ~s(tooltip text: "Helpful info", position: :top do\n  icon "help"\nend)
         ]
+      },
+      dropdown_select: %__MODULE__{
+        name: :dropdown_select,
+        type: :dropdown_select,
+        category: :leaf,
+        props: [
+          :label,
+          :placeholder,
+          :options,
+          :value,
+          :on_change,
+          :disabled,
+          :text_color,
+          :background,
+          :accessibility_id,
+          :accessibility_label,
+          :accessibility_hint,
+          :accessibility_role,
+          :accessibility_value,
+          :accessibility_hidden
+        ],
+        defaults: %{options: [], disabled: false},
+        doc: "Dropdown/select field for choosing one option from a list",
+        examples: [
+          ~s(dropdown_select label: "Country", options: [%{label: "VN", value: "vn"}], value: @country, on_change: :country_changed)
+        ]
+      },
+      link: %__MODULE__{
+        name: :link,
+        type: :link,
+        category: :leaf,
+        props: [
+          :text,
+          :url,
+          :on_tap,
+          :disabled,
+          :text_color,
+          :text_size,
+          :underline,
+          :accessibility_id,
+          :accessibility_label,
+          :accessibility_hint,
+          :accessibility_role,
+          :accessibility_value,
+          :accessibility_hidden
+        ],
+        defaults: %{underline: true, disabled: false},
+        doc: "Semantic tappable link (opens URL or emits tap event)",
+        examples: [
+          ~s(link text: "Open docs", url: "https://example.com"),
+          ~s(link text: "Terms", on_tap: :open_terms)
+        ]
+      },
+      pager: %__MODULE__{
+        name: :pager,
+        type: :pager,
+        category: :container,
+        props: [
+          :index,
+          :selected_page,
+          :on_change,
+          :show_indicator,
+          :accessibility_id,
+          :accessibility_label,
+          :accessibility_hint,
+          :accessibility_role,
+          :accessibility_value,
+          :accessibility_hidden
+        ],
+        defaults: %{index: 0, show_indicator: true},
+        doc: "Swipeable page container with page indicator",
+        children_key: :children,
+        examples: [
+          ~s(pager index: @page, on_change: :page_changed do\n  text "Page 1"\n  text "Page 2"\nend)
+        ]
+      },
+      rich_text: %__MODULE__{
+        name: :rich_text,
+        type: :rich_text,
+        category: :leaf,
+        props: [
+          :text,
+          :spans,
+          :text_color,
+          :text_size,
+          :text_align,
+          :line_height,
+          :accessibility_id,
+          :accessibility_label,
+          :accessibility_hint,
+          :accessibility_role,
+          :accessibility_value,
+          :accessibility_hidden
+        ],
+        defaults: %{text: ""},
+        doc: "Rich text with basic markdown-lite/spans support",
+        examples: [
+          ~s|rich_text text: "**Bold** and [link](https://example.com)"|,
+          ~s|rich_text spans: [%{text: "Hello ", bold: true}, %{text: "world"}]|
+        ]
+      },
+      swipe_actions: %__MODULE__{
+        name: :swipe_actions,
+        type: :swipe_actions,
+        category: :container,
+        props: [
+          :leading_actions,
+          :trailing_actions,
+          :on_action,
+          :on_dismiss,
+          :disabled,
+          :accessibility_id,
+          :accessibility_label,
+          :accessibility_hint,
+          :accessibility_role,
+          :accessibility_value,
+          :accessibility_hidden
+        ],
+        defaults: %{disabled: false},
+        doc: "Container that reveals swipe actions and supports dismiss behavior",
+        children_key: :children,
+        examples: [
+          ~s(swipe_actions trailing_actions: [%{id: "delete", label: "Delete"}], on_action: :swipe_action do\n  text "Item"\nend)
+        ]
       }
     }
   end
