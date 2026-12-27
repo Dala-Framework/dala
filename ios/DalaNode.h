@@ -228,6 +228,23 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic)                 BOOL       webViewShowUrl;
 @property (nonatomic, copy, nullable) NSString*  webViewTitle; // static title label; overrides show_url
 
+// Dropdown select
+@property (nonatomic, strong, nullable) NSArray*  dropdownOptions; // [{label,value}]
+@property (nonatomic, copy,   nullable) NSString* selectedValue;
+
+// Link
+@property (nonatomic) BOOL underline;
+
+// Pager
+@property (nonatomic) int  selectedPage;
+
+// Rich text
+@property (nonatomic, strong, nullable) NSArray* richTextSpans;
+
+// Swipe actions
+@property (nonatomic, strong, nullable) NSArray* leadingActions;
+@property (nonatomic, strong, nullable) NSArray* trailingActions;
+
 // NativeView — rendered by DalaNativeViewRegistry
 @property (nonatomic, copy, nullable) NSString*     nativeViewModule;  // registry key (e.g. "MyApp_ChartComponent")
 @property (nonatomic, copy, nullable) NSString*     nativeViewId;      // user-assigned id

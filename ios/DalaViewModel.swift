@@ -90,7 +90,7 @@ import SwiftUI
         let bytes = data.withUnsafeBytes { ptr -> [UInt8] in
             Array(ptr.bindMemory(to: UInt8.self))
         }
-        guard let node = DalaNode.fromBinary(bytes, length: bytes.count) else {
+        guard let node = DalaNode.fromBinary(bytes, length: UInt(bytes.count)) else {
             NSLog("[Dala] Failed to decode binary tree")
             return
         }

@@ -28,7 +28,9 @@
         _showIndicator   = YES;
         _keyboardTypeStr = @"default";
         _returnKeyStr    = @"done";
+        _underline       = YES;
         _contentModeStr  = @"fit";
+        _selectedPage    = 0;
         _fixedWidth      = 0.0;
         _fixedHeight     = 0.0;
         _fillWidth       = NO;
@@ -267,9 +269,31 @@ return typeNum ? (DalaNodeType)typeNum.integerValue : DalaNodeTypeColumn;
     // Progress / Slider value
     id value = props[@"value"];
     if ([value isKindOfClass:[NSNumber class]]) node.value = [value doubleValue];
+    if ([value isKindOfClass:[NSString class]]) node.selectedValue = value;
 
     id progress = props[@"progress"];
     if ([progress isKindOfClass:[NSNumber class]]) node.value = [progress doubleValue];
+
+    // Dropdown / Pager / Rich text / Swipe actions
+    id selectedValue = props[@"selected_value"];
+    if ([selectedValue isKindOfClass:[NSString class]]) node.selectedValue = selectedValue;
+
+    id options = props[@"options"];
+    if ([options isKindOfClass:[NSArray class]]) node.dropdownOptions = options;
+
+    id selectedPage = props[@"selected_page"];
+    if ([selectedPage isKindOfClass:[NSNumber class]]) node.selectedPage = [selectedPage intValue];
+    id index = props[@"index"];
+    if ([index isKindOfClass:[NSNumber class]]) node.selectedPage = [index intValue];
+
+    id spans = props[@"spans"];
+    if ([spans isKindOfClass:[NSArray class]]) node.richTextSpans = spans;
+
+    id leadingActions = props[@"leading_actions"];
+    if ([leadingActions isKindOfClass:[NSArray class]]) node.leadingActions = leadingActions;
+
+    id trailingActions = props[@"trailing_actions"];
+    if ([trailingActions isKindOfClass:[NSArray class]]) node.trailingActions = trailingActions;
 
     id minValue = props[@"min_value"];
     if ([minValue isKindOfClass:[NSNumber class]]) node.minValue = [minValue doubleValue];
@@ -340,9 +364,15 @@ return typeNum ? (DalaNodeType)typeNum.integerValue : DalaNodeTypeColumn;
     id facing = props[@"facing"];
     if ([facing isKindOfClass:[NSString class]]) node.cameraFacing = facing;
 
-    // WebView
+    // WebView / Link
     id webViewUrl = props[@"url"];
     if ([webViewUrl isKindOfClass:[NSString class]]) node.webViewUrl = webViewUrl;
+
+    id underline = props[@"underline"];
+    if ([underline isKindOfClass:[NSNumber class]]) node.underline = [underline boolValue];
+
+    id label = props[@"label"];
+    if ([label isKindOfClass:[NSString class]] && node.text == nil) node.text = label;
 
     id webViewAllow = props[@"allow"];
     if ([webViewAllow isKindOfClass:[NSString class]]) node.webViewAllow = webViewAllow;
@@ -381,7 +411,7 @@ return typeNum ? (DalaNodeType)typeNum.integerValue : DalaNodeTypeColumn;
     // Skip flags (u16) and node_count (u64)
     i += 2 + 8;
 
-    return [self decodeTreeNodeV3 bytes:bytes length:length index:&i];
+    return [self decodeTreeNodeV3:bytes length:length index:&i];
 }
 
 + (nullable instancetype)decodeTreeNodeV3:(const UInt8 *)bytes length:(NSUInteger)length index:(NSUInteger *)i {
@@ -397,9 +427,6 @@ return typeNum ? (DalaNodeType)typeNum.integerValue : DalaNodeTypeColumn;
     uint8_t typeByte = bytes[*i];
     *i += 1;
     node.nodeType = [self nodeTypeFromByte:typeByte];
-
-    // Layout hash (u64) - skip
-    *i += 8;
 
     // Props
     if (*i >= length) return nil;
@@ -432,58 +459,66 @@ return typeNum ? (DalaNodeType)typeNum.integerValue : DalaNodeTypeColumn;
 }
 
 + (DalaNodeType)nodeTypeFromByte:(uint8_t)byte {
+    // Must match Dala.Ui.Renderer.Encoder @component_kind_order indices.
     switch (byte) {
-        case 0:  return DalaNodeTypeColumn;
-        case 1:  return DalaNodeTypeRow;
-        case 2:  return DalaNodeTypeLabel;
-        case 3:  return DalaNodeTypeButton;
-        case 4:  return DalaNodeTypeImage;
-        case 5:  return DalaNodeTypeScroll;
-        case 6:  return DalaNodeTypeWebView;
-        case 7:  return DalaNodeTypeBox;
-        case 8:  return DalaNodeTypeDivider;
-        case 9:  return DalaNodeTypeSpacer;
-        case 10: return DalaNodeTypeProgress;
-        case 11: return DalaNodeTypeTextField;
-        case 12: return DalaNodeTypeToggle;
-        case 13: return DalaNodeTypeSlider;
-        case 14: return DalaNodeTypeLazyList;
-        case 15: return DalaNodeTypeTabBar;
-        case 16: return DalaNodeTypeVideo;
-        case 17: return DalaNodeTypeCameraPreview;
-        case 18: return DalaNodeTypeNativeView;
-        case 19: return DalaNodeTypeIcon;
-        case 20: return DalaNodeTypeModal;
-        case 21: return DalaNodeTypePressable;
-        case 22: return DalaNodeTypeSafeArea;
-        case 23: return DalaNodeTypeCard;
-        case 24: return DalaNodeTypeBadge;
-        case 25: return DalaNodeTypeChip;
-        case 26: return DalaNodeTypeSnackbar;
-        case 27: return DalaNodeTypeFab;
-        case 28: return DalaNodeTypeIconButton;
-        case 29: return DalaNodeTypeSegmentedButton;
-        case 30: return DalaNodeTypeAppBar;
-        case 31: return DalaNodeTypeNavBar;
-        case 32: return DalaNodeTypeNavDrawer;
-        case 33: return DalaNodeTypeNavRail;
-        case 34: return DalaNodeTypeMenu;
-        case 35: return DalaNodeTypeDatePicker;
-        case 36: return DalaNodeTypeTimePicker;
-        case 37: return DalaNodeTypeSearchBar;
-        case 38: return DalaNodeTypeCarousel;
-        case 39: return DalaNodeTypeBottomSheet;
-        case 40: return DalaNodeTypeTooltip;
-        case 41: return DalaNodeTypeCheckbox;
-        case 42: return DalaNodeTypeRadio;
-        case 43: return DalaNodeTypeActivityIndicator;
-        case 44: return DalaNodeTypeRefreshControl;
-        case 45: return DalaNodeTypeStatusBar;
-        case 46: return DalaNodeTypeDropdownSelect;
-        case 47: return DalaNodeTypeLink;
-        case 48: return DalaNodeTypePager;
-        case 49: return DalaNodeTypeRichText;
-        case 50: return DalaNodeTypeSwipeActions;
+        case 0:  return DalaNodeTypeActivityIndicator;
+        case 1:  return DalaNodeTypeAppBar;
+        case 2:  return DalaNodeTypeBox;          // avatar (no dedicated iOS node type yet)
+        case 3:  return DalaNodeTypeBadge;
+        case 4:  return DalaNodeTypeBottomSheet;
+        case 5:  return DalaNodeTypeBox;
+        case 6:  return DalaNodeTypeButton;
+        case 7:  return DalaNodeTypeCameraPreview;
+        case 8:  return DalaNodeTypeCard;
+        case 9:  return DalaNodeTypeCarousel;
+        case 10: return DalaNodeTypeCheckbox;
+        case 11: return DalaNodeTypeChip;
+        case 12: return DalaNodeTypeColumn;
+        case 13: return DalaNodeTypeDatePicker;
+        case 14: return DalaNodeTypeDivider;
+        case 15: return DalaNodeTypeBox;          // empty_state (no dedicated iOS node type yet)
+        case 16: return DalaNodeTypeFab;
+        case 17: return DalaNodeTypeBox;          // grid (no dedicated iOS node type yet)
+        case 18: return DalaNodeTypeIcon;
+        case 19: return DalaNodeTypeIconButton;
+        case 20: return DalaNodeTypeImage;
+        case 21: return DalaNodeTypeLazyList;
+        case 22: return DalaNodeTypeLazyList;     // list_item fallback
+        case 23: return DalaNodeTypeMenu;
+        case 24: return DalaNodeTypeModal;
+        case 25: return DalaNodeTypeNativeView;
+        case 26: return DalaNodeTypeNavBar;
+        case 27: return DalaNodeTypeNavDrawer;
+        case 28: return DalaNodeTypeNavRail;
+        case 29: return DalaNodeTypePressable;
+        case 30: return DalaNodeTypeProgress;
+        case 31: return DalaNodeTypeRadio;
+        case 32: return DalaNodeTypeRefreshControl;
+        case 33: return DalaNodeTypeRow;
+        case 34: return DalaNodeTypeSafeArea;
+        case 35: return DalaNodeTypeScroll;
+        case 36: return DalaNodeTypeSearchBar;
+        case 37: return DalaNodeTypeSegmentedButton;
+        case 38: return DalaNodeTypeBox;          // skeleton (no dedicated iOS node type yet)
+        case 39: return DalaNodeTypeSlider;
+        case 40: return DalaNodeTypeSnackbar;
+        case 41: return DalaNodeTypeSpacer;
+        case 42: return DalaNodeTypeStatusBar;
+        case 43: return DalaNodeTypeBox;          // stepper (no dedicated iOS node type yet)
+        case 44: return DalaNodeTypeToggle;       // switch
+        case 45: return DalaNodeTypeTabBar;
+        case 46: return DalaNodeTypeLabel;        // text
+        case 47: return DalaNodeTypeTextField;
+        case 48: return DalaNodeTypeTimePicker;
+        case 49: return DalaNodeTypeToggle;
+        case 50: return DalaNodeTypeTooltip;
+        case 51: return DalaNodeTypeVideo;
+        case 52: return DalaNodeTypeWebView;
+        case 53: return DalaNodeTypeDropdownSelect;
+        case 54: return DalaNodeTypeLink;
+        case 55: return DalaNodeTypePager;
+        case 56: return DalaNodeTypeRichText;
+        case 57: return DalaNodeTypeSwipeActions;
         default: return DalaNodeTypeColumn;
     }
 }
@@ -526,6 +561,15 @@ return typeNum ? (DalaNodeType)typeNum.integerValue : DalaNodeTypeColumn;
             NSString *hex = [[NSString alloc] initWithBytes:bytes + *i length:len encoding:NSUTF8StringEncoding];
             node.backgroundColor = [self colorFromHex:hex];
             *i += len;
+            break;
+        }
+        case 5: { // on_tap handle
+            if (*i + 8 > length) return;
+            uint64_t handle = 0;
+            memcpy(&handle, bytes + *i, 8);
+            *i += 8;
+            int h = (int)handle;
+            node.onTap = ^{ extern void dala_send_tap(int handle); dala_send_tap(h); };
             break;
         }
         case 6: { // width
@@ -590,6 +634,126 @@ return typeNum ? (DalaNodeType)typeNum.integerValue : DalaNodeTypeColumn;
             memcpy(&val, bytes + *i, 4);
             node.fixedSize = val;
             *i += 4;
+            break;
+        }
+        case 15: { // on_change handle
+            if (*i + 8 > length) return;
+            uint64_t handle = 0; memcpy(&handle, bytes + *i, 8); *i += 8;
+            int h = (int)handle;
+            node.onChangeStr = ^(NSString *v) {
+                extern void dala_send_change_str(int handle, const char *value);
+                dala_send_change_str(h, v.UTF8String ?: "");
+            };
+            node.onChangeFloat = ^(double v) {
+                extern void dala_send_change_float(int handle, double value);
+                dala_send_change_float(h, v);
+            };
+            break;
+        }
+        case 16: { // on_action handle (string action id)
+            if (*i + 8 > length) return;
+            uint64_t handle = 0; memcpy(&handle, bytes + *i, 8); *i += 8;
+            int h = (int)handle;
+            node.onChangeStr = ^(NSString *v) {
+                extern void dala_send_change_str(int handle, const char *value);
+                dala_send_change_str(h, v.UTF8String ?: "");
+            };
+            break;
+        }
+        case 17: { // on_dismiss handle
+            if (*i + 8 > length) return;
+            uint64_t handle = 0; memcpy(&handle, bytes + *i, 8); *i += 8;
+            int h = (int)handle;
+            node.onTap = ^{ extern void dala_send_tap(int handle); dala_send_tap(h); };
+            break;
+        }
+        case 18: { // label
+            if (*i + 2 > length) return;
+            uint16_t len = (uint16_t)(bytes[*i] | (bytes[*i+1] << 8)); *i += 2;
+            if (*i + len > length) return;
+            node.text = [[NSString alloc] initWithBytes:bytes + *i length:len encoding:NSUTF8StringEncoding];
+            *i += len; break;
+        }
+        case 19: { // url
+            if (*i + 2 > length) return;
+            uint16_t len = (uint16_t)(bytes[*i] | (bytes[*i+1] << 8)); *i += 2;
+            if (*i + len > length) return;
+            node.webViewUrl = [[NSString alloc] initWithBytes:bytes + *i length:len encoding:NSUTF8StringEncoding];
+            *i += len; break;
+        }
+        case 20: { // placeholder
+            if (*i + 2 > length) return;
+            uint16_t len = (uint16_t)(bytes[*i] | (bytes[*i+1] << 8)); *i += 2;
+            if (*i + len > length) return;
+            node.placeholder = [[NSString alloc] initWithBytes:bytes + *i length:len encoding:NSUTF8StringEncoding];
+            *i += len; break;
+        }
+        case 21: { // disabled
+            if (*i + 1 > length) return;
+            node.disabled = bytes[*i] != 0; *i += 1; break;
+        }
+        case 22: { // underline
+            if (*i + 1 > length) return;
+            node.underline = bytes[*i] != 0; *i += 1; break;
+        }
+        case 23: { // show_indicator
+            if (*i + 1 > length) return;
+            node.showIndicator = bytes[*i] != 0; *i += 1; break;
+        }
+        case 24: { // index / selected_page
+            if (*i + 4 > length) return;
+            int32_t val = 0; memcpy(&val, bytes + *i, 4);
+            node.selectedPage = (int)val; *i += 4; break;
+        }
+        case 25: { // value / selected_value
+            if (*i + 2 > length) return;
+            uint16_t len = (uint16_t)(bytes[*i] | (bytes[*i+1] << 8)); *i += 2;
+            if (*i + len > length) return;
+            node.selectedValue = [[NSString alloc] initWithBytes:bytes + *i length:len encoding:NSUTF8StringEncoding];
+            *i += len; break;
+        }
+        case 26: { // options (json)
+            if (*i + 2 > length) return;
+            uint16_t len = (uint16_t)(bytes[*i] | (bytes[*i+1] << 8)); *i += 2;
+            if (*i + len > length) return;
+            NSString *json = [[NSString alloc] initWithBytes:bytes + *i length:len encoding:NSUTF8StringEncoding];
+            *i += len;
+            NSData *d = [json dataUsingEncoding:NSUTF8StringEncoding];
+            id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+            if ([obj isKindOfClass:[NSArray class]]) node.dropdownOptions = obj;
+            break;
+        }
+        case 27: { // spans (json)
+            if (*i + 2 > length) return;
+            uint16_t len = (uint16_t)(bytes[*i] | (bytes[*i+1] << 8)); *i += 2;
+            if (*i + len > length) return;
+            NSString *json = [[NSString alloc] initWithBytes:bytes + *i length:len encoding:NSUTF8StringEncoding];
+            *i += len;
+            NSData *d = [json dataUsingEncoding:NSUTF8StringEncoding];
+            id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+            if ([obj isKindOfClass:[NSArray class]]) node.richTextSpans = obj;
+            break;
+        }
+        case 28: { // leading_actions (json)
+            if (*i + 2 > length) return;
+            uint16_t len = (uint16_t)(bytes[*i] | (bytes[*i+1] << 8)); *i += 2;
+            if (*i + len > length) return;
+            NSString *json = [[NSString alloc] initWithBytes:bytes + *i length:len encoding:NSUTF8StringEncoding];
+            *i += len;
+            NSData *d = [json dataUsingEncoding:NSUTF8StringEncoding];
+            id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+            if ([obj isKindOfClass:[NSArray class]]) node.leadingActions = obj;
+            break;
+        }
+        case 29: { // trailing_actions (json)
+            if (*i + 2 > length) return;
+            uint16_t len = (uint16_t)(bytes[*i] | (bytes[*i+1] << 8)); *i += 2;
+            if (*i + len > length) return;
+            NSString *json = [[NSString alloc] initWithBytes:bytes + *i length:len encoding:NSUTF8StringEncoding];
+            *i += len;
+            NSData *d = [json dataUsingEncoding:NSUTF8StringEncoding];
+            id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+            if ([obj isKindOfClass:[NSArray class]]) node.trailingActions = obj;
             break;
         }
         default:

@@ -14,12 +14,31 @@ lazy_static::lazy_static! {
         Arc::new(Mutex::new(HashMap::new()));
 }
 
+lazy_static::lazy_static! {
+    static ref BRIDGE_CLASS: Mutex<String> = Mutex::new(
+        std::env::var("DALA_BRIDGE_CLASS").unwrap_or_else(|_| "com/example/dala/DalaBridge".to_string())
+    );
+}
+
+pub fn set_bridge_class(name: &str) {
+    let mut g = BRIDGE_CLASS.lock().unwrap();
+    *g = name.to_string();
+}
+
 // Helper: get the DalaBridge class
 unsafe fn get_bridge_class<'a>(env: &mut JNIEnv<'a>) -> Option<JClass<'a>> {
-    match env.find_class("com/example/dala/DalaBridge") {
+    let name = BRIDGE_CLASS.lock().unwrap().clone();
+    match env.find_class(&name) {
         Ok(c) => Some(c),
         Err(e) => {
-            eprintln!("[Dala] Failed to find DalaBridge class: {:?}", e);
+            eprintln!("[Dala] Failed to find DalaBridge class {}: {:?}", name, e);
+            // Fallback: try common generated package pattern by scanning known alt.
+            let fallback = "com/example/dala/DalaBridge";
+            if name != fallback {
+                if let Ok(c) = env.find_class(fallback) {
+                    return Some(c);
+                }
+            }
             None
         }
     }

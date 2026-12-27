@@ -213,8 +213,8 @@ fn set_taps<'a>(env: Env<'a>, _taps: Term<'a>) -> NifResult<Term<'a>> {
 
 #[rustler::nif]
 fn register_tap<'a>(env: Env<'a>, _pid: Term<'a>) -> NifResult<Term<'a>> {
-    let _handle = register_tap_internal();
-    ok(env)
+    let handle = register_tap_internal();
+    Ok((handle as i64).encode(env))
 }
 
 #[rustler::nif]

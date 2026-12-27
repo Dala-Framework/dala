@@ -15,23 +15,18 @@ defmodule Dala.Ui.Renderer do
   @default_nif Dala.Platform.Native
 
   @spec render(map(), atom(), module() | atom(), atom()) :: {:ok, :binary_tree} | {:error, term()}
-  def render(tree, _platform, nif \\ @default_nif, transition \\ :none) do
-    nif.clear_taps()
-    nif.set_transition(transition)
-    node = to_node(tree, "root")
-    binary = Encoder.encode_tree(node)
-    nif.set_root_binary(binary)
-    {:ok, :binary_tree}
-  end
-
-  @spec render_fast(Dala.Node.t() | map(), atom(), module(), atom()) :: {:ok, :binary_tree}
-  def render_fast(tree, platform, nif \\ @default_nif, transition \\ :none) do
+  def render(tree, platform, nif \\ @default_nif, transition \\ :none) do
     nif.clear_taps()
     nif.set_transition(transition)
     node = to_node(tree, "root")
     {binary, _taps} = Encoder.encode_tree_with_taps(node, nif, platform, %{})
     nif.set_root_binary(binary)
     {:ok, :binary_tree}
+  end
+
+  @spec render_fast(Dala.Node.t() | map(), atom(), module(), atom()) :: {:ok, :binary_tree}
+  def render_fast(tree, platform, nif \\ @default_nif, transition \\ :none) do
+    render(tree, platform, nif, transition)
   end
 
   @spec render_patches(

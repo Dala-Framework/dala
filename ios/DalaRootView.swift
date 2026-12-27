@@ -140,7 +140,7 @@ extension DalaNode: Equatable {
               lhs.videoLoop == rhs.videoLoop,
               lhs.videoControls == rhs.videoControls,
               lhs.cameraFacing == rhs.cameraFacing,
-              lhs.onTap != nil == rhs.onTap != nil else {
+              (lhs.onTap != nil) == (rhs.onTap != nil) else {
             return false
         }
         // Compare children count (fast check before recursive comparison)
@@ -879,6 +879,7 @@ struct DalaNodeView: View, Equatable {
 
             case .link:
                 Button(action: {
+                    guard !node.disabled else { return }
                     if let tap = node.onTap { tap() }
                     else if let urlStr = node.webViewUrl, let url = URL(string: urlStr) {
                         UIApplication.shared.open(url)
@@ -887,25 +888,42 @@ struct DalaNodeView: View, Equatable {
                     Text(node.text ?? node.webViewUrl ?? "")
                         .font(.system(size: node.textSize > 0 ? node.textSize : 16))
                         .foregroundColor(node.textColor.map { Color($0) } ?? Color.accentColor)
-                        .underline()
+                        .underline(node.underline)
                 }
                 .buttonStyle(.plain)
+                .disabled(node.disabled)
                 .ifLet(node.accessibilityId) { view, id in view.accessibilityIdentifier(id) }
 
             case .richText:
-                Text(node.text ?? "")
-                    .font(.system(size: node.textSize > 0 ? node.textSize : 16))
-                    .foregroundColor(node.textColor.map { Color($0) } ?? Color.primary)
-                    .frame(maxWidth: node.fillWidth ? .infinity : nil, alignment: node.swiftUIAlignment)
-                    .padding(node.paddingEdgeInsets)
-                    .ifLet(node.accessibilityId) { view, id in view.accessibilityIdentifier(id) }
+                let spans = (node.richTextSpans as? [[String: Any]]) ?? []
+                Group {
+                    if spans.isEmpty {
+                        Text(node.text ?? "")
+                    } else {
+                        spans.reduce(Text("")) { acc, span in
+                            let t = (span["text"] as? String) ?? ""
+                            var seg = Text(t)
+                            if (span["bold"] as? Bool) == true { seg = seg.bold() }
+                            if (span["italic"] as? Bool) == true { seg = seg.italic() }
+                            if (span["underline"] as? Bool) == true { seg = seg.underline() }
+                            if let size = span["size"] as? NSNumber { seg = seg.font(.system(size: CGFloat(truncating: size))) }
+                            return acc + seg
+                        }
+                    }
+                }
+                .font(.system(size: node.textSize > 0 ? node.textSize : 16))
+                .foregroundColor(node.textColor.map { Color($0) } ?? Color.primary)
+                .frame(maxWidth: node.fillWidth ? .infinity : nil, alignment: node.swiftUIAlignment)
+                .padding(node.paddingEdgeInsets)
+                .ifLet(node.accessibilityId) { view, id in view.accessibilityIdentifier(id) }
 
             case .dropdownSelect:
+                let options = (node.dropdownOptions as? [[String: Any]]) ?? []
                 Picker(node.placeholder ?? node.text ?? "", selection: Binding(
-                    get: { node.text ?? "" },
+                    get: { node.selectedValue ?? "" },
                     set: { newValue in node.onChangeStr?(newValue) }
                 )) {
-                    ForEach(Array((node.tabs ?? []).enumerated()), id: \.offset) { _, item in
+                    ForEach(Array(options.enumerated()), id: \.offset) { _, item in
                         let value = (item["value"] as? String) ?? (item["label"] as? String) ?? ""
                         let label = (item["label"] as? String) ?? value
                         Text(label).tag(value)
@@ -917,20 +935,43 @@ struct DalaNodeView: View, Equatable {
 
             case .pager:
                 TabView(selection: Binding(
-                    get: { Int(node.progressValue) },
+                    get: { Int(node.selectedPage) },
                     set: { newValue in node.onChangeFloat?(Double(newValue)) }
                 )) {
                     ForEach(Array(node.childNodes.enumerated()), id: \.offset) { index, child in
                         DalaNodeView(node: child).tag(index)
                     }
                 }
-                .tabViewStyle(.page(indexDisplayMode: node.showUrl ? .always : .never))
+                .tabViewStyle(.page(indexDisplayMode: node.showIndicator ? .always : .never))
                 .ifLet(node.accessibilityId) { view, id in view.accessibilityIdentifier(id) }
 
             case .swipeActions:
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(node.childNodes) { child in
-                        DalaNodeView(node: child)
+                let trailing = (node.trailingActions as? [[String: Any]]) ?? []
+                let leading = (node.leadingActions as? [[String: Any]]) ?? []
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        ForEach(Array(leading.enumerated()), id: \.offset) { _, action in
+                            let id = (action["id"] as? String) ?? (action["label"] as? String) ?? ""
+                            let label = (action["label"] as? String) ?? id
+                            Button(label) {
+                                guard !node.disabled else { return }
+                                node.onChangeStr?(id)
+                            }.buttonStyle(.bordered)
+                        }
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(node.childNodes) { child in
+                                DalaNodeView(node: child)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        ForEach(Array(trailing.enumerated()), id: \.offset) { _, action in
+                            let id = (action["id"] as? String) ?? (action["label"] as? String) ?? ""
+                            let label = (action["label"] as? String) ?? id
+                            Button(label) {
+                                guard !node.disabled else { return }
+                                node.onChangeStr?(id)
+                            }.buttonStyle(.bordered)
+                        }
                     }
                 }
                 .ifLet(node.accessibilityId) { view, id in view.accessibilityIdentifier(id) }
@@ -1151,15 +1192,23 @@ private struct DalaWKWebView: UIViewRepresentable {
 
         // Handle JS evaluation results and deliver to Elixir
         func webView(_ wv: WKWebView, didFinishEvaluatingJavaScript jsResult: Any?, error: Error?) {
-        if let error = error {
-            let errorJson = "{\"error\": \"\(error.localizedDescription)\""}\n            dala_deliver_webview_eval_result(errorJson)
-        } else if let result = jsResult {
-            let json: String
-            if let stringResult = result as? String {
-                json = "{\"result\": \"\(stringResult)\""}\n            } else if let numberResult = result as? NSNumber {
-                json = "{\"result\": \(numberResult)}\n            } else if let boolResult = result as? Bool {
-                json = "{\"result\": \(boolResult)}\n            } else {
-                json = "{\"result\": null}"\n            }\n            dala_deliver_webview_eval_result(json)\n        }\n        }
+            if let error = error {
+                let errorJson = "{\"error\": \"\(error.localizedDescription)\"}"
+                dala_deliver_webview_eval_result(errorJson)
+            } else if let result = jsResult {
+                let json: String
+                if let stringResult = result as? String {
+                    json = "{\"result\": \"\(stringResult)\"}"
+                } else if let numberResult = result as? NSNumber {
+                    json = "{\"result\": \(numberResult)}"
+                } else if let boolResult = result as? Bool {
+                    json = "{\"result\": \(boolResult)}"
+                } else {
+                    json = "{\"result\": null}"
+                }
+                dala_deliver_webview_eval_result(json)
+            }
+        }
 
 
         // Take screenshot of WebView content

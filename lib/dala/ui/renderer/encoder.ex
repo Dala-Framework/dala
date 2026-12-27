@@ -290,13 +290,15 @@ defmodule Dala.Ui.Renderer.Encoder do
   defp encode_props_with_taps(props, nif, _platform, _ctx) when is_map(props) do
     {fields, count, taps} =
       Enum.reduce(Map.to_list(props), {[], 0, []}, fn
-        {:on_tap, {pid, tag}}, {acc, cnt, ts} when is_pid(pid) ->
+        {key, {pid, tag}}, {acc, cnt, ts}
+        when key in [:on_tap, :on_change, :on_action, :on_dismiss] and is_pid(pid) ->
           handle = nif.register_tap({pid, tag})
-          {[acc, <<5::8, handle::little-64>>], cnt + 1, [handle | ts]}
+          {[acc, encode_handle_field(key, handle)], cnt + 1, [handle | ts]}
 
-        {:on_tap, pid}, {acc, cnt, ts} when is_pid(pid) ->
+        {key, pid}, {acc, cnt, ts}
+        when key in [:on_tap, :on_change, :on_action, :on_dismiss] and is_pid(pid) ->
           handle = nif.register_tap(pid)
-          {[acc, <<5::8, handle::little-64>>], cnt + 1, [handle | ts]}
+          {[acc, encode_handle_field(key, handle)], cnt + 1, [handle | ts]}
 
         {key, value}, {acc, cnt, ts} ->
           {field, c} = encode_single_prop(key, value)
@@ -311,31 +313,36 @@ defmodule Dala.Ui.Renderer.Encoder do
     {[<<count::8>>, fields], taps}
   end
 
+  defp encode_handle_field(:on_tap, handle), do: <<5::8, handle::little-64>>
+  defp encode_handle_field(:on_change, handle), do: <<15::8, handle::little-64>>
+  defp encode_handle_field(:on_action, handle), do: <<16::8, handle::little-64>>
+  defp encode_handle_field(:on_dismiss, handle), do: <<17::8, handle::little-64>>
+
   defp encode_single_prop(key, value) do
     case key do
       :text when is_binary(value) ->
-        {<<1::8, byte_size(value)::little-16, value::binary>>, 1}
+        encode_string_field(1, value)
 
       :title when is_binary(value) ->
-        {<<2::8, byte_size(value)::little-16, value::binary>>, 1}
+        encode_string_field(2, value)
 
       :color when is_binary(value) ->
-        {<<3::8, byte_size(value)::little-16, value::binary>>, 1}
+        encode_string_field(3, value)
 
       :background when is_binary(value) ->
-        {<<4::8, byte_size(value)::little-16, value::binary>>, 1}
+        encode_string_field(4, value)
 
       :width when is_number(value) ->
-        {<<6::8, value::float-little-32>>, 1}
+        encode_float_field(6, value)
 
       :height when is_number(value) ->
-        {<<7::8, value::float-little-32>>, 1}
+        encode_float_field(7, value)
 
       :padding when is_number(value) ->
-        {<<8::8, value::float-little-32>>, 1}
+        encode_float_field(8, value)
 
       :flex_grow when is_number(value) ->
-        {<<9::8, value::float-little-32>>, 1}
+        encode_float_field(9, value)
 
       :flex_direction when is_atom(value) ->
         {<<10::8, flex_dir_byte(value)::8>>, 1}
@@ -347,61 +354,95 @@ defmodule Dala.Ui.Renderer.Encoder do
         {<<12::8, align_byte(value)::8>>, 1}
 
       :thickness when is_number(value) ->
-        {<<13::8, value::float-little-32>>, 1}
+        encode_float_field(13, value)
 
       :fixed_size when is_number(value) ->
-        {<<14::8, value::float-little-32>>, 1}
+        encode_float_field(14, value)
+
+      :label when is_binary(value) ->
+        encode_string_field(18, value)
+
+      :url when is_binary(value) ->
+        encode_string_field(19, value)
+
+      :placeholder when is_binary(value) ->
+        encode_string_field(20, value)
+
+      :disabled when is_boolean(value) ->
+        encode_bool_field(21, value)
+
+      :underline when is_boolean(value) ->
+        encode_bool_field(22, value)
+
+      :show_indicator when is_boolean(value) ->
+        encode_bool_field(23, value)
+
+      :index when is_integer(value) ->
+        encode_i32_field(24, value)
+
+      :selected_page when is_integer(value) ->
+        encode_i32_field(24, value)
+
+      :value when is_binary(value) ->
+        encode_string_field(25, value)
+
+      :selected_value when is_binary(value) ->
+        encode_string_field(25, value)
+
+      :options when is_list(value) ->
+        encode_json_field(26, value)
+
+      :spans when is_list(value) ->
+        encode_json_field(27, value)
+
+      :leading_actions when is_list(value) ->
+        encode_json_field(28, value)
+
+      :trailing_actions when is_list(value) ->
+        encode_json_field(29, value)
 
       _ ->
         {nil, 0}
     end
   end
 
+  defp encode_string_field(tag, value),
+    do: {<<tag::8, byte_size(value)::little-16, value::binary>>, 1}
+
+  defp encode_float_field(tag, value), do: {<<tag::8, value / 1 * 1.0::float-little-32>>, 1}
+  defp encode_bool_field(tag, value), do: {<<tag::8, if(value, do: 1, else: 0)::8>>, 1}
+  defp encode_i32_field(tag, value), do: {<<tag::8, value::little-signed-32>>, 1}
+
+  defp encode_json_field(tag, value) do
+    case Jason.encode(value) do
+      {:ok, json} -> encode_string_field(tag, json)
+      _ -> {nil, 0}
+    end
+  end
+
   defp collect_prop_fields([], acc, count), do: {acc, count}
 
-  defp collect_prop_fields([{:text, v} | rest], acc, count) when is_binary(v),
-    do: collect_prop_fields(rest, [acc, <<1::8, byte_size(v)::little-16, v::binary>>], count + 1)
+  defp collect_prop_fields([{key, value} | rest], acc, count) do
+    case {key, value} do
+      {:on_tap, v} when is_integer(v) ->
+        collect_prop_fields(rest, [acc, <<5::8, v::little-64>>], count + 1)
 
-  defp collect_prop_fields([{:title, v} | rest], acc, count) when is_binary(v),
-    do: collect_prop_fields(rest, [acc, <<2::8, byte_size(v)::little-16, v::binary>>], count + 1)
+      {:on_change, v} when is_integer(v) ->
+        collect_prop_fields(rest, [acc, <<15::8, v::little-64>>], count + 1)
 
-  defp collect_prop_fields([{:color, v} | rest], acc, count) when is_binary(v),
-    do: collect_prop_fields(rest, [acc, <<3::8, byte_size(v)::little-16, v::binary>>], count + 1)
+      {:on_action, v} when is_integer(v) ->
+        collect_prop_fields(rest, [acc, <<16::8, v::little-64>>], count + 1)
 
-  defp collect_prop_fields([{:background, v} | rest], acc, count) when is_binary(v),
-    do: collect_prop_fields(rest, [acc, <<4::8, byte_size(v)::little-16, v::binary>>], count + 1)
+      {:on_dismiss, v} when is_integer(v) ->
+        collect_prop_fields(rest, [acc, <<17::8, v::little-64>>], count + 1)
 
-  defp collect_prop_fields([{:on_tap, v} | rest], acc, count) when is_integer(v),
-    do: collect_prop_fields(rest, [acc, <<5::8, v::little-64>>], count + 1)
-
-  defp collect_prop_fields([{:width, v} | rest], acc, count) when is_number(v),
-    do: collect_prop_fields(rest, [acc, <<6::8, v::float-little-32>>], count + 1)
-
-  defp collect_prop_fields([{:height, v} | rest], acc, count) when is_number(v),
-    do: collect_prop_fields(rest, [acc, <<7::8, v::float-little-32>>], count + 1)
-
-  defp collect_prop_fields([{:padding, v} | rest], acc, count) when is_number(v),
-    do: collect_prop_fields(rest, [acc, <<8::8, v::float-little-32>>], count + 1)
-
-  defp collect_prop_fields([{:flex_grow, v} | rest], acc, count) when is_number(v),
-    do: collect_prop_fields(rest, [acc, <<9::8, v::float-little-32>>], count + 1)
-
-  defp collect_prop_fields([{:flex_direction, v} | rest], acc, count) when is_atom(v),
-    do: collect_prop_fields(rest, [acc, <<10::8, flex_dir_byte(v)::8>>], count + 1)
-
-  defp collect_prop_fields([{:justify_content, v} | rest], acc, count) when is_atom(v),
-    do: collect_prop_fields(rest, [acc, <<11::8, justify_byte(v)::8>>], count + 1)
-
-  defp collect_prop_fields([{:align_items, v} | rest], acc, count) when is_atom(v),
-    do: collect_prop_fields(rest, [acc, <<12::8, align_byte(v)::8>>], count + 1)
-
-  defp collect_prop_fields([{:thickness, v} | rest], acc, count) when is_number(v),
-    do: collect_prop_fields(rest, [acc, <<13::8, v::float-little-32>>], count + 1)
-
-  defp collect_prop_fields([{:fixed_size, v} | rest], acc, count) when is_number(v),
-    do: collect_prop_fields(rest, [acc, <<14::8, v::float-little-32>>], count + 1)
-
-  defp collect_prop_fields([_ | rest], acc, count), do: collect_prop_fields(rest, acc, count)
+      _ ->
+        case encode_single_prop(key, value) do
+          {nil, 0} -> collect_prop_fields(rest, acc, count)
+          {field, c} -> collect_prop_fields(rest, [acc, field], count + c)
+        end
+    end
+  end
 
   defp encode_masked_props(changed_props) when is_map(changed_props) do
     fields =
@@ -420,6 +461,23 @@ defmodule Dala.Ui.Renderer.Encoder do
       |> maybe_encode_field(:align_items, changed_props)
       |> maybe_encode_field(:thickness, changed_props)
       |> maybe_encode_field(:fixed_size, changed_props)
+      |> maybe_encode_field(:on_change, changed_props)
+      |> maybe_encode_field(:on_action, changed_props)
+      |> maybe_encode_field(:on_dismiss, changed_props)
+      |> maybe_encode_field(:label, changed_props)
+      |> maybe_encode_field(:url, changed_props)
+      |> maybe_encode_field(:placeholder, changed_props)
+      |> maybe_encode_field(:disabled, changed_props)
+      |> maybe_encode_field(:underline, changed_props)
+      |> maybe_encode_field(:show_indicator, changed_props)
+      |> maybe_encode_field(:index, changed_props)
+      |> maybe_encode_field(:selected_page, changed_props)
+      |> maybe_encode_field(:value, changed_props)
+      |> maybe_encode_field(:selected_value, changed_props)
+      |> maybe_encode_field(:options, changed_props)
+      |> maybe_encode_field(:spans, changed_props)
+      |> maybe_encode_field(:leading_actions, changed_props)
+      |> maybe_encode_field(:trailing_actions, changed_props)
 
     IO.iodata_to_binary(fields)
   end
@@ -430,7 +488,25 @@ defmodule Dala.Ui.Renderer.Encoder do
         acc
 
       value ->
-        {encoded, _count} = encode_single_prop(tag, value)
+        encoded =
+          case {tag, value} do
+            {:on_tap, v} when is_integer(v) ->
+              <<5::8, v::little-64>>
+
+            {:on_change, v} when is_integer(v) ->
+              <<15::8, v::little-64>>
+
+            {:on_action, v} when is_integer(v) ->
+              <<16::8, v::little-64>>
+
+            {:on_dismiss, v} when is_integer(v) ->
+              <<17::8, v::little-64>>
+
+            _ ->
+              {field, _count} = encode_single_prop(tag, value)
+              field
+          end
+
         if encoded, do: acc ++ [encoded], else: acc
     end
   end
