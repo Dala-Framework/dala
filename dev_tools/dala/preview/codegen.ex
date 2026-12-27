@@ -60,11 +60,9 @@ defmodule Dala.Designer.Codegen do
     """
     defmodule #{module_str} do
       use Dala.Spark.Dsl
-
-      dala do#{attr_block}
-        screen name: #{inspect(screen_name(module_str))} do
+    #{attr_block}
+      screen name: #{inspect(screen_name(module_str))} do
     #{screen_body}
-        end
       end
     #{handler_clauses}end
     """
@@ -115,11 +113,9 @@ defmodule Dala.Designer.Codegen do
     """
     defmodule #{module_str} do
       use Dala.Spark.Dsl
-
-      dala do#{attr_block}
-        screen name: #{inspect(screen_name(module_str))} do
+    #{attr_block}
+      screen name: #{inspect(screen_name(module_str))} do
     #{screen_body}
-        end
       end
     #{handler_clauses}end
     """

@@ -104,18 +104,18 @@ Dala.Designer.preview_and_open(MyApp.HomeScreen)
 - Containers (Column, Row, Box, Scroll, Modal, Pressable, SafeArea, Card, Badge, BottomSheet, Tooltip) show drop zones
 - Empty containers show a "Drop here" indicator
 
-## Code Generation Styles - DSL Style (Spark DSL)
+## Code Generation (Spark DSL)
+
+Generated code uses the modern flat DSL style.
 
 ```elixir
 defmodule MyApp.HomeScreen do
   use Dala.Spark.Dsl
 
-  dala do
-    screen name: :home_screen do
-      column padding: :space_md, gap: :space_sm do
-        text "Hello", text_size: :xl
-        button "Tap", on_tap: :tapped
-      end
+  screen name: :home_screen do
+    column padding: :space_md, gap: :space_sm do
+      text "Hello", text_size: :xl
+      button "Tap", on_tap: :tapped
     end
   end
 

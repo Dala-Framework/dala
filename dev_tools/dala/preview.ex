@@ -30,6 +30,17 @@ defmodule Dala.Designer do
 
     * `:show_tree` - Show component tree inspector (default: true)
     * `:title` - Custom title for the preview page
+
+  ## Supported workflow and limitations
+
+  - Static preview is a local design aid (HTML/CSS approximation), not a
+    pixel-perfect native render.
+  - `preview/2` accepts a Dala screen module exporting `render/1` or a UI tree
+    map/list. Invalid sources raise `ArgumentError` with a clear message.
+  - Live designer (`start_designer/1`) runs in dev and requires the dev tools
+    dependency set; it is not part of the Hex runtime package.
+  - `generate_code/2` emits modern Spark DSL screen source and handler stubs for
+    event refs found in the tree.
   """
 
   @doc """
@@ -106,22 +117,18 @@ defmodule Dala.Designer do
     ui_tree
   end
 
+  defp resolve_ui_tree(other) do
+    raise ArgumentError,
+          "invalid preview source: expected a Dala screen module or UI tree map/list, got: #{inspect(other)}"
+  end
+
   defp fetch_screen_tree(module) do
     if Code.ensure_loaded?(module) and function_exported?(module, :render, 1) do
       module.render(%{})
     else
-      default_preview()
+      raise ArgumentError,
+            "invalid preview source: #{inspect(module)} does not export render/1"
     end
-  end
-
-  defp default_preview do
-    %{
-      type: :column,
-      props: %{padding: :md},
-      children: [
-        %{type: :text, props: %{text: "Preview not available"}, children: []}
-      ]
-    }
   end
 
   defp generate_html(ui_tree, opts) do

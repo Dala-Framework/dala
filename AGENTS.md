@@ -69,8 +69,12 @@ node = :"dala_demo_ios@127.0.0.1"
 
 Dala.Test.screen(node)            # which screen is showing?  → ModuleName
 Dala.Test.assigns(node)           # live socket assigns        → %{...}
-Dala.Test.find(node, "Submit")    # locate widget by visible text
+Dala.Test.find(node, "Submit")    # locate widget by visible text / id
+Dala.Test.snapshot(node)          # inspect + node/timestamp metadata
 Dala.Test.inspect(node)           # full snapshot: screen, assigns, nav stack, widget tree
+Dala.Test.wait_until(node, fn n -> Dala.Test.screen(n) == MyApp.Home end, timeout: 2000)
+Dala.Test.logs(node)              # recent dev log buffer entries (runtime)
+Dala.Test.set_log_level(node, :debug)
 ```
 
 This is faster, exact (not pixel-inferred), and works without taking a
@@ -519,6 +523,7 @@ These are the things we've burned ourselves on. Following them isn't optional.
 | Render engine deep dive (Elixir → native data transfer) | `guides/render_engine.md` |
 | UI design patterns (sigil vs DSL style) | `guides/ui_design.md` |
 | Preview designer (drag-and-drop, code gen) | `dev_tools/INTERACTIVE_PREVIEW.md`, `dev_tools/dala/preview/` |
+| Dev runtime logs (buffer/level/remote query) | `lib/dala/dev/log_buffer.ex`, `Dala.Test.logs/2` |
 | Architecture decisions (one ADR per cross-cutting decision) | `docs/decisions/` |
 | iOS device deployment (provisioning, build chain, gotchas) | `guides/ios_physical_device.md` |
 | iOS ML support (Nx, Axon, EMLX, CoreML, ONNX) | `guides/ios_ml_support.md`, `lib/dala/ml/`, `dala/ML_INTEGRATION_SUMMARY.md` |

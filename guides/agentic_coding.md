@@ -23,6 +23,15 @@ exact state, not infer it from pixels.
 
 **The agent should connect to the running Erlang node and ask it directly.**
 
+For dev sessions, you can also inspect runtime logs and wait for async state:
+
+```elixir
+Dala.Test.snapshot(node)          # inspect + node/captured_at metadata
+Dala.Test.wait_until(node, fn n -> Dala.Test.screen(n) == MyApp.Home end, timeout: 2000)
+Dala.Test.logs(node)              # recent in-memory runtime logs
+Dala.Test.set_log_level(node, :debug)
+```
+
 ## Priming the agent
 
 Before the MCP tools and tunnels, give the agent the mental model of the

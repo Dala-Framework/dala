@@ -133,4 +133,76 @@ defmodule Dala.Event.Trace do
       _ -> false
     end
   end
+
+  @doc """
+  Start an opt-in trace collector process.
+
+  The collector subscribes to trace events and stores them in memory until
+  drained or stopped. Returns the collector pid.
+
+  ## Options
+
+    * `:filter` - optional filter function `(addr -> boolean)`
+    * `:limit` - max events to retain (default: `200`)
+  """
+  @spec capture(keyword()) :: pid()
+  def capture(opts \\ []) do
+    filter = Keyword.get(opts, :filter)
+    limit = Keyword.get(opts, :limit, 200)
+    parent = self()
+
+    pid =
+      spawn_link(fn ->
+        start()
+        subscribe(filter)
+        send(parent, {:trace_capture_ready, self()})
+        capture_loop([], limit)
+      end)
+
+    receive do
+      {:trace_capture_ready, ^pid} -> pid
+    after
+      1000 -> pid
+    end
+  end
+
+  @doc "Return captured trace events and clear the collector buffer."
+  @spec drain(pid()) :: [map()]
+  def drain(pid) when is_pid(pid) do
+    ref = make_ref()
+    send(pid, {:drain, self(), ref})
+
+    receive do
+      {:drained, ^ref, events} -> events
+    after
+      1000 -> []
+    end
+  end
+
+  @doc "Stop a collector started by `capture/1`."
+  @spec stop_capture(pid()) :: :ok
+  def stop_capture(pid) when is_pid(pid) do
+    if Process.alive?(pid) do
+      send(pid, :stop)
+    end
+
+    :ok
+  end
+
+  defp capture_loop(events, limit) do
+    receive do
+      {:dala_trace, addr, event, payload} ->
+        entry = %{address: addr, event: event, payload: payload, at: DateTime.utc_now()}
+        next = Enum.take([entry | events], limit)
+        capture_loop(next, limit)
+
+      {:drain, from, ref} ->
+        send(from, {:drained, ref, Enum.reverse(events)})
+        capture_loop([], limit)
+
+      :stop ->
+        unsubscribe()
+        :ok
+    end
+  end
 end

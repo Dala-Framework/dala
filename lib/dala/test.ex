@@ -1,4 +1,6 @@
 defmodule Dala.Test do
+  import Kernel, except: [inspect: 1]
+
   @moduledoc """
   Remote inspection and interaction helpers for connected Dala apps.
 
@@ -174,16 +176,101 @@ defmodule Dala.Test do
   def tree(node), do: rpc(node, :inspect).tree
 
   @doc """
-  Find all nodes in the current tree whose text contains `substring`.
+  Return a runtime snapshot for the current screen.
+
+  Includes the same fields as `inspect/1` plus `:node` and `:captured_at`.
+  """
+  @spec snapshot(node()) :: map()
+  def snapshot(node) do
+    node
+    |> inspect()
+    |> enrich_snapshot(node)
+  end
+
+  @doc false
+  @spec enrich_snapshot(map(), node()) :: map()
+  def enrich_snapshot(info, node) when is_map(info) do
+    Map.merge(info, %{node: node, captured_at: DateTime.utc_now()})
+  end
+
+  @doc """
+  Find all nodes in the current tree whose text contains `query`, or whose
+  component `:id` matches `query` when given an atom/integer.
+
   Returns a list of `{path, node}` tuples where `path` is a list of
   indices from the root.
 
       Dala.Test.find(node, "Device APIs")
-      #=> [{[0, 1, 8], %{"type" => "button", "props" => %{"text" => "Device APIs →", ...}}}]
+      Dala.Test.find(node, :save_button)
   """
-  @spec find(node(), String.t()) :: [{list(), map()}]
-  def find(node, substring) do
-    search(tree(node), substring, [])
+  @spec find(node(), String.t() | atom() | integer()) :: [{list(), map()}]
+  def find(node, query) do
+    find_in_tree(tree(node), query)
+  end
+
+  @doc """
+  Find matching nodes in a rendered UI tree without RPC.
+
+  Accepts a text substring or a component identifier.
+  """
+  @spec find_in_tree(map() | list(), String.t() | atom() | integer()) :: [{list(), map()}]
+  def find_in_tree(tree, query) when is_binary(query), do: search(tree, query, [])
+
+  def find_in_tree(tree, query) when is_atom(query) or is_integer(query),
+    do: search_id(tree, query, [])
+
+  def find_in_tree(_tree, _query), do: []
+
+  @doc """
+  Wait until a condition returns a truthy value.
+
+  Accepts either `wait_until(fun, opts)` or `wait_until(node, fun, opts)`.
+  The function may be 0-arity or 1-arity (receiving the node).
+
+  Returns `{:ok, value}` when the condition becomes truthy, or
+  `{:timeout, last_value}` when the timeout is reached.
+
+  ## Options
+
+    * `:timeout` - total wait time in milliseconds (default: `2000`)
+    * `:interval` - poll interval in milliseconds (default: `50`)
+  """
+  @spec wait_until(node() | (-> term()), (-> term()) | keyword(), keyword()) ::
+          {:ok, term()} | {:timeout, term()}
+  def wait_until(node_or_fun, fun_or_opts \\ [], opts \\ [])
+
+  def wait_until(fun, opts, []) when is_function(fun, 0) and is_list(opts) do
+    do_wait_until(fun, opts)
+  end
+
+  def wait_until(node, fun, opts) when is_atom(node) and is_function(fun, 1) and is_list(opts) do
+    do_wait_until(fn -> fun.(node) end, opts)
+  end
+
+  def wait_until(node, fun, opts) when is_atom(node) and is_function(fun, 0) and is_list(opts) do
+    do_wait_until(fun, opts)
+  end
+
+  defp do_wait_until(fun, opts) do
+    timeout = Keyword.get(opts, :timeout, 2000)
+    interval = Keyword.get(opts, :interval, 50)
+    deadline = System.monotonic_time(:millisecond) + timeout
+    poll_until(fun, interval, deadline, nil)
+  end
+
+  defp poll_until(fun, interval, deadline, _last_value) do
+    value = fun.()
+
+    if value do
+      {:ok, value}
+    else
+      if System.monotonic_time(:millisecond) >= deadline do
+        {:timeout, value}
+      else
+        Process.sleep(interval)
+        poll_until(fun, interval, deadline, value)
+      end
+    end
   end
 
   # ── Tap ───────────────────────────────────────────────────────────────────────
@@ -284,6 +371,32 @@ defmodule Dala.Test do
   def select(node, list_id, index) when is_atom(list_id) and is_integer(index) do
     :rpc.call(node, Process, :send, [:dala_screen, {:select, list_id, index}, []])
     :ok
+  end
+
+  # ── Dev logs (remote-friendly) ───────────────────────────────────────────────
+
+  @doc "Retrieve recent runtime log buffer entries from a running node."
+  @spec logs(node(), keyword()) :: [map()]
+  def logs(node \\ Node.self(), opts \\ []) do
+    :rpc.call(node, Dala.Dev.LogBuffer, :list, [opts])
+  end
+
+  @doc "Clear the runtime log buffer on a running node."
+  @spec clear_logs(node()) :: :ok | term()
+  def clear_logs(node \\ Node.self()) do
+    :rpc.call(node, Dala.Dev.LogBuffer, :clear, [])
+  end
+
+  @doc "Get the current dev log buffer level on a running node."
+  @spec log_level(node()) :: atom() | term()
+  def log_level(node \\ Node.self()) do
+    :rpc.call(node, Dala.Dev.LogBuffer, :level, [])
+  end
+
+  @doc "Set the dev log buffer level on a running node."
+  @spec set_log_level(node(), atom()) :: :ok | {:error, term()} | term()
+  def set_log_level(node \\ Node.self(), level) when is_atom(level) do
+    :rpc.call(node, Dala.Dev.LogBuffer, :set_level, [level])
   end
 
   # ── send_message ──────────────────────────────────────────────────────────────
@@ -1072,18 +1185,50 @@ defmodule Dala.Test do
     end
   end
 
-  defp search(%{type: _, props: _, children: _} = node, sub, path) do
-    text = get_in(node, [:props, :text]) || ""
+  defp search(node, sub, path) when is_map(node) do
+    props = node_props(node)
+    text = prop(props, :text) || ""
     own = if String.contains?(to_string(text), sub), do: [{path, node}], else: []
 
-    children_results =
-      node
-      |> Map.get(:children, [])
-      |> Enum.with_index()
-      |> Enum.flat_map(fn {child, i} -> search(child, sub, path ++ [i]) end)
+    own ++ search_children(node, sub, path, &search/3)
+  end
 
-    own ++ children_results
+  defp search(nodes, sub, path) when is_list(nodes) do
+    nodes
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {child, i} -> search(child, sub, path ++ [i]) end)
   end
 
   defp search(_, _sub, _path), do: []
+
+  defp search_id(node, id, path) when is_map(node) do
+    props = node_props(node)
+    node_id = prop(props, :id) || prop(node, :id)
+    own = if node_id == id, do: [{path, node}], else: []
+    own ++ search_children(node, id, path, &search_id/3)
+  end
+
+  defp search_id(nodes, id, path) when is_list(nodes) do
+    nodes
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {child, i} -> search_id(child, id, path ++ [i]) end)
+  end
+
+  defp search_id(_, _id, _path), do: []
+
+  defp search_children(node, query, path, fun) do
+    node
+    |> node_children()
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {child, i} -> fun.(child, query, path ++ [i]) end)
+  end
+
+  defp node_props(node), do: Map.get(node, :props) || Map.get(node, "props") || %{}
+  defp node_children(node), do: Map.get(node, :children) || Map.get(node, "children") || []
+
+  defp prop(map, key) when is_map(map) and is_atom(key) do
+    Map.get(map, key) || Map.get(map, Atom.to_string(key))
+  end
+
+  defp prop(_, _), do: nil
 end

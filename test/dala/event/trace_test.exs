@@ -106,4 +106,28 @@ defmodule Dala.Event.TraceTest do
       assert :ets.lookup(:dala_event_trace, pid) == []
     end
   end
+
+  describe "capture/drain helpers" do
+    test "capture makes emitted trace events visible when enabled" do
+      collector = Trace.capture()
+      address = addr()
+
+      Trace.broadcast(address, :tap, %{value: 1})
+
+      assert [%{address: %Address{id: :save}, event: :tap, payload: %{value: 1}}] =
+               Trace.drain(collector)
+
+      Trace.stop_capture(collector)
+    end
+
+    test "no subscriber buffer allocation when tracing is not enabled" do
+      Trace.stop()
+
+      assert :ets.whereis(:dala_event_trace) == :undefined
+
+      assert :ok == Trace.broadcast(addr(), :tap, %{})
+
+      assert :ets.whereis(:dala_event_trace) == :undefined
+    end
+  end
 end

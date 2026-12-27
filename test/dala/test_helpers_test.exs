@@ -68,4 +68,81 @@ defmodule Dala.TestHelpersTest do
       assert length(matches) == 2
     end
   end
+
+  @node_tree %{
+    type: :column,
+    props: %{id: :root},
+    children: [
+      %{type: :text, props: %{id: :greeting, text: "Hello Dala"}, children: []},
+      %{
+        type: :row,
+        props: %{},
+        children: [
+          %{type: :button, props: %{id: :save_button, text: "Save"}, children: []},
+          %{type: :button, props: %{id: :cancel_button, text: "Cancel"}, children: []}
+        ]
+      }
+    ]
+  }
+
+  describe "find_in_tree/2" do
+    test "finds by text substring" do
+      assert [{[0], node}] = Test.find_in_tree(@node_tree, "Hello")
+      assert node.props.id == :greeting
+    end
+
+    test "finds by component id" do
+      assert [{[1, 0], node}] = Test.find_in_tree(@node_tree, :save_button)
+      assert node.props.text == "Save"
+    end
+
+    test "returns empty list when not found" do
+      assert [] == Test.find_in_tree(@node_tree, "Missing")
+      assert [] == Test.find_in_tree(@node_tree, :missing)
+    end
+  end
+
+  describe "enrich_snapshot/2 and wait_until/2" do
+    test "enrich_snapshot adds node and captured_at" do
+      info = %{
+        screen: MyApp.HomeScreen,
+        assigns: %{count: 1},
+        nav_history: [MyApp.HomeScreen],
+        tree: @node_tree
+      }
+
+      snapshot = Test.enrich_snapshot(info, :demo@localhost)
+
+      assert snapshot.screen == MyApp.HomeScreen
+      assert snapshot.assigns == %{count: 1}
+      assert snapshot.nav_history == [MyApp.HomeScreen]
+      assert snapshot.tree == @node_tree
+      assert snapshot.node == :demo@localhost
+      assert %DateTime{} = snapshot.captured_at
+    end
+
+    test "wait_until returns success before timeout" do
+      counter = :atomics.new(1, [])
+      :atomics.put(counter, 1, 0)
+
+      result =
+        Test.wait_until(
+          fn ->
+            n = :atomics.add_get(counter, 1, 1)
+            if n >= 3, do: %{count: n}
+          end,
+          timeout: 200,
+          interval: 10
+        )
+
+      assert {:ok, %{count: count}} = result
+      assert count >= 3
+    end
+
+    test "wait_until returns timeout with last observed value" do
+      result = Test.wait_until(fn -> nil end, timeout: 30, interval: 5)
+
+      assert {:timeout, nil} = result
+    end
+  end
 end
