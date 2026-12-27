@@ -41,6 +41,7 @@ defmodule Dala.ML.ONNX.Test do
 
     test "validates argument type" do
       _ = Dala.ML.ONNX.available?()
+
       assert_raise FunctionClauseError, fn ->
         apply(Dala.ML.ONNX, :create_session, [123])
       end
@@ -62,6 +63,7 @@ defmodule Dala.ML.ONNX.Test do
 
     test "validates argument type" do
       _ = Dala.ML.ONNX.available?()
+
       assert_raise FunctionClauseError, fn ->
         apply(Dala.ML.ONNX, :destroy_session, ["not_an_integer"])
       end
@@ -92,6 +94,7 @@ defmodule Dala.ML.ONNX.Test do
 
     test "validates argument types" do
       _ = Dala.ML.ONNX.available?()
+
       assert_raise FunctionClauseError, fn ->
         apply(Dala.ML.ONNX, :run, ["not_integer", <<1>>])
       end
@@ -110,6 +113,7 @@ defmodule Dala.ML.ONNX.Test do
 
     test "validates argument type" do
       _ = Dala.ML.ONNX.available?()
+
       assert_raise FunctionClauseError, fn ->
         apply(Dala.ML.ONNX, :load_model_from_file, [123])
       end

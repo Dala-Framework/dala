@@ -17,6 +17,7 @@ defmodule Dala.ML.CoreML.Test do
 
     test "validates path argument type" do
       _ = Dala.ML.CoreML.loaded?("__probe__")
+
       assert_raise FunctionClauseError, fn ->
         apply(Dala.ML.CoreML, :load_model, [123, "test"])
       end
@@ -24,6 +25,7 @@ defmodule Dala.ML.CoreML.Test do
 
     test "validates identifier argument type" do
       _ = Dala.ML.CoreML.loaded?("__probe__")
+
       assert_raise FunctionClauseError, fn ->
         apply(Dala.ML.CoreML, :load_model, ["path.mlmodel", 123])
       end
@@ -43,6 +45,7 @@ defmodule Dala.ML.CoreML.Test do
 
     test "validates argument type" do
       _ = Dala.ML.CoreML.loaded?("__probe__")
+
       assert_raise FunctionClauseError, fn ->
         apply(Dala.ML.CoreML, :unload_model, [123])
       end
@@ -62,6 +65,7 @@ defmodule Dala.ML.CoreML.Test do
 
     test "validates argument type" do
       _ = Dala.ML.CoreML.loaded?("__probe__")
+
       assert_raise FunctionClauseError, fn ->
         apply(Dala.ML.CoreML, :loaded?, [123])
       end
@@ -88,6 +92,7 @@ defmodule Dala.ML.CoreML.Test do
 
     test "validates identifier argument type" do
       _ = Dala.ML.CoreML.loaded?("__probe__")
+
       assert_raise FunctionClauseError, fn ->
         apply(Dala.ML.CoreML, :predict, [123, %{"input" => 1.0}])
       end
@@ -95,6 +100,7 @@ defmodule Dala.ML.CoreML.Test do
 
     test "validates inputs argument type" do
       _ = Dala.ML.CoreML.loaded?("__probe__")
+
       assert_raise FunctionClauseError, fn ->
         apply(Dala.ML.CoreML, :predict, ["model", "not_a_map"])
       end
@@ -121,6 +127,7 @@ defmodule Dala.ML.CoreML.Test do
 
     test "validates argument types" do
       _ = Dala.ML.CoreML.loaded?("__probe__")
+
       assert_raise FunctionClauseError, fn ->
         apply(Dala.ML.CoreML, :predict_with_loaded_model, [123, %{}])
       end
