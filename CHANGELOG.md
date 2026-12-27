@@ -7,25 +7,32 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-27
+
 ### Added
 
 - **UI component catalog (Elixir-side)** — new components `dropdown_select`,
   `link`, `pager`, `rich_text`, `swipe_actions` added to `Dala.Ui.Component`
   registry, widget constructors (`Dala.Ui.Widgets.*`), and Spark DSL surface
   (auto-derived from registry), with docs/examples.
-- **Tests** for new component contracts and renderer encoder kind mapping.
+- **Native renderer parity** for the 5 new components:
+  - iOS: `DalaNode` binary decode/prop mapping + SwiftUI cases for dropdown/link/pager/rich_text/swipe_actions.
+  - Android template: `DalaNode`/JSON+binary decode, `setRootFromBinary`, and Compose renderers for the 5 components.
+  - Encoder/renderer: new prop/event handle encoding (`on_change`/`on_action`/`on_dismiss`), tap registration path, stable kind bytes preserved.
+- **Tests** for new component contracts and renderer encoder kind/prop mapping.
 
 ### Changed
 
 - `Dala.Ui.Renderer.Encoder` uses a stable explicit component-kind order
   (preserves legacy indices, appends new components) and falls back to
   deterministic registry-derived kinds for unknown components.
+- Android/iOS templates: removed deleted C/ObjC source references from CMake/build scripts and added missing Android template stubs.
 
-### Notes
+### Fixed
 
-- Native iOS/Android renderer implementation + platform smoke verification for
-  the new components was deferred by explicit scope confirmation; unverified iOS
-  scaffolding patches were prepared (`ios/DalaNode.{h,m}`, `ios/DalaRootView.swift`).
+- iOS `DalaNode` binary decode alignment and kind-byte mapping to encoder order.
+- iOS duplicate `showIndicator` property / broken `fromBinary` selector / `DalaViewModel` UInt cast.
+- NIF `register_tap/1` returns integer handle (was `:ok`).
 
 ## [0.10.0]
 
@@ -151,4 +158,5 @@ Maintenance release (see git history).
 - Event system (`Dala.Event.*`), platform APIs (background, linking, settings,
   state), storage/blob/files, WebView interact API, motion sensors, NFC.
 
-[Unreleased]: https://github.com/manhvu/dala/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/manhvu/dala/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/manhvu/dala/compare/v0.10.0...v0.10.1
