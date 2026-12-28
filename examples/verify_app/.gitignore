@@ -1,12 +1,14 @@
 /_build/
 /deps/
 /priv/data/
+/priv/native/
 /doc/
 /.fetch
 *.ez
 *.beam
 dala.exs
-dala.exs
 android/local.properties
 android/.gradle/
+android/app/.cxx/
 android/app/build/
+ios/build/

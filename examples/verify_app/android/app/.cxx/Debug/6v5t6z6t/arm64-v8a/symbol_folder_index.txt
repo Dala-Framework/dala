@@ -1,1 +1,0 @@
-/Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/build/intermediates/cxx/Debug/6v5t6z6t/obj/arm64-v8a

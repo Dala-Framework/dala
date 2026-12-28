@@ -1,1 +1,0 @@
-/Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/src/main/jni/CMakeLists.txt
