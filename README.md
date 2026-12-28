@@ -266,4 +266,9 @@ Full documentation at [hexdocs.pm/dala](https://hexdocs.pm/dala), including:
 
 ## License
 
-MPL-2.0
+Licensed under either of:
+
+- Apache License, Version 2.0 ([LICENSE-APACHE-2.0](LICENSE-APACHE-2.0))
+- MIT License ([LICENSE](LICENSE))
+
+at your option.

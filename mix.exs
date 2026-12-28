@@ -205,14 +205,14 @@ defmodule Dala.MixProject do
 
   defp package do
     [
-      licenses: ["MIT", "MPL-2.0"],
+      licenses: ["MIT", "Apache-2.0"],
       links: %{"GitHub" => "https://github.com/manhvu/dala"},
       files: ~w(
         lib native priv
         android ios assets
         guides
         mix.exs mix.lock
-        README.md LICENSE
+        README.md LICENSE LICENSE-APACHE-2.0
       ),
       exclude_patterns: [
         "lib/dala_preview",
