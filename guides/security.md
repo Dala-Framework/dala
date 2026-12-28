@@ -1,5 +1,7 @@
 # Security Guide
 
+Use this guide for security and privacy considerations when building Dala apps.
+
 Security considerations for Dala applications — from development to production.
 
 ## Erlang Distribution Security
@@ -203,3 +205,9 @@ Before shipping your Dala app:
 - [ ] Distribution ports (9100, 4369) firewalled in production
 - [ ] Monitoring/alerting on unexpected node connections (if distribution enabled)
 - [ ] `Dala.Platform.Diag` considered for removal in production builds
+
+## Related guides
+
+- [device_capabilities.md](device_capabilities.md)
+- [storage.md](storage.md)
+- [troubleshooting.md](troubleshooting.md)

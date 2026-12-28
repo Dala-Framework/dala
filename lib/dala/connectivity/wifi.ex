@@ -33,16 +33,18 @@ defmodule Dala.Connectivity.Wifi do
       }
   """
   @spec current_network() :: map()
-  def current_network do
-    Dala.Platform.Native.wifi_current_network()
+  @spec current_network(module()) :: map()
+  def current_network(native \\ default_native()) do
+    native.wifi_current_network()
   end
 
   @doc """
   Check if device is connected to WiFi.
   """
   @spec connected?() :: boolean()
-  def connected? do
-    case current_network() do
+  @spec connected?(module()) :: boolean()
+  def connected?(native \\ default_native()) do
+    case current_network(native) do
       %{connected: true} -> true
       _ -> false
     end
@@ -56,8 +58,9 @@ defmodule Dala.Connectivity.Wifi do
   iOS: Not supported by public APIs (will return `{:error, :not_supported}`).
   """
   @spec scan(Dala.Socket.t()) :: Dala.Socket.t()
-  def scan(socket) do
-    Dala.Platform.Native.wifi_scan()
+  @spec scan(Dala.Socket.t(), module()) :: Dala.Socket.t()
+  def scan(socket, native \\ default_native()) do
+    native.wifi_start_scan()
     socket
   end
 
@@ -65,8 +68,9 @@ defmodule Dala.Connectivity.Wifi do
   Get WiFi IP address (convenience wrapper).
   """
   @spec ip_address() :: String.t() | nil
-  def ip_address do
-    case current_network() do
+  @spec ip_address(module()) :: String.t() | nil
+  def ip_address(native \\ default_native()) do
+    case current_network(native) do
       %{ip: ip} when is_binary(ip) -> ip
       _ -> nil
     end
@@ -78,8 +82,9 @@ defmodule Dala.Connectivity.Wifi do
   iOS: Not supported.
   """
   @spec enable() :: :ok | {:error, term()}
-  def enable do
-    Dala.Platform.Native.wifi_enable()
+  @spec enable(module()) :: :ok | {:error, term()}
+  def enable(native \\ default_native()) do
+    native.wifi_enable()
   end
 
   @doc """
@@ -88,7 +93,10 @@ defmodule Dala.Connectivity.Wifi do
   iOS: Not supported.
   """
   @spec disable() :: :ok | {:error, term()}
-  def disable do
-    Dala.Platform.Native.wifi_disable()
+  @spec disable(module()) :: :ok | {:error, term()}
+  def disable(native \\ default_native()) do
+    native.wifi_disable()
   end
+
+  defp default_native, do: Application.get_env(:dala, :native_module, Dala.Platform.Native)
 end

@@ -33,18 +33,18 @@ defmodule Dala.Wakelock do
   Enable the screen wakelock. The device screen will stay on until
   `disable/0` is called.
   """
-  @spec enable() :: :ok
-  def enable do
-    Dala.Platform.Native.wakelock_enable()
+  @spec enable(module()) :: :ok
+  def enable(native \\ default_native()) do
+    native.wakelock_enable()
   end
 
   @doc """
   Disable the screen wakelock. The screen will be allowed to turn off
   normally.
   """
-  @spec disable() :: :ok
-  def disable do
-    Dala.Platform.Native.wakelock_disable()
+  @spec disable(module()) :: :ok
+  def disable(native \\ default_native()) do
+    native.wakelock_disable()
   end
 
   @doc """
@@ -54,14 +54,18 @@ defmodule Dala.Wakelock do
       Dala.Wakelock.toggle(enable: false)  # disable
   """
   @spec toggle(keyword()) :: :ok
-  def toggle(enable: true), do: enable()
-  def toggle(enable: false), do: disable()
+  def toggle(opts) when is_list(opts), do: toggle(opts, Dala.Platform.Native)
+  @spec toggle(keyword(), module()) :: :ok
+  def toggle([enable: true], native), do: enable(native)
+  def toggle([enable: false], native), do: disable(native)
 
   @doc """
   Returns `true` if the screen wakelock is currently enabled.
   """
-  @spec enabled?() :: boolean()
-  def enabled? do
-    Dala.Platform.Native.wakelock_enabled?()
+  @spec enabled?(module()) :: boolean()
+  def enabled?(native \\ default_native()) do
+    native.wakelock_enabled?()
   end
+
+  defp default_native, do: Application.get_env(:dala, :native_module, Dala.Platform.Native)
 end

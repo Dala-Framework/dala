@@ -1,6 +1,8 @@
 # Styling & Native Rendering
 
-This page maps every Dala component and style prop to its native counterpart on iOS (SwiftUI) and Android (Jetpack Compose). Use it when you need to understand platform behaviour, look up what constraints apply, or reach for a platform-specific override.
+Use this guide when you need to know how Dala style props map to native SwiftUI/Compose behavior, or when debugging layout/styling differences.
+
+This page maps common Dala components and style props to native counterparts on iOS (SwiftUI) and Android (Jetpack Compose). Dala renders to native views (not a web view), so native constraints and semantics apply.
 
 Dala does not wrap a web renderer — you are writing directly to SwiftUI and Compose. That means native look-and-feel, native performance, and native constraints.
 
@@ -295,3 +297,10 @@ For design decisions not covered here, refer to the platform design systems dire
 
 - [Apple Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/)
 - [Material Design 3](https://m3.material.io/)
+
+
+## Related guides
+
+- [theming.md](theming.md) — color/spacing/type/radius tokens.
+- [components.md](components.md) — component prop reference.
+- [ui_design.md](ui_design.md) — screen design patterns.

@@ -1,5 +1,7 @@
 # Media Runtime
 
+Use this guide for Dala media runtime APIs (video, scene graph, clock, filters, subtitles, adaptive bitrate, GPU surface).
+
 Dala's media runtime is a realtime concurrent media system built on BEAM actors and GPU rendering. It treats media as a first-class runtime primitive — not an afterthought bolted onto a UI framework.
 
 ## Architecture
@@ -354,3 +356,9 @@ Covers: clock ticking/subscription/drift, SRT/VTT parsing, filter shaders, anima
 - `native/dala_gpu/src/lib.rs` — Rust render thread
 - `native/dala_gpu/src/command.rs` — Render command types
 - `native/dala_gpu/src/renderer/` — GPU backend trait and implementations
+
+## Related guides
+
+- [gpu_compute.md](gpu_compute.md)
+- [gpu_render_pipeline.md](gpu_render_pipeline.md)
+- [architecture.md](architecture.md)

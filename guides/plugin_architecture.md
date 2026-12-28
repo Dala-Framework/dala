@@ -1,5 +1,7 @@
 # Plugin Architecture
 
+Use this guide for Dala plugin lifecycle, capabilities, dependencies, and registry behavior.
+
 Dala is designed as a **runtime-extensible UI host** where everything is just schema + commands + native capabilities. This is the same fundamental direction used by React Native Fabric, Flutter Engine, SwiftUI internals, Jetpack Compose runtime, VSCode extension host, and browser DOM.
 
 ## Core Philosophy
@@ -635,3 +637,9 @@ The plugin architecture enables:
 - **Scalability**: Core stays tiny, plugins handle complexity
 
 This is the foundation for a thriving plugin ecosystem where developers can build, share, and reuse components across projects and platforms.
+
+## Related guides
+
+- [architecture.md](architecture.md)
+- [components.md](components.md)
+- [message_bus.md](message_bus.md)

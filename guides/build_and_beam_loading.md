@@ -1,5 +1,9 @@
 # Build & BEAM Loading Guide
 
+Use this guide to understand how Dala builds are packaged and how the embedded BEAM runtime starts on iOS/Android.
+
+**Related guides:** [architecture.md](architecture.md), [ios_physical_device.md](ios_physical_device.md), [troubleshooting.md](troubleshooting.md).
+
 Complete guide on how Dala apps are built, deployed, and how the BEAM runtime loads on iOS and Android devices.
 
 ## Table of Contents
@@ -503,3 +507,10 @@ Node.ping(node)  # => :pong
 - [Agentic Coding Guide](agentic_coding.md) — Using `Dala.Test` to drive the app
 - [Render Engine Deep Dive](render_engine.md) — How UI trees reach the screen
 - [Architecture Overview](architecture.md) — System design and deploy model
+
+
+## Related guides
+
+- [architecture.md](architecture.md)
+- [getting_started.md](getting_started.md)
+- [troubleshooting.md](troubleshooting.md)

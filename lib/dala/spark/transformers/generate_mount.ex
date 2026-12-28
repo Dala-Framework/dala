@@ -25,7 +25,9 @@ defmodule Dala.Spark.Transformers.GenerateMount do
 
     if Enum.any?(attributes) do
       assign_calls =
-        Enum.map(attributes, fn attr ->
+        attributes
+        |> Enum.reject(&Map.has_key?(&1, :fun))
+        |> Enum.map(fn attr ->
           name = Map.get(attr, :name)
           default = Map.get(attr, :default)
 

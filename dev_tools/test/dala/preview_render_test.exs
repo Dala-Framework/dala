@@ -65,7 +65,7 @@ defmodule Dala.Designer.RenderTest do
     test "renders icon_button component" do
       ui_tree = %{
         type: :icon_button,
-        props: {:icon, :heart},
+        props: %{icon: :heart},
         children: []
       }
 
@@ -589,8 +589,9 @@ defmodule Dala.Designer.RenderTest do
 
   describe "edge cases" do
     test "handles nil tree" do
-      html = Dala.Designer.preview(nil)
-      assert html =~ "<!DOCTYPE html>"
+      assert_raise ArgumentError, ~r/invalid preview source/, fn ->
+        Dala.Designer.preview(nil)
+      end
     end
 
     test "handles empty map tree" do
@@ -636,7 +637,7 @@ defmodule Dala.Designer.RenderTest do
         "type" => :column,
         "props" => %{},
         "children" => [
-          %{type: :text, "props" => %{"text" => "Mixed"}, children: []}
+          %{:type => :text, "props" => %{"text" => "Mixed"}, :children => []}
         ]
       }
       html = Dala.Designer.preview(ui_tree)

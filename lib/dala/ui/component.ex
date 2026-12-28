@@ -28,7 +28,9 @@ defmodule Dala.Ui.Component do
     children_key: nil,
     # Optional transform function for special prop handling
     # Receives the props map and returns a transformed props map
-    transform: nil
+    transform: nil,
+    # Ordered prop names that accept positional arguments in the DSL
+    positional: []
   ]
 
   @type t :: %__MODULE__{
@@ -40,7 +42,8 @@ defmodule Dala.Ui.Component do
           doc: String.t(),
           examples: [String.t()],
           children_key: atom() | nil,
-          transform: (map() -> map()) | nil
+          transform: (map() -> map()) | nil,
+          positional: [atom()]
         }
 
   # ── Component Definitions ──────────────────────────────────────────────────
@@ -54,6 +57,7 @@ defmodule Dala.Ui.Component do
       text: %__MODULE__{
         name: :text,
         type: :text,
+        positional: [:text],
         category: :leaf,
         props: [
           :text,
@@ -95,6 +99,7 @@ defmodule Dala.Ui.Component do
       button: %__MODULE__{
         name: :button,
         type: :button,
+        positional: [:text],
         category: :leaf,
         props: [
           :text,
@@ -132,6 +137,7 @@ defmodule Dala.Ui.Component do
       icon: %__MODULE__{
         name: :icon,
         type: :icon,
+        positional: [:name],
         category: :leaf,
         props: [
           :name,
@@ -292,7 +298,8 @@ defmodule Dala.Ui.Component do
           :accessibility_hint,
           :accessibility_role,
           :accessibility_value,
-          :accessibility_hidden
+          :accessibility_hidden,
+          :color
         ],
         defaults: %{value: 0.5, min_value: 0, max_value: 1.0, step: 0.01},
         doc: "Slider for numeric input",
@@ -351,6 +358,7 @@ defmodule Dala.Ui.Component do
       image: %__MODULE__{
         name: :image,
         type: :image,
+        positional: [:source],
         category: :leaf,
         props: [
           :source,
@@ -380,6 +388,7 @@ defmodule Dala.Ui.Component do
       avatar: %__MODULE__{
         name: :avatar,
         type: :avatar,
+        positional: [:src],
         category: :leaf,
         props: [
           :src,
@@ -406,6 +415,7 @@ defmodule Dala.Ui.Component do
       video: %__MODULE__{
         name: :video,
         type: :video,
+        positional: [:source],
         category: :leaf,
         props: [
           :source,
@@ -542,6 +552,7 @@ defmodule Dala.Ui.Component do
       webview: %__MODULE__{
         name: :webview,
         type: :webview,
+        positional: [:url],
         category: :leaf,
         props: [
           :url,
@@ -589,6 +600,7 @@ defmodule Dala.Ui.Component do
       native_view: %__MODULE__{
         name: :native_view,
         type: :native_view,
+        positional: [:module],
         category: :leaf,
         props: [
           :module,
@@ -627,6 +639,7 @@ defmodule Dala.Ui.Component do
       list: %__MODULE__{
         name: :list,
         type: :list,
+        positional: [:id],
         category: :leaf,
         props: [
           :id,
@@ -657,7 +670,8 @@ defmodule Dala.Ui.Component do
       list_item: %__MODULE__{
         name: :list_item,
         type: :list_item,
-        category: :leaf,
+        category: :container,
+        children_key: :children,
         props: [
           :on_tap,
           :on_long_press,
@@ -690,7 +704,9 @@ defmodule Dala.Ui.Component do
           :accessibility_hint,
           :accessibility_role,
           :accessibility_value,
-          :accessibility_hidden
+          :accessibility_hidden,
+          :color,
+          :enabled
         ],
         defaults: %{value: false},
         doc: "Checkbox input",
@@ -715,7 +731,9 @@ defmodule Dala.Ui.Component do
           :accessibility_hint,
           :accessibility_role,
           :accessibility_value,
-          :accessibility_hidden
+          :accessibility_hidden,
+          :color,
+          :enabled
         ],
         defaults: %{selected: false},
         doc: "Radio button",
@@ -1053,6 +1071,7 @@ defmodule Dala.Ui.Component do
       carousel: %__MODULE__{
         name: :carousel,
         type: :carousel,
+        positional: [:id],
         category: :leaf,
         props: [
           :id,
@@ -1105,7 +1124,12 @@ defmodule Dala.Ui.Component do
           :accessibility_hint,
           :accessibility_role,
           :accessibility_value,
-          :accessibility_hidden
+          :accessibility_hidden,
+          :justify,
+          :align_items,
+          :justify_content,
+          :border_color,
+          :border_width
         ],
         defaults: %{},
         doc: "Vertical layout container",
@@ -1140,7 +1164,12 @@ defmodule Dala.Ui.Component do
           :accessibility_hint,
           :accessibility_role,
           :accessibility_value,
-          :accessibility_hidden
+          :accessibility_hidden,
+          :justify,
+          :align_items,
+          :justify_content,
+          :border_color,
+          :border_width
         ],
         defaults: %{},
         doc: "Horizontal layout container",
@@ -1178,7 +1207,12 @@ defmodule Dala.Ui.Component do
           :accessibility_hint,
           :accessibility_role,
           :accessibility_value,
-          :accessibility_hidden
+          :accessibility_hidden,
+          :justify,
+          :align_items,
+          :justify_content,
+          :border_color,
+          :border_width
         ],
         defaults: %{},
         doc: "Box with absolute positioning for overlapping children",
@@ -1202,6 +1236,10 @@ defmodule Dala.Ui.Component do
           :fill_height,
           :direction,
           :shows_indicator,
+          :show_indicator,
+          :horizontal,
+          :paging,
+          :on_end_reached,
           :on_scroll,
           :accessibility_id,
           :accessibility_label,
@@ -1345,7 +1383,9 @@ end)
           :accessibility_hint,
           :accessibility_role,
           :accessibility_value,
-          :accessibility_hidden
+          :accessibility_hidden,
+          :border_color,
+          :border_width
         ],
         defaults: %{variant: :elevated, elevation: 1.0},
         doc: "Card container with elevation/shadow",
@@ -1387,6 +1427,7 @@ end)
           :visible,
           :on_dismiss,
           :drag_indicator,
+          :peek_height,
           :height,
           :corner_radius,
           :background,
@@ -1456,6 +1497,7 @@ end)
       link: %__MODULE__{
         name: :link,
         type: :link,
+        positional: [:text],
         category: :leaf,
         props: [
           :text,
@@ -1505,6 +1547,7 @@ end)
       rich_text: %__MODULE__{
         name: :rich_text,
         type: :rich_text,
+        positional: [:text],
         category: :leaf,
         props: [
           :text,
@@ -1615,4 +1658,141 @@ end)
       %{transform: transform} -> transform.(props)
     end
   end
+
+  @variant_presets %{
+    display: [text_size: :"4xl", font_weight: "bold"],
+    heading: [text_size: :"2xl", font_weight: "semibold"],
+    title: [text_size: :xl, font_weight: "medium"],
+    body: [text_size: :base, font_weight: "regular"],
+    caption: [text_size: :sm, text_color: :muted],
+    label: [text_size: :xs, font_weight: "medium", text_color: :muted],
+    overline: [text_size: :xs, font_weight: "medium"]
+  }
+
+  @doc "Variant preset map for text styles"
+  @spec variant_presets() :: %{atom() => keyword()}
+  def variant_presets, do: @variant_presets
+
+  @doc "Apply text variant preset defaults (explicit props override)"
+  @spec apply_variant_defaults(map()) :: map()
+  def apply_variant_defaults(%{variant: variant} = props) when is_atom(variant) do
+    defaults = Map.get(@variant_presets, variant, [])
+
+    Keyword.merge(defaults, Map.to_list(props))
+    |> Map.new()
+    |> Map.put(:variant, variant)
+  end
+
+  def apply_variant_defaults(props), do: props
+
+  @doc """
+  Canonical prop normalization shared by `Dala.Ui.Widgets` constructors and the
+  screen DSL render builder.
+
+  Applies component aliases/defaults, variant presets, and transforms, then
+  keeps only props declared by the component registry.
+  """
+  @spec normalize_props(atom(), map()) :: map()
+  def normalize_props(name, props) when is_atom(name) and is_map(props) do
+    case get(name) do
+      nil ->
+        props
+
+      comp ->
+        props
+        |> preprocess_props(name)
+        |> apply_transform(comp)
+        |> Map.take(comp.props)
+    end
+  end
+
+  @doc """
+  Build a render node with canonicalized props.
+
+  Shared by `Dala.Ui.Widgets` and the Spark DSL builder so both authoring
+  surfaces produce identical node maps.
+  """
+  @spec build_node(atom(), map() | keyword(), [term()]) :: map()
+  def build_node(name, props, children \\ []) when is_atom(name) and is_list(children) do
+    props = if is_list(props), do: Map.new(props), else: props
+
+    case get(name) do
+      nil ->
+        %{type: name, props: props, children: children}
+
+      comp ->
+        %{type: comp.type, props: normalize_props(name, props), children: children}
+    end
+  end
+
+  defp preprocess_props(props, :text) do
+    props
+    |> apply_variant_defaults()
+    |> Map.put_new(:text_color, :on_surface)
+  end
+
+  defp preprocess_props(props, :button) do
+    props
+    |> Map.put_new(:text, props[:title])
+    |> Map.put_new(:text_color, :on_primary)
+  end
+
+  defp preprocess_props(props, :divider) do
+    case props do
+      %{thickness: thickness} when is_number(thickness) ->
+        Map.put(props, :thickness, thickness / 1)
+
+      _ ->
+        props
+    end
+  end
+
+  defp preprocess_props(props, :spacer) do
+    cond do
+      Map.has_key?(props, :fixed_size) -> props
+      Map.has_key?(props, :size) -> Map.put_new(props, :fixed_size, props[:size])
+      true -> props
+    end
+  end
+
+  defp preprocess_props(props, :image) do
+    src = props[:src] || props[:source] || ""
+    Map.put(props, :src, src)
+  end
+
+  defp preprocess_props(props, :video) do
+    src = props[:src] || props[:source] || ""
+    Map.put(props, :src, src)
+  end
+
+  defp preprocess_props(props, :webview) do
+    url = props[:url] || props[:source] || ""
+
+    allow =
+      case props[:allow] do
+        list when is_list(list) -> Enum.join(list, ",")
+        other -> other
+      end
+
+    props
+    |> Map.put(:url, url)
+    |> maybe_put(:allow, allow)
+    |> Map.put_new(:show_url, false)
+  end
+
+  defp preprocess_props(props, name) when name in [:column, :row, :box] do
+    props
+    |> Map.put_new(:align_items, props[:alignment])
+    |> Map.put_new(:justify_content, props[:justify])
+    |> Enum.reject(fn {_k, v} -> is_nil(v) end)
+    |> Map.new()
+  end
+
+  defp preprocess_props(props, _name), do: props
+
+  defp maybe_put(map, _key, nil), do: map
+  defp maybe_put(map, key, value), do: Map.put(map, key, value)
+
+  defp apply_transform(props, %{transform: nil}), do: props
+  defp apply_transform(props, %{transform: transform}), do: transform.(props)
 end

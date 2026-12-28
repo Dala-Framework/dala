@@ -13,13 +13,157 @@ defmodule Dala.Spark.DslCompileHook do
   defmacro __before_compile__(env) do
     module = env.module
 
-    # Only verify modules that use Dala.Spark.Dsl
     if Module.get_attribute(module, :__dala_dsl__) do
       verify_and_warn(module, env)
     end
 
+    local_defs = local_defui_entries(module)
+
+    if Module.get_attribute(module, :__dala_dsl__) == true or local_defs != [] do
+      screen_calls =
+        if Module.get_attribute(module, :__dala_dsl__) do
+          module
+          |> Module.get_attribute(:__dala_dsl_entities__)
+          |> Dala.Spark.Dsl.component_calls()
+        else
+          []
+        end
+
+      defui_calls =
+        local_defs
+        |> Enum.flat_map(fn entry -> Map.get(entry, :calls, []) end)
+
+      validate_component_calls!(module, env, screen_calls ++ defui_calls, local_defs)
+    end
+
+    defui_fun =
+      if local_defs != [] do
+        metadata =
+          Enum.map(local_defs, fn entry ->
+            Map.take(entry, [:name, :arity, :handlers, :file, :line])
+          end)
+
+        quote do
+          @doc false
+          def __dala_defui__ do
+            unquote(Macro.escape(metadata))
+          end
+        end
+      else
+        quote do
+        end
+      end
+
     quote do
-      # no runtime code injected
+      unquote(defui_fun)
+    end
+  end
+
+  defp local_defui_entries(module) do
+    module
+    |> Module.get_attribute(:__dala_defui_defs__)
+    |> List.wrap()
+    |> Enum.reverse()
+  end
+
+  @doc false
+  @spec validate_component_calls!(module(), Macro.Env.t(), [map()], [map()]) :: :ok
+  def validate_component_calls!(module, env, calls, local_defs) do
+    local_map = Map.new(local_defs, fn entry -> {entry.name, entry} end)
+    imported = imported_components(module, env)
+
+    Enum.each(calls, fn call ->
+      validate_call!(module, env, call, local_map, imported)
+    end)
+
+    :ok
+  end
+
+  defp imported_components(module, env) do
+    module
+    |> Module.get_attribute(:__dala_components__)
+    |> List.wrap()
+    |> Enum.reduce(%{}, fn comp_mod, acc ->
+      case Code.ensure_compiled(comp_mod) do
+        {:module, _} ->
+          if function_exported?(comp_mod, :__dala_defui__, 0) do
+            comp_mod.__dala_defui__()
+            |> Enum.reduce(acc, fn entry, acc2 ->
+              entry =
+                if is_map(entry) do
+                  entry
+                else
+                  %{name: elem(entry, 0), arity: elem(entry, 1), handlers: []}
+                end
+
+              name = Map.get(entry, :name)
+              Map.put(acc2, name, Map.put_new(entry, :module, comp_mod))
+            end)
+          else
+            raise CompileError,
+              file: env.file,
+              line: env.line,
+              description:
+                "#{inspect(comp_mod)} is not a reusable component module (missing __dala_defui__/0)"
+          end
+
+        {:error, reason} ->
+          raise CompileError,
+            file: env.file,
+            line: env.line,
+            description:
+              "could not load component module #{inspect(comp_mod)}: #{inspect(reason)}"
+      end
+    end)
+  end
+
+  defp validate_call!(module, env, call, local_map, imported) do
+    call_module = Map.get(call, :module)
+
+    {entry, target_module} =
+      cond do
+        call_module in [nil, :local] ->
+          {Map.get(local_map, call.name), module}
+
+        is_atom(call_module) ->
+          {Map.get(imported, call.name), call_module}
+
+        true ->
+          {nil, call_module}
+      end
+
+    cond do
+      entry == nil ->
+        valid_names =
+          (Map.keys(Dala.Ui.Component.components()) ++
+             Map.keys(local_map) ++ Map.keys(imported))
+          |> Enum.uniq()
+
+        suggestion = Dala.Spark.DslVerifier.closest_match(call.name, valid_names)
+        hint = if suggestion, do: " Did you mean :#{suggestion}?", else: ""
+
+        raise CompileError,
+          file: env.file,
+          line: call.line,
+          description:
+            "Unknown component :#{call.name}.#{hint} Run `mix dala.verify --components` to see all available components."
+
+      call.arity != Map.get(entry, :arity, 0) ->
+        raise CompileError,
+          file: env.file,
+          line: call.line,
+          description:
+            "#{inspect(target_module)}.#{call.name}/#{Map.get(entry, :arity, 0) + 1} called with #{call.arity} argument(s)"
+
+      Map.get(call, :has_block?, false) ->
+        raise CompileError,
+          file: env.file,
+          line: call.line,
+          description:
+            "defui component #{call.name} takes positional arguments only — no do-blocks or keyword options"
+
+      true ->
+        :ok
     end
   end
 

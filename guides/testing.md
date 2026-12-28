@@ -1,6 +1,10 @@
 # Testing
 
-Dala supports two levels of testing: unit tests for screen logic (no device required) and live inspection of a running app via Erlang distribution.
+Use this guide for two workflows:
+- **Unit tests** for screen logic (no device required) using `Dala.Screen.start_link/2` in `:no_render` mode.
+- **Live inspection/interaction** against a running app using `Dala.Test` over Erlang distribution.
+
+**Prerequisites (live testing):** a connected running node (`mix dala.connect`) and a known node name (e.g. `:"my_app_ios@127.0.0.1"`).
 
 ## Unit testing screens
 
@@ -88,6 +92,13 @@ Dala.Test.find(node, "Increment")
 
 # Full snapshot (screen + assigns + nav stack + widget tree)
 Dala.Test.inspect(node)
+
+# Wait for async state changes
+Dala.Test.wait_until(node, fn n -> Dala.Test.screen(n) == MyApp.HomeScreen end, timeout: 2000)
+
+# Runtime logs (useful when UI looks stuck)
+Dala.Test.set_log_level(node, :debug)
+Dala.Test.logs(node, limit: 50)
 #=> %{
 #=>   screen: MyApp.HomeScreen,
 #=>   assigns: %{count: 3, ...},
@@ -236,3 +247,9 @@ Run only integration tests:
 ```bash
 mix test --only integration
 ```
+
+## Related guides
+
+- [agentic_coding.md](agentic_coding.md) — agent loop using `Dala.Test` and MCP tools.
+- [getting_started.md](getting_started.md) — deploy a running app before live tests.
+- [troubleshooting.md](troubleshooting.md) — connection/startup issues.

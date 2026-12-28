@@ -38,8 +38,9 @@ defmodule Dala.Hardware.Bluetooth do
   Check current Bluetooth state.
   """
   @spec state() :: state()
-  def state do
-    Dala.Platform.Native.bluetooth_state()
+  @spec state(module()) :: state()
+  def state(native \\ default_native()) do
+    native.bluetooth_state()
   end
 
   @doc """
@@ -52,10 +53,11 @@ defmodule Dala.Hardware.Bluetooth do
   Found devices arrive as `:bluetooth, :device_found` messages.
   """
   @spec start_scan(Dala.Socket.t(), keyword()) :: Dala.Socket.t()
-  def start_scan(socket, opts \\ []) do
+  @spec start_scan(Dala.Socket.t(), keyword(), module()) :: Dala.Socket.t()
+  def start_scan(socket, opts \\ [], native \\ default_native()) do
     services = Keyword.get(opts, :services, [])
     timeout_ms = Keyword.get(opts, :timeout_ms, 10_000)
-    Dala.Platform.Native.bluetooth_start_scan(services, timeout_ms)
+    native.bluetooth_start_scan(services, timeout_ms)
     socket
   end
 
@@ -63,8 +65,9 @@ defmodule Dala.Hardware.Bluetooth do
   Stop scanning for devices.
   """
   @spec stop_scan(Dala.Socket.t()) :: Dala.Socket.t()
-  def stop_scan(socket) do
-    Dala.Platform.Native.bluetooth_stop_scan()
+  @spec stop_scan(Dala.Socket.t(), module()) :: Dala.Socket.t()
+  def stop_scan(socket, native \\ default_native()) do
+    native.bluetooth_stop_scan()
     socket
   end
 
@@ -74,8 +77,9 @@ defmodule Dala.Hardware.Bluetooth do
   Device ID is obtained from `:device_found` event.
   """
   @spec connect(Dala.Socket.t(), device_id()) :: Dala.Socket.t()
-  def connect(socket, device_id) do
-    Dala.Platform.Native.bluetooth_connect(device_id)
+  @spec connect(Dala.Socket.t(), device_id(), module()) :: Dala.Socket.t()
+  def connect(socket, device_id, native \\ default_native()) do
+    native.bluetooth_connect(device_id)
     socket
   end
 
@@ -83,8 +87,9 @@ defmodule Dala.Hardware.Bluetooth do
   Disconnect from a BLE device.
   """
   @spec disconnect(Dala.Socket.t(), device_id()) :: Dala.Socket.t()
-  def disconnect(socket, device_id) do
-    Dala.Platform.Native.bluetooth_disconnect(device_id)
+  @spec disconnect(Dala.Socket.t(), device_id(), module()) :: Dala.Socket.t()
+  def disconnect(socket, device_id, native \\ default_native()) do
+    native.bluetooth_disconnect(device_id)
     socket
   end
 
@@ -92,8 +97,9 @@ defmodule Dala.Hardware.Bluetooth do
   Discover services for a connected device.
   """
   @spec discover_services(Dala.Socket.t(), device_id()) :: Dala.Socket.t()
-  def discover_services(socket, device_id) do
-    Dala.Platform.Native.bluetooth_discover_services(device_id)
+  @spec discover_services(Dala.Socket.t(), device_id(), module()) :: Dala.Socket.t()
+  def discover_services(socket, device_id, native \\ default_native()) do
+    native.bluetooth_discover_services(device_id)
     socket
   end
 
@@ -103,13 +109,16 @@ defmodule Dala.Hardware.Bluetooth do
   Results arrive as `:bluetooth, :characteristic_read` message.
   """
   @spec read_characteristic(Dala.Socket.t(), device_id(), uuid(), uuid()) :: Dala.Socket.t()
-  def read_characteristic(socket, device_id, service_uuid, characteristic_uuid) do
-    Dala.Platform.Native.bluetooth_read_characteristic(
-      device_id,
-      service_uuid,
-      characteristic_uuid
-    )
-
+  @spec read_characteristic(Dala.Socket.t(), device_id(), uuid(), uuid(), module()) ::
+          Dala.Socket.t()
+  def read_characteristic(
+        socket,
+        device_id,
+        service_uuid,
+        characteristic_uuid,
+        native \\ default_native()
+      ) do
+    native.bluetooth_read_characteristic(device_id, service_uuid, characteristic_uuid)
     socket
   end
 
@@ -120,12 +129,22 @@ defmodule Dala.Hardware.Bluetooth do
   """
   @spec write_characteristic(Dala.Socket.t(), device_id(), uuid(), uuid(), binary()) ::
           Dala.Socket.t()
-  def write_characteristic(socket, device_id, service_uuid, characteristic_uuid, value) do
-    Dala.Platform.Native.bluetooth_write_characteristic(
+  @spec write_characteristic(Dala.Socket.t(), device_id(), uuid(), uuid(), binary(), module()) ::
+          Dala.Socket.t()
+  def write_characteristic(
+        socket,
+        device_id,
+        service_uuid,
+        characteristic_uuid,
+        value,
+        native \\ default_native()
+      ) do
+    native.bluetooth_write_characteristic(
       device_id,
       service_uuid,
       characteristic_uuid,
-      value
+      value,
+      :with_response
     )
 
     socket
@@ -137,8 +156,9 @@ defmodule Dala.Hardware.Bluetooth do
   Notifications arrive as `:bluetooth, :notification_received` messages.
   """
   @spec subscribe(Dala.Socket.t(), device_id(), uuid(), uuid()) :: Dala.Socket.t()
-  def subscribe(socket, device_id, service_uuid, characteristic_uuid) do
-    Dala.Platform.Native.bluetooth_subscribe(device_id, service_uuid, characteristic_uuid)
+  @spec subscribe(Dala.Socket.t(), device_id(), uuid(), uuid(), module()) :: Dala.Socket.t()
+  def subscribe(socket, device_id, service_uuid, characteristic_uuid, native \\ default_native()) do
+    native.bluetooth_subscribe(device_id, service_uuid, characteristic_uuid)
     socket
   end
 
@@ -146,8 +166,17 @@ defmodule Dala.Hardware.Bluetooth do
   Unsubscribe from notifications for a characteristic.
   """
   @spec unsubscribe(Dala.Socket.t(), device_id(), uuid(), uuid()) :: Dala.Socket.t()
-  def unsubscribe(socket, device_id, service_uuid, characteristic_uuid) do
-    Dala.Platform.Native.bluetooth_unsubscribe(device_id, service_uuid, characteristic_uuid)
+  @spec unsubscribe(Dala.Socket.t(), device_id(), uuid(), uuid(), module()) :: Dala.Socket.t()
+  def unsubscribe(
+        socket,
+        device_id,
+        service_uuid,
+        characteristic_uuid,
+        native \\ default_native()
+      ) do
+    native.bluetooth_unsubscribe(device_id, service_uuid, characteristic_uuid)
     socket
   end
+
+  defp default_native, do: Application.get_env(:dala, :native_module, Dala.Platform.Native)
 end

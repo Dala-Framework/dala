@@ -54,8 +54,11 @@ defmodule Dala.Platform.Settings do
   Returns the socket unchanged.
   """
   @spec watch(Dala.Socket.t(), String.t()) :: Dala.Socket.t()
-  def watch(socket, key) when is_binary(key) do
-    Dala.Platform.Native.settings_watch(key)
+  @spec watch(Dala.Socket.t(), String.t(), module()) :: Dala.Socket.t()
+  def watch(socket, key, native \\ default_native()) when is_binary(key) do
+    native.settings_watch(key)
     socket
   end
+
+  defp default_native, do: Application.get_env(:dala, :native_module, Dala.Platform.Native)
 end

@@ -1,6 +1,10 @@
 # Troubleshooting
 
-## Start here: mix dala.doctor
+Use this guide when setup, deploy, runtime startup, or device connection fails.
+
+## Start here: `mix dala.doctor`
+
+`mix dala.doctor` is provided by `dala_dev` and checks tools, config, OTP caches, and connected devices.
 
 Before diving into specific issues, run:
 
@@ -424,3 +428,11 @@ lsof -i :9101
 
 If something else is using it, configure a different dist port in
 `Dala.Connectivity.Dist.ensure_started/1` and update `dala.exs` accordingly.
+
+
+## Related guides
+
+- [getting_started.md](getting_started.md) — setup/deploy flow.
+- [device_setup.md](device_setup.md) — Bluetooth/WiFi/storage feature setup checks.
+- [ios_physical_device.md](ios_physical_device.md) — iOS provisioning/signing details.
+- [agentic_coding.md](agentic_coding.md) — live inspection with `Dala.Test`.

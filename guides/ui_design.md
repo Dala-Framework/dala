@@ -1,172 +1,121 @@
 # UI Design Guide
 
-This guide explains how to design UI components in Dala using the Spark DSL.
+Use this guide for practical patterns when building Dala screens with the Spark DSL.
 
-The DSL style uses `Dala.Spark.Dsl` to define screens declaratively with automatic boilerplate generation.
+**Related guides:** [spark_dsl.md](spark_dsl.md) (full DSL reference), [components.md](components.md) (component/prop reference), [styling.md](styling.md), [theming.md](theming.md).
 
-## Quick Comparison
+## Recommended screen shape
 
-| Aspect | DSL Style |
-|--------|----------|
-| Syntax | `dala do...end` block |
-| Learning curve | Declarative, less Elixir boilerplate |
-| State management | `attribute` declarations, auto-generated `mount/3` |
-| Render function | Auto-generated from `screen` block |
-| @ref syntax | `@count` expands to `assigns.count` |
-| Compile-time checks | Attribute types, handler verification |
-| Best for | Standard screens, rapid prototyping |
-
-## DSL Style (Spark DSL)
-
-The DSL style uses `Dala.Spark.Dsl` to define screens declaratively with automatic boilerplate generation.
-
-### Basic Structure
+Keep screens in three parts: **state** (attributes), **view** (screen tree), **logic** (`handle_event/3`).
 
 ```elixir
 defmodule MyApp.CounterScreen do
   use Dala.Spark.Dsl
 
-  dala do
+  attributes do
     attribute :count, :integer, default: 0
+  end
 
-    screen name: :counter do
+  screen name: :counter do
+    column padding: :space_md, gap: :space_sm do
       text "Count: @count", text_size: :xl
-      spacer size: 16
       button "Increment", on_tap: :increment
     end
   end
 
   def handle_event(:increment, _params, socket) do
-    new_count = Dala.Socket.get(socket, :count) + 1
-    socket = Dala.Socket.assign(socket, :count, new_count)
-    {:noreply, socket}
+    {:noreply, Dala.Socket.assign(socket, :count, socket.assigns.count + 1)}
   end
 end
 ```
 
-### Key Points
+## Patterns
 
-- **Attributes**: Declare state with `attribute :name, :type, default: value`
-- **@ref syntax**: Use `@count` in strings to reference assigns (expanded at compile time)
-- **Auto-generation**: `mount/3` and `render/1` are generated automatically
-- **Handlers**: Reference as atoms (`:increment`) instead of `{self(), :tag}` tuples
-- **Events**: Use `handle_event/3` instead of `handle_info/2` for component events
+### 1. Keep state explicit
 
-## Component Design Patterns
-
-### Shared Components
-
-Use helper functions within the DSL:
+Declare UI state as attributes with defaults so `mount/3` is generated consistently.
 
 ```elixir
-defmodule MyApp.CounterScreen do
-  use Dala.Spark.Dsl
-
-  dala do
-    attribute :count, :integer, default: 0
-
-    screen name: :counter do
-      text "Count: @count"
-      my_button "Increment", on_tap: :increment
-    end
-  end
-
-  # Helper function for DSL
-  def my_button(label, opts) do
-    button label, Keyword.merge([background: :primary, text_color: :on_primary], opts)
-  end
-
-  def handle_event(:increment, _params, socket) do
-    new_count = Dala.Socket.get(socket, :count) + 1
-    socket = Dala.Socket.assign(socket, :count, new_count)
-    {:noreply, socket}
-  end
-end
-```
-
-### Conditional Rendering
-
-```elixir
-dala do
-  attribute :show_details, :boolean, default: false
-
-  screen do
-    text "Always visible"
-    if @show_details do
-      text "Details here"
-    else
-      text "Hidden"
-    end
-  end
-end
-```
-
-### Lists and Iteration
-
-```elixir
-dala do
+attributes do
+  attribute :loading, :boolean, default: false
   attribute :items, :list, default: []
+  attribute :query, :string, default: ""
+end
+```
 
-  screen do
-    column do
-      {Enum.map(@items, fn item ->
-        text item, padding: :space_sm
-      end)}
+### 2. Use `@ref` for readable views
+
+Use `@count` / `@query` in strings or prop positions (where supported by the DSL) to keep the view tied to state.
+
+```elixir
+text "Hello, @name"
+text @query
+```
+
+### 3. Compose with small helpers
+
+Extract repeated UI into local helpers/components.
+
+```elixir
+defp section_title(label) do
+  text label, variant: :title
+end
+```
+
+For reusable component trees across modules, plain map/struct builders (including `Dala.Ui.Widgets` functions) can be composed into DSL trees.
+
+### 4. Conditional and list rendering
+
+Use normal Elixir control flow inside the screen block.
+
+```elixir
+screen do
+  if @loading do
+    text "Loading..."
+  else
+    for item <- @items, id: item.id do
+      text item.name
     end
   end
 end
 ```
 
-## Event Handling
+### 5. Handle events by atom
 
-In DSL style, event handlers are atoms that map directly to `handle_event/3` clauses:
+Use atom tags in `on_tap`/event props and matching `handle_event/3` clauses.
 
 ```elixir
-dala do
-  screen do
-    button "Save", on_tap: :save
-  end
-end
+button "Save", on_tap: :save
 
 def handle_event(:save, _params, socket) do
-  # Handle save
   {:noreply, socket}
 end
 ```
 
-## Styling and Theming
+## Styling
 
-`Dala.Style` works for reusable styles:
+Prefer theme tokens (`:space_md`, `:primary`, text variants) for consistency. Use `Dala.Style` for reusable style bundles.
 
 ```elixir
-@card_style %Dala.Style{props: %{background: :surface, padding: :space_md}}
+@card_style %Dala.Style{props: %{background: :surface, padding: :space_md, corner_radius: :radius_md}}
 
-dala do
-  screen do
-    box style: @card_style do
-      text "Hello"
-    end
+screen do
+  box style: @card_style do
+    text "Hello"
   end
 end
 ```
 
-## Best Practices
+## Common pitfalls
 
-- Use descriptive attribute names
-- Leverage `@ref` syntax for cleaner templates
-- Keep `handle_event/3` functions focused
-- Use the `screen` block for static layouts, expression slots for dynamic content
+- **Deprecated wrapper:** avoid old `dala do ... end` top-level wrapper; use `attributes` + `screen` sections.
+- **Unknown props:** invalid prop names fail compile-time verification (intentional).
+- **Undeclared refs:** `@foo` with no attribute warns and renders empty.
+- **Missing handlers:** event atoms without `handle_event/3` clauses produce compile warnings.
 
-For shared utilities, `Dala.Ui.Widgets` functions return plain maps that work with the DSL:
+## Checklist
 
-```elixir
-# Works in both sigil and DSL screens
-Dala.Ui.Widgets.text(text: "Hello")
-```
-
-## Further Reading
-
-- [Components](components.md) — DSL component reference
-- [Spark DSL](spark_dsl.md) — In-depth DSL documentation
-- [Theming](theming.md) — Colors, spacing, and typography tokens
-- [Events](events.md) — Event system and message passing
+- [ ] Attributes have sensible defaults.
+- [ ] Event atoms have matching `handle_event/3` clauses.
+- [ ] Examples/snippets use current DSL syntax.
+- [ ] Repeated UI is extracted into helpers/components.

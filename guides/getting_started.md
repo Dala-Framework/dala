@@ -1,11 +1,17 @@
 # Getting Started
 
-Dala runs on iOS and Android. Pick your target — you don't need both.
+Use this guide to create your first Dala project, install the runtime, and deploy to a simulator/emulator or device.
 
-→ [iOS only](#ios-only)
-→ [Android only](#android-only)
-→ [Both platforms](#both-platforms)
-→ [LiveView projects](#liveview-projects)
+**Prerequisites**
+- Elixir + Hex installed
+- `dala_new` archive installed (`mix archive.install hex dala_new`)
+- Platform toolchain for your target (Xcode for iOS, Android Studio/SDK/JDK for Android)
+
+**Pick a path**
+- [iOS only](#ios-only)
+- [Android only](#android-only)
+- [Both platforms](#both-platforms)
+- [LiveView projects](#liveview-projects)
 
 ---
 
@@ -372,16 +378,10 @@ mix dala.install
 Caches the OTP runtimes, generates a placeholder app icon, and finalises the
 build config.
 
-### 3. Configure and create the database
+Note: the generated LiveView starter uses CubDB for notes, so no database setup
+or migrations are required.
 
-Edit `config/dev.exs` to point at your dev database (the Phoenix-generated
-defaults work for most local Postgres setups), then:
-
-```bash
-mix ecto.create && mix ecto.migrate
-```
-
-### 4. Run the Phoenix server once (required)
+### 3. Run the Phoenix server once (required)
 
 This downloads JS/CSS dependencies and compiles static assets. **Skipping
 this step is the most common cause of a blank-screen first deploy** — the
@@ -395,7 +395,7 @@ mix phx.server
 Open `http://localhost:4000` in your browser to confirm it loads, then stop
 the server (`Ctrl-C`).
 
-### 5. Deploy to device
+### 4. Deploy to device
 
 ```bash
 mix dala.deploy --native
@@ -404,7 +404,7 @@ mix dala.deploy --native
 The native app starts your Phoenix server at `http://127.0.0.1:4000/` and
 loads it in a WebView.
 
-### 6. Verify the LiveView bridge
+### 5. Verify the LiveView bridge
 
 After the app launches, open the WebView in a remote inspector (Safari Web
 Inspector for iOS, `chrome://inspect` for Android) and run:
@@ -593,7 +593,7 @@ target.
   project — last project deployed wins. Override with `DALA_SIM_RUNTIME_DIR`.
   Older projects use `/tmp/otp-ios-sim` instead, which `dala.cache` still lists.
 - **`~/Library/Caches/elixir_make/`** (macOS) or `~/.cache/elixir_make/`
-  (Linux) — pre-built NIF tarballs that `exqlite` and other NIF deps download
+  (Linux) — pre-built NIF tarballs that NIF-using deps download
   instead of recompiling from source. Owned by `elixir_make`, not Dala.
 
 To inspect or clear them:
@@ -639,14 +639,14 @@ Then define the screen:
 defmodule MyApp.HomeScreen do
   use Dala.Spark.Dsl
 
-  dala do
+  attributes do
     attribute :count, :integer, default: 0
+  end
 
-    screen name: :home do
-      column padding: 24, gap: 16 do
-        text "Count: @count", text_size: :xl
-        button "Tap me", on_tap: :increment
-      end
+  screen name: :home do
+    column padding: 24, gap: 16 do
+      text "Count: @count", text_size: :xl
+      button "Tap me", on_tap: :increment
     end
   end
 
@@ -672,8 +672,15 @@ side effects. The `changed` map is tracked automatically — no manual bookkeepi
 - [Components](components.md) — full component reference
 - [Navigation](navigation.md) — stack, tab bar, drawer, push/pop
 - [Theming](theming.md) — color tokens, named themes, runtime switching
-- [Data & Persistence](data.md) — Ecto + SQLite for structured data
+- [Data & Persistence](data.md) — CubDB for structured local data
 - [Device Capabilities](device_capabilities.md) — camera, location, haptics, notifications
 - [LiveView Mode](liveview.md) — full Phoenix LiveView app inside a native WebView (the two-bridge architecture, `mix dala.enable liveview`)
 - [Testing](testing.md) — unit tests and live device inspection
 - [Troubleshooting](troubleshooting.md) — if something isn't working, start here
+
+## Related guides
+
+- [device_setup.md](device_setup.md) — feature/project setup checks (Bluetooth/WiFi/storage) and runtime diagnostics.
+- [ios_physical_device.md](ios_physical_device.md) — detailed iOS device provisioning/signing notes.
+- [troubleshooting.md](troubleshooting.md) — common setup and deploy failures.
+- [agentic_coding.md](agentic_coding.md) — inspect and drive a running app from an agent session.

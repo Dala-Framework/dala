@@ -1,71 +1,93 @@
 # Dala Guides
 
-Quick reference for all Dala documentation. Files are in `dala/guides/`.
+Start here for Dala documentation. This index covers every guide in `guides/`.
+
+**How to use these guides**
+- New to Dala: read [Getting Started](getting_started.md), then [Components](components.md) and [Navigation](navigation.md).
+- Building UI: use [Spark DSL](spark_dsl.md), [UI Design](ui_design.md), [Theming](theming.md), and [Styling](styling.md).
+- Debugging/runtime internals: use [Architecture](architecture.md), [Render Engine](render_engine.md), [Binary Protocol](binary_protocol.md), and [Troubleshooting](troubleshooting.md).
 
 ## Orientation
 
 | Guide | Description |
 |-------|-------------|
-| [agentic_coding.md](agentic_coding.md) | AI agent workflow: Dala.Test, MCP tools, round-trip loop |
-| [why_beam.md](why_beam.md) | BEAM-on-mobile pitch: concurrency, hot-code, distribution |
-| [getting_started.md](getting_started.md) | First app setup, REPL, basic screen |
+| [getting_started.md](getting_started.md) | First project setup, install/deploy flow, and first run on iOS/Android. |
+| [agentic_coding.md](agentic_coding.md) | Agent workflow for driving Dala apps via `Dala.Test`, BEAM state, and MCP tools. |
+| [device_setup.md](device_setup.md) | Device/emulator/simulator setup and common connectivity checks. |
+| [testing.md](testing.md) | Unit-testing screens and live inspection/interaction with `Dala.Test`. |
+| [troubleshooting.md](troubleshooting.md) | Common build/runtime/device issues and practical fixes. |
 
-## Architecture
-
-| Guide | Description |
-|-------|-------------|
-| [architecture.md](architecture.md) | System overview, native cocoon model |
-| [render_engine.md](render_engine.md) | Elixir → binary protocol → NIF → SwiftUI/Compose pipeline |
-| [event_model.md](event_model.md) | Event envelope, addressing, routing, targets |
-| [event_audit.md](event_audit.md) | Event props audit: tap, swipe, long-press, etc. |
-| [screen_lifecycle.md](screen_lifecycle.md) | Screen start, stop, navigation lifecycle |
-
-## UI & Design
+## Architecture & Runtime
 
 | Guide | Description |
 |-------|-------------|
-| [ui_design.md](ui_design.md) | Spark DSL patterns and UI best practices |
-| [spark_dsl.md](spark_dsl.md) | Spark DSL deep dive: attributes, @ref, handlers |
-| [components.md](components.md) | DSL component reference |
-| [theming.md](theming.md) | Colors, spacing, typography tokens |
-| [styling.md](styling.md) | `Dala.Style` usage, reusable styles |
-| [navigation.md](navigation.md) | Stack navigation, push/pop/reset |
+| [architecture.md](architecture.md) | System overview: Dala runtime, native bridge, and app model. |
+| [build_and_beam_loading.md](build_and_beam_loading.md) | How builds are packaged and how BEAM code is loaded on device. |
+| [screen_lifecycle.md](screen_lifecycle.md) | Screen process lifecycle, callbacks, render/update flow. |
+| [screen_manager_pubsub.md](screen_manager_pubsub.md) | Screen management and PubSub-related runtime behavior. |
+| [message_bus.md](message_bus.md) | Message bus concepts and usage patterns. |
+| [security.md](security.md) | Security considerations and platform/runtime constraints. |
 
-## Data & Persistence
-
-| Guide | Description |
-|-------|-------------|
-| [data.md](data.md) | Ecto/SQLite layers |
-| [events.md](events.md) | Event system and message passing |
-
-## Platform-Specific
+## Rendering & Events
 
 | Guide | Description |
 |-------|-------------|
-| [ios_physical_device.md](ios_physical_device.md) | Provisioning, build chain, gotchas |
-| [ios_ml_support.md](ios_ml_support.md) | Nx, Axon, EMLX on iOS |
-| [emlx_ios_summary.md](emlx_ios_summary.md) | EMLX setup summary |
-| [device_capabilities.md](device_capabilities.md) | Detecting platform features |
+| [render_engine.md](render_engine.md) | Runtime render flow from Elixir UI trees to native UI updates. |
+| [binary_protocol.md](binary_protocol.md) | Binary wire-format spec (v4) used by renderer/NIF/native bridges. |
+| [ui_render_pipeline.md](ui_render_pipeline.md) | Deep implementation walkthrough for the end-to-end render pipeline. |
+| [events.md](events.md) | Event handling basics and common usage patterns. |
+| [event_model.md](event_model.md) | Event envelope/routing model and concepts. |
+| [event_audit.md](event_audit.md) | Event prop/support audit and implementation status notes. |
 
-## Native & NIF
-
-| Guide | Description |
-|-------|-------------|
-| [rustler_in_mob.md](rustler_in_mob.md) | Extending Dala with Rust NIFs |
-| [rustler_message_sending.md](rustler_message_sending.md) | Message sending from native callbacks |
-
-## Deployment & Operations
+## UI & DSL
 
 | Guide | Description |
 |-------|-------------|
-| [publishing.md](publishing.md) | App Store / TestFlight (links to dala_dev detailed guide) |
-| [testing.md](testing.md) | `Dala.Test` module, writing tests |
-| [security.md](security.md) | Security considerations |
-| [troubleshooting.md](troubleshooting.md) | Common issues, AGENTS.md pre-empt rules |
-| [liveview.md](liveview.md) | Phoenix LiveView wrapper mode |
+| [spark_dsl.md](spark_dsl.md) | Spark DSL for declarative screens: attributes, layout, refs, handlers. |
+| [components.md](components.md) | Component reference and prop patterns for DSL/map UI trees. |
+| [ui_design.md](ui_design.md) | UI design patterns and best practices for Dala screens. |
+| [navigation.md](navigation.md) | Stack/tab/drawer navigation patterns and examples. |
+| [theming.md](theming.md) | Theme tokens (colors/spacing/radius/type) and usage. |
+| [styling.md](styling.md) | Reusable style patterns with `Dala.Style`. |
+
+## Data & Platform APIs
+
+| Guide | Description |
+|-------|-------------|
+| [data.md](data.md) | Local data patterns and persistence guidance. |
+| [storage.md](storage.md) | Files/blobs/photos storage APIs and platform notes. |
+| [device_capabilities.md](device_capabilities.md) | Device capability/permission APIs and usage patterns. |
+| [plugin_architecture.md](plugin_architecture.md) | Plugin lifecycle, capabilities, and registration model. |
+| [liveview.md](liveview.md) | Phoenix LiveView wrapper/integration mode. |
+
+## Native, ML, Media & GPU
+
+| Guide | Description |
+|-------|-------------|
+| [rustler_complete.md](rustler_complete.md) | Rust NIF/Rustler integration notes for Dala native extensions. |
+| [ios_ml_support.md](ios_ml_support.md) | ML support on iOS (Nx/EMLX/CoreML/ONNX paths and constraints). |
+| [emlx_ios_summary.md](emlx_ios_summary.md) | EMLX-focused iOS setup/usage summary. |
+| [ml_training.md](ml_training.md) | Training workflows and guidance for ML in Dala contexts. |
+| [ex_burn.md](ex_burn.md) | ExBurn/Burn integration for Nx-backed ML workflows. |
+| [media_runtime.md](media_runtime.md) | Media runtime: video/scene graph/clock/filter concepts and APIs. |
+| [gpu_compute.md](gpu_compute.md) | GPU compute APIs (EXCubeCL) for buffers/kernels/pipelines. |
+| [gpu_render_pipeline.md](gpu_render_pipeline.md) | GPU rendering pipeline notes and integration points. |
+
+## Release & Device Operations
+
+| Guide | Description |
+|-------|-------------|
+| [ios_physical_device.md](ios_physical_device.md) | iOS physical-device provisioning, signing, deploy, and gotchas. |
+| [publishing.md](publishing.md) | Publishing/release guidance (App Store/TestFlight and related flow). |
+
+## Meta
+
+| Guide | Description |
+|-------|-------------|
+| [CATALOG.md](CATALOG.md) | Catalog view of available guides (see this README as canonical index). |
 
 ## Cross-Repo Docs
 
-- **dala_dev guides** — build, deploy, devices: see `dala_dev/CLAUDE.md`
-- **dala_new templates** — project generator: see `dala_new/CLAUDE.md`
-- **AGENTS.md** — orientation for all repos: `dala/AGENTS.md`, `dala_dev/AGENTS.md`, `dala_new/AGENTS.md`
+- **dala_dev** (build/deploy/device tooling): see `../dala_dev/CLAUDE.md` and `../dala_dev/guides/` when working in this workspace.
+- **dala_new** (project generator): see `../dala_new/CLAUDE.md`.
+- **Repo orientation**: see `../AGENTS.md`.

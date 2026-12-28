@@ -1,5 +1,7 @@
 # File Storage
 
+Use this guide for app-local file/blob/photo storage APIs (`Dala.Storage.*`, `Dala.Media.Photos`) and platform caveats.
+
 Dala provides a file storage API for reading, writing, and managing files on-device. `Dala.Storage` is the public facade (backed by `Dala.Storage.Storage`), and operations use named locations or safe location-relative paths instead of raw absolute paths.
 
 ## Locations
@@ -315,3 +317,9 @@ defmodule MyApp do
   end
 end
 ```
+
+## Related guides
+
+- [data.md](data.md)
+- [device_capabilities.md](device_capabilities.md)
+- [security.md](security.md)

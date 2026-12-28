@@ -2,28 +2,15 @@ defmodule Dala.Media.Photos do
   @compile {:nowarn_undefined, [:Nx]}
   @moduledoc """
   Photo / video library picker.
-
-  On iOS 14+ no permission is required (the picker itself is sandboxed).
-  On Android, `READ_MEDIA_IMAGES` / `READ_MEDIA_VIDEO` may be needed.
-
-  Results arrive as:
-
-      handle_info({:photos, :picked,    items},   socket)
-      handle_info({:photos, :cancelled},           socket)
-
-  Each item in `items` is:
-
-      %{path: "/tmp/dala_pick_xxx.jpg", type: :image | :video,
-        width: 1920, height: 1080}
-
-  iOS: `PHPickerViewController`. Android: `PickMultipleVisualMedia`.
   """
 
   @spec pick(Dala.Socket.t(), keyword()) :: Dala.Socket.t()
   def pick(socket, opts \\ []) do
     max = Keyword.get(opts, :max, 1)
     types = Keyword.get(opts, :types, [:image]) |> Enum.map(&Atom.to_string/1)
-    Dala.Platform.Native.photos_pick(max, types)
+    native().photos_pick(max, types)
     socket
   end
+
+  defp native, do: Application.get_env(:dala, :native_module, Dala.Platform.Native)
 end

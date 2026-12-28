@@ -1,6 +1,20 @@
 # Navigation
 
-Dala supports three navigation patterns: stack, tab bar, and drawer. These are declared in your app module and managed through `Dala.Socket` functions in your screen callbacks.
+Use this guide to declare app navigation (`stack`, `tab_bar`, `drawer`) and move between screens from callbacks.
+
+Dala supports three navigation patterns: stack, tab bar, and drawer. Declare structure in your `Dala.App.navigation/1` callback and perform runtime navigation with `Dala.Socket` helpers.
+
+## Quick example
+
+```elixir
+def navigation(_platform) do
+  screens([MyApp.HomeScreen, MyApp.DetailScreen])
+  stack(:home, root: MyApp.HomeScreen)
+end
+
+# in a screen callback
+{:noreply, Dala.Socket.push_screen(socket, MyApp.DetailScreen, %{id: 42})}
+```
 
 ## Declaring navigation structure
 
@@ -187,3 +201,10 @@ stack(:home, root: MyApp.HomeScreen)
 # Later, anywhere:
 Dala.Socket.push_screen(socket, :home)  # resolves to MyApp.HomeScreen
 ```
+
+
+## Related guides
+
+- [screen_lifecycle.md](screen_lifecycle.md) — mount/render/handle callbacks.
+- [getting_started.md](getting_started.md) — app setup.
+- [testing.md](testing.md) — navigate/pop assertions with `Dala.Test`.

@@ -1,6 +1,8 @@
 # Screen Lifecycle
 
-A Dala screen is a GenServer wrapped by `Dala.Screen`. Each screen in the navigation stack is a separate, supervised process. Understanding the lifecycle means understanding when each callback fires and what you can do in it.
+Use this guide to understand when screen callbacks run and where to put state, rendering, and side effects.
+
+A Dala screen is a GenServer wrapped by `Dala.Screen`. Each screen in the navigation stack is a separate supervised process.
 
 ## Callbacks
 
@@ -292,3 +294,9 @@ end
 ## System back
 
 The framework handles the system back gesture (Android hardware back / swipe, iOS edge-pan) automatically. If there is a screen behind the current one in the navigation stack, it pops. If the stack is empty, the app exits. You do not need to handle `{:dala, :back}` unless you want to override this behaviour.
+
+## Related guides
+
+- [navigation.md](navigation.md) — push/pop and navigation structure.
+- [events.md](events.md) — event handling patterns.
+- [testing.md](testing.md) — unit-testing screen callbacks.

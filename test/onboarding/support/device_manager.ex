@@ -194,13 +194,8 @@ defmodule Dala.Onboarding.DeviceManager do
     end
   end
 
-  defp simctl(subcommand, opts \\ []) do
-    timeout = Keyword.get(opts, :timeout, 30_000)
-
-    case System.cmd("xcrun", ["simctl" | String.split(subcommand)],
-           stderr_to_stdout: true,
-           timeout: timeout
-         ) do
+  defp simctl(subcommand, _opts \\ []) do
+    case System.cmd("xcrun", ["simctl" | String.split(subcommand)], stderr_to_stdout: true) do
       {output, 0} -> {:ok, output}
       {output, code} -> {:error, "xcrun simctl #{subcommand} exited #{code}: #{output}"}
     end
@@ -244,7 +239,6 @@ defmodule Dala.Onboarding.DeviceManager do
              "pixel_6",
              "--force"
            ],
-           input: "no\n",
            stderr_to_stdout: true
          ) do
       {_, 0} -> :ok

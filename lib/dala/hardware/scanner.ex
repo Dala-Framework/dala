@@ -62,11 +62,15 @@ defmodule Dala.Hardware.Scanner do
   Options:
     - `formats: [format]` — list of barcode formats to detect (default `[:qr]`)
   """
+  @spec scan(Dala.Socket.t()) :: Dala.Socket.t()
   @spec scan(Dala.Socket.t(), keyword()) :: Dala.Socket.t()
-  def scan(socket, opts \\ []) do
+  @spec scan(Dala.Socket.t(), keyword(), module()) :: Dala.Socket.t()
+  def scan(socket, opts \\ [], native \\ default_native()) do
     formats = Keyword.get(opts, :formats, [:qr]) |> Enum.map(&Atom.to_string/1)
     formats_json = :json.encode(formats)
-    Dala.Platform.Native.scanner_scan(formats_json)
+    native.scanner_scan(formats_json)
     socket
   end
+
+  defp default_native, do: Application.get_env(:dala, :native_module, Dala.Platform.Native)
 end

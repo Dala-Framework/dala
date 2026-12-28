@@ -1,5 +1,9 @@
 # Event System Audit (Batch 2)
 
+Use this guide as a status/audit snapshot of event prop support and native mappings.
+
+**Scope:** audit/status reference (may lag implementation details). For usage see [events.md](events.md); for routing contract see [event_model.md](event_model.md).
+
 Snapshot of the event-emission surface as of Batch 1 completion. Pairs with
 `event_model.md` (the design) — this is "what's there now and how it maps."
 
@@ -123,6 +127,13 @@ Until that lands, the bridge module handles the existing list-tap shape:
 | `Dala.Event.Target` | 17 tests + 3 doctests (every target form + classification) |
 | `Dala.Event` | 20 tests + 4 doctests (dispatch, emit, matchers, test helpers) |
 | `Dala.Event.Bridge` | 19 tests + 4 doctests (each legacy shape + passthrough) |
-| `Dala.Renderer` | 9 new tests (Batch 3 + Batch 4 prop registration) |
+| `Dala.Ui.Renderer` | 9 new tests (Batch 3 + Batch 4 prop registration) |
 
 Total Dala.Event-related tests added in this pass: **125 + doctests**.
+
+
+## Related guides
+
+- [events.md](events.md)
+- [event_model.md](event_model.md)
+- [components.md](components.md)

@@ -144,6 +144,9 @@ defmodule Dala.Spark.DslVerifier do
       when kind in [:select, :action, :back] ->
         kind
 
+      [{:atom, _, name} | _] when is_atom(name) ->
+        name
+
       _ ->
         nil
     end
@@ -164,6 +167,9 @@ defmodule Dala.Spark.DslVerifier do
       line = Map.get(attr, :line, 0)
 
       cond do
+        Map.has_key?(attr, :fun) ->
+          []
+
         type == nil ->
           [
             %{
@@ -479,7 +485,7 @@ defmodule Dala.Spark.DslVerifier do
   defp verify_handlers(_module, _entities, :not_available), do: []
 
   defp verify_handlers(module, entities, defined_handlers) do
-    declared = collect_event_handlers(entities)
+    declared = collect_all_handler_refs(module, entities)
 
     undeclared =
       Enum.filter(declared, fn {handler, _line} ->
@@ -530,32 +536,121 @@ defmodule Dala.Spark.DslVerifier do
     missing_warnings ++ unused_warnings
   end
 
-  defp collect_event_handlers(entities) do
-    entities
-    |> Enum.flat_map(fn entity ->
-      props = entity_props(entity)
-      children = entity_children(entity)
-      line = entity_line(entity)
+  @doc """
+  Collect `{handler_atom, line}` references from a parsed DSL entity tree.
 
-      from_props =
-        Enum.flat_map(props, fn
-          {key, value} when is_atom(key) and key in @event_handler_props ->
-            # nil is an atom — unset handler props must not become phantoms.
-            case value do
-              v when is_atom(v) and not is_nil(v) -> [{v, line}]
-              {_, v} when is_atom(v) and not is_nil(v) -> [{v, line}]
-              _ -> []
-            end
+  Public so `defui` and shared component modules can publish handler metadata
+  for compile-time handler verification.
+  """
+  @spec collect_event_handlers_from_entities([map()]) :: [{atom(), non_neg_integer()}]
+  def collect_event_handlers_from_entities(entities), do: collect_event_handlers(entities)
+
+  defp collect_all_handler_refs(module, entities) do
+    base = collect_event_handlers(entities)
+
+    local_refs =
+      case local_defui_metadata(module) do
+        defs when map_size(defs) > 0 ->
+          called = collect_component_calls(entities)
+
+          for call <- called,
+              call.module in [nil, :local],
+              {:ok, entry} <- [Map.fetch(defs, call.name)],
+              handler <- entry.handlers do
+            handler
+          end
+
+        _ ->
+          []
+      end
+
+    (base ++ local_refs) |> Enum.uniq() |> Enum.sort()
+  end
+
+  defp local_defui_metadata(module) when is_atom(module) do
+    if function_exported?(module, :__dala_defui__, 0) do
+      module.__dala_defui__()
+      |> Map.new(fn entry ->
+        entry =
+          if is_map(entry) do
+            entry
+          else
+            %{name: elem(entry, 0), arity: elem(entry, 1), handlers: []}
+          end
+
+        {Map.get(entry, :name), %{entry | handlers: Map.get(entry, :handlers, [])}}
+      end)
+    else
+      %{}
+    end
+  rescue
+    _ -> %{}
+  end
+
+  defp local_defui_metadata(_), do: %{}
+
+  defp collect_component_calls(entities) when is_list(entities) do
+    Enum.flat_map(entities, fn entity ->
+      own =
+        case entity do
+          %{type: :component, name: name} ->
+            [%{name: name, module: Map.get(entity, :module), line: entity_line(entity)}]
 
           _ ->
             []
-        end)
+        end
 
-      from_children = collect_event_handlers(children)
-      from_props ++ from_children
+      own ++ collect_component_calls(entity_children(entity))
+    end)
+  end
+
+  defp collect_component_calls(_), do: []
+
+  defp collect_event_handlers(entities) when is_list(entities) do
+    entities
+    |> Enum.flat_map(fn entity ->
+      entity
+      |> collect_entity_event_handlers()
+      |> Kernel.++(collect_event_handlers(entity_children(entity)))
     end)
     |> Enum.uniq()
     |> Enum.sort()
+  end
+
+  defp collect_event_handlers(_), do: []
+
+  defp collect_entity_event_handlers(entity) do
+    props = entity_props(entity)
+    line = entity_line(entity)
+
+    from_props =
+      Enum.flat_map(props, fn
+        {key, value} when is_atom(key) and key in @event_handler_props ->
+          case value do
+            v when is_atom(v) and not is_nil(v) ->
+              [{v, line}]
+
+            {first, _second} when is_atom(first) and not is_nil(first) ->
+              [{first, line}]
+
+            {_first, second} when is_atom(second) and not is_nil(second) ->
+              [{second, line}]
+
+            _ ->
+              []
+          end
+
+        _ ->
+          []
+      end)
+
+    from_component =
+      case entity do
+        %{handlers: handlers} when is_list(handlers) -> handlers
+        _ -> []
+      end
+
+    from_props ++ from_component
   end
 
   defp entity_line(%{line: line}) when is_integer(line) and line > 0, do: line
@@ -570,7 +665,28 @@ defmodule Dala.Spark.DslVerifier do
   defp entity_props(%{props: props}) when is_map(props), do: props
   defp entity_props(_), do: %{}
 
-  defp entity_children(%{children: children}) when is_list(children), do: children
+  defp entity_children(entity) when is_map(entity) do
+    children =
+      case Map.get(entity, :children) do
+        list when is_list(list) -> list
+        _ -> []
+      end
+
+    then_children =
+      case Map.get(entity, :then_children) do
+        list when is_list(list) -> list
+        _ -> []
+      end
+
+    else_children =
+      case Map.get(entity, :else_children) do
+        list when is_list(list) -> list
+        _ -> []
+      end
+
+    children ++ then_children ++ else_children
+  end
+
   defp entity_children(_), do: []
 
   # ── Fuzzy match for typo suggestions ────────────────────────────────────────

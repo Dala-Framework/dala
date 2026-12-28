@@ -1,5 +1,7 @@
 # GPU Compute Guide
 
+Use this guide for GPU compute (EXCubeCL) buffers/kernels/pipelines and ML/media GPU integration points.
+
 Dala integrates [EXCubeCL](https://hexdocs.pm/ex_cubecl/readme.html) v0.7.0 for GPU compute workloads via CubeCL Rust NIFs. This enables:
 
 - **Realtime image/video processing** — blur, sharpen, beauty filters, color grading
@@ -237,3 +239,9 @@ Dala.Gpu.Compute.Kernel.register(:my_filter, """
 # Use it
 Dala.Gpu.Compute.run_kernel(:my_filter, [input], output, %{strength: 0.5})
 ```
+
+## Related guides
+
+- [gpu_render_pipeline.md](gpu_render_pipeline.md)
+- [media_runtime.md](media_runtime.md)
+- [ex_burn.md](ex_burn.md)

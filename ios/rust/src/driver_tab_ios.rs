@@ -44,9 +44,6 @@ extern "C" {
     pub fn prim_net_nif_init() -> *mut c_void;
     pub fn asn1rt_nif_nif_init() -> *mut c_void;
     pub fn dala_nif_nif_init() -> *mut c_void;
-    // exqlite sqlite3_nif is linked statically on device (pass -DDALA_STATIC_SQLITE_NIF
-    // when compiling this file in device builds). On simulator it loads dynamically
-    // as a .so and must NOT appear in the static table.
 }
 
 const THE_NON_VALUE: u64 = 0u64;
@@ -72,8 +69,7 @@ pub extern "C" fn erts_init_static_drivers() {
     // No-op, mirrors C version
 }
 
-// Base table without sqlite3_nif (simulator builds)
-#[cfg(not(feature = "static_sqlite_nif"))]
+// Static NIF table
 #[no_mangle]
 pub static mut erts_static_nif_tab: [ErtsStaticNif; 11] = [
     ErtsStaticNif {
@@ -144,85 +140,3 @@ pub static mut erts_static_nif_tab: [ErtsStaticNif; 11] = [
     },
 ];
 
-// Device table with sqlite3_nif included
-#[cfg(feature = "static_sqlite_nif")]
-#[no_mangle]
-pub static mut erts_static_nif_tab: [ErtsStaticNif; 12] = [
-    ErtsStaticNif {
-        nif_init: Some(prim_tty_nif_init),
-        is_builtin: 0,
-        nif_mod: THE_NON_VALUE,
-        entry: ptr::null_mut(),
-    },
-    ErtsStaticNif {
-        nif_init: Some(erl_tracer_nif_init),
-        is_builtin: 0,
-        nif_mod: THE_NON_VALUE,
-        entry: ptr::null_mut(),
-    },
-    ErtsStaticNif {
-        nif_init: Some(prim_buffer_nif_init),
-        is_builtin: 0,
-        nif_mod: THE_NON_VALUE,
-        entry: ptr::null_mut(),
-    },
-    ErtsStaticNif {
-        nif_init: Some(prim_file_nif_init),
-        is_builtin: 0,
-        nif_mod: THE_NON_VALUE,
-        entry: ptr::null_mut(),
-    },
-    ErtsStaticNif {
-        nif_init: Some(zlib_nif_init),
-        is_builtin: 0,
-        nif_mod: THE_NON_VALUE,
-        entry: ptr::null_mut(),
-    },
-    ErtsStaticNif {
-        nif_init: Some(zstd_nif_init),
-        is_builtin: 0,
-        nif_mod: THE_NON_VALUE,
-        entry: ptr::null_mut(),
-    },
-    ErtsStaticNif {
-        nif_init: Some(prim_socket_nif_init),
-        is_builtin: 0,
-        nif_mod: THE_NON_VALUE,
-        entry: ptr::null_mut(),
-    },
-    ErtsStaticNif {
-        nif_init: Some(prim_net_nif_init),
-        is_builtin: 0,
-        nif_mod: THE_NON_VALUE,
-        entry: ptr::null_mut(),
-    },
-    ErtsStaticNif {
-        nif_init: Some(asn1rt_nif_nif_init),
-        is_builtin: 1,
-        nif_mod: THE_NON_VALUE,
-        entry: ptr::null_mut(),
-    },
-    ErtsStaticNif {
-        nif_init: Some(dala_nif_nif_init),
-        is_builtin: 0,
-        nif_mod: THE_NON_VALUE,
-        entry: ptr::null_mut(),
-    },
-    ErtsStaticNif {
-        nif_init: Some(sqlite3_nif_nif_init),
-        is_builtin: 0,
-        nif_mod: THE_NON_VALUE,
-        entry: ptr::null_mut(),
-    },
-    ErtsStaticNif {
-        nif_init: None,
-        is_builtin: 0,
-        nif_mod: THE_NON_VALUE,
-        entry: ptr::null_mut(),
-    },
-];
-
-#[cfg(feature = "static_sqlite_nif")]
-extern "C" {
-    pub fn sqlite3_nif_nif_init() -> *mut c_void;
-}

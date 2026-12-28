@@ -1,5 +1,7 @@
 # Message Bus & Process Messaging Contract
 
+Use this guide for process-to-process message bus patterns in Dala and how they relate to UI events.
+
 Dala uses one canonical message contract for communication between UI
 processes (screens and components) and non-UI processes (services, workers,
 device/platform event sources). This guide covers the envelope, validation,
@@ -377,3 +379,9 @@ Behavioral notes:
   delivery mode) and never expose the raw wrapper as a contract message.
 - Back navigation, hot reload, and component-change messages do not invoke
   user `handle_info/2` clauses under either delivery mode.
+
+## Related guides
+
+- [event_model.md](event_model.md)
+- [screen_manager_pubsub.md](screen_manager_pubsub.md)
+- [plugin_architecture.md](plugin_architecture.md)

@@ -1,5 +1,7 @@
 # Device Capabilities
 
+Use this guide for device capability and permission APIs (camera, sensors, connectivity, etc.) and platform-specific notes.
+
 All device APIs in Dala follow a consistent pattern: call the function from a callback (returning the socket unchanged), then handle the result in `handle_info/2`. APIs never block the screen process.
 
 ## Permissions
@@ -436,7 +438,7 @@ Supported types: `:url`, `:wifi`, `:email`, `:phone`, `:sms`, `:geo`, `:vcard`, 
 
 ## Notifications
 
-See also [Dala.Notify](Dala.Notify.html) for the full API.
+See also `Dala.Notify` for the full API.
 
 Requires `:notifications` permission.
 
@@ -854,3 +856,9 @@ Dala.Storage.Storage.write("/path/file.txt", data)
 
 Locations: `:temp`, `:documents`, `:cache`, `:app_support`.
 ```
+
+## Related guides
+
+- [device_setup.md](device_setup.md)
+- [security.md](security.md)
+- [events.md](events.md)

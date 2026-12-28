@@ -1,6 +1,19 @@
 # Theming
 
+Use this guide to customize colors, spacing, typography, and radius tokens for a Dala app.
+
 Dala's design token system lets you control color, spacing, and typography across the entire app from one place. Tokens are resolved at render time — change the theme and every component updates automatically on the next render.
+
+## Quick example
+
+```elixir
+defmodule MyApp do
+  use Dala.App,
+    name: "My App",
+    display_name: "My App",
+    theme: Dala.Theme.Adaptive.dark_light("MyApp", dark: :obsidian, light: :birch)
+end
+```
 
 ## Token types
 
@@ -200,3 +213,10 @@ end
 ```
 
 This reads from `UITraitCollection.userInterfaceStyle` on iOS and `Configuration.uiMode` on Android.
+
+
+## Related guides
+
+- [styling.md](styling.md) — prop-to-native rendering details.
+- [components.md](components.md) — component props that accept tokens.
+- [ui_design.md](ui_design.md) — UI composition patterns.

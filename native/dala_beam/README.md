@@ -27,7 +27,6 @@ The crate supports conditional compilation via features:
 - `beam_sbwt_only` - Only SBWT tuning
 - `beam_full_nerves` - Full Nerves-style tuning (default)
 - `beam_use_custom_flags` - Use custom flags from `dala_beam_flags.h`
-- `dala_static_sqlite_nif` - Statically link sqlite3 NIF (iOS device only)
 
 ## Usage
 
@@ -44,7 +43,7 @@ dala_beam = { path = "../dala_beam" }
 
 ```toml
 [dependencies]
-dala_beam = { path = "../dala_beam", features = ["dala_static_sqlite_nif"] }
+dala_beam = { path = "../dala_beam" }
 ```
 
 ## Implementation Status
@@ -61,7 +60,6 @@ dala_beam = { path = "../dala_beam", features = ["dala_static_sqlite_nif"] }
 - ⚠️ JNI bridge cache functions
 - ⚠️ Cold-start race condition fix (window focus polling)
 - ⚠️ `erl_start` FFI call
-- ⚠️ SQLite3 NIF symlink logic
 
 ## Building
 

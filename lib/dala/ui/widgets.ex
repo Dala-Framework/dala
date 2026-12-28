@@ -624,6 +624,7 @@ defmodule Dala.Ui.Widgets do
   """
   @spec list(keyword() | map()) :: map()
   defdelegate list(props \\ []), to: Dala.Ui.Widgets.Containers
+  defdelegate list_item(props \\ [], children \\ []), to: Dala.Ui.Widgets.Containers
 
   @spec pager(keyword() | map(), list()) :: map()
   defdelegate pager(props, children \\ []), to: Dala.Ui.Widgets.Containers

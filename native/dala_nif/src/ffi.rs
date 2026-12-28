@@ -16,6 +16,7 @@ fn c_string(ptr: *const c_char) -> String {
     unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned()
 }
 
+#[cfg(any(target_os = "ios", target_os = "android"))]
 fn json_to_term<'a>(env: Env<'a>, value: &serde_json::Value) -> Term<'a> {
     match value {
         serde_json::Value::Null => atom(env, "nil"),
@@ -43,6 +44,7 @@ fn json_to_term<'a>(env: Env<'a>, value: &serde_json::Value) -> Term<'a> {
     }
 }
 
+#[cfg(any(target_os = "ios", target_os = "android"))]
 fn parse_json_term<'a>(env: Env<'a>, json: &str) -> Term<'a> {
     match serde_json::from_str::<serde_json::Value>(json) {
         Ok(value) => json_to_term(env, &value),

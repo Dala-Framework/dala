@@ -1,9 +1,13 @@
-# Agentic coding with Dala
+# Agentic Coding with Dala
 
-AI coding assistants work best when they can close the loop themselves: make a change,
-verify it worked, decide what to do next. This guide explains how to give an agent the
-full context it needs to work effectively on a Dala app — and why the default approach
-most agents reach for will give you worse results.
+Use this guide when an AI agent (or a human in an agent-style workflow) needs to change code, run it on a device/simulator, and verify behavior quickly.
+
+**Core idea:** Dala apps run a real Erlang node. Prefer querying BEAM state (`Dala.Test`) over screenshots for state checks.
+
+**Prerequisites**
+- A running Dala app (simulator/emulator/device)
+- `dala_dev` tasks available in your project (`mix dala.connect`, `mix dala.push`, etc.)
+- Optional MCP servers for visual checks (`ios-simulator-mcp`, `adb-mcp`)
 
 ## The context problem
 
@@ -154,7 +158,7 @@ No image parsing, no heuristics, no guessing.
 node = :"dala_demo_ios@127.0.0.1"
 
 Dala.Test.screen(node)
-#=> dalaDemo.CounterScreen
+#=> MyApp.CounterScreen
 
 Dala.Test.assigns(node)
 #=> %{count: 3, safe_area: %{top: 62.0, bottom: 34.0, left: 0.0, right: 0.0}}
@@ -166,7 +170,7 @@ Dala.Test.tap(node, :increment)
 #=> :ok
 
 Dala.Test.inspect(node)
-#=> %{screen: dalaDemo.CounterScreen, assigns: %{count: 4}, nav_history: [], tree: ...}
+#=> %{screen: MyApp.CounterScreen, assigns: %{count: 4}, nav_history: [], tree: ...}
 ```
 
 This is available via `iex -S mix` (after `mix dala.connect` has set up the tunnels)
@@ -344,3 +348,10 @@ in its props. The tag atom in `on_tap: :my_tag` is what you pass to
 - [Spark DSL](spark_dsl.md) — In-depth DSL documentation
 - [Theming](theming.md) — Colors, spacing, and typography tokens
 - [Events](events.md) — Event system and message passing
+
+## Related guides
+
+- [testing.md](testing.md) — `Dala.Test` and unit-test patterns.
+- [device_setup.md](device_setup.md) — feature setup/diagnostics (Bluetooth/WiFi/storage).
+- [troubleshooting.md](troubleshooting.md) — common deploy/connect/runtime issues.
+- [getting_started.md](getting_started.md) — initial project setup and deploy flow.

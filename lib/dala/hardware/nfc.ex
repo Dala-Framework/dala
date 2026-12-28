@@ -58,8 +58,9 @@ defmodule Dala.Hardware.NFC do
   Check if NFC is available and enabled on this device.
   """
   @spec available?() :: boolean()
-  def available? do
-    Dala.Platform.Native.nfc_available()
+  @spec available?(module()) :: boolean()
+  def available?(native \\ default_native()) do
+    native.nfc_available()
   end
 
   @doc """
@@ -73,10 +74,12 @@ defmodule Dala.Hardware.NFC do
   The `parsed` field is `nil` if the payload format is not recognized by `Dala.Ui.Scan.parse/1`.
   Errors arrive as `{:nfc, :error, %{reason: String.t}}`.
   """
+  @spec start_scan(Dala.Socket.t()) :: Dala.Socket.t()
   @spec start_scan(Dala.Socket.t(), keyword()) :: Dala.Socket.t()
-  def start_scan(socket, opts \\ []) do
+  @spec start_scan(Dala.Socket.t(), keyword(), module()) :: Dala.Socket.t()
+  def start_scan(socket, opts \\ [], native \\ default_native()) do
     message = Keyword.get(opts, :message, "Hold near an NFC tag")
-    Dala.Platform.Native.nfc_start_scan(message)
+    native.nfc_start_scan(message)
     socket
   end
 
@@ -84,8 +87,11 @@ defmodule Dala.Hardware.NFC do
   Stop the active NFC scan. Dismisses the iOS scanner UI.
   """
   @spec stop_scan(Dala.Socket.t()) :: Dala.Socket.t()
-  def stop_scan(socket) do
-    Dala.Platform.Native.nfc_stop_scan()
+  @spec stop_scan(Dala.Socket.t(), module()) :: Dala.Socket.t()
+  def stop_scan(socket, native \\ default_native()) do
+    native.nfc_stop_scan()
     socket
   end
+
+  defp default_native, do: Application.get_env(:dala, :native_module, Dala.Platform.Native)
 end

@@ -66,29 +66,11 @@ defmodule Dala.Ui.Widgets.Helpers do
   @spec accessibility_props() :: [atom()]
   def accessibility_props, do: @accessibility_props
 
-  @variant_defaults %{
-    display: [text_size: :"4xl", font_weight: "bold"],
-    heading: [text_size: :"2xl", font_weight: "semibold"],
-    title: [text_size: :xl, font_weight: "medium"],
-    body: [text_size: :base, font_weight: "regular"],
-    caption: [text_size: :sm, text_color: :muted],
-    label: [text_size: :xs, font_weight: "medium", text_color: :muted],
-    overline: [text_size: :xs, font_weight: "medium"]
-  }
-
   @spec variant_presets() :: %{atom() => keyword()}
-  def variant_presets, do: @variant_defaults
+  def variant_presets, do: Dala.Ui.Component.variant_presets()
 
   @spec apply_variant_defaults(map()) :: map()
-  def apply_variant_defaults(%{variant: variant} = props) when is_atom(variant) do
-    defaults = Map.get(@variant_defaults, variant, [])
-
-    Keyword.merge(defaults, Map.to_list(props))
-    |> Map.new()
-    |> Map.put(:variant, variant)
-  end
-
-  def apply_variant_defaults(props), do: props
+  def apply_variant_defaults(props), do: Dala.Ui.Component.apply_variant_defaults(props)
 
   @doc """
   Registry-declared props for a component name (source of truth: `Dala.Ui.Component`).

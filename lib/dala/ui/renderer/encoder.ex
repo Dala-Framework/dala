@@ -346,7 +346,8 @@ defmodule Dala.Ui.Renderer.Encoder do
         "#" <> String.upcase(String.slice(rest, 2, 6))
 
       _ ->
-        nil
+        # Preserve unknown named/legacy color strings for backward compatibility.
+        value
     end
   end
 

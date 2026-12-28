@@ -1,5 +1,7 @@
 # GPU Render Pipeline
 
+Use this guide for GPU rendering pipeline integration details. For general GPU compute APIs, see [gpu_compute.md](gpu_compute.md).
+
 Dala's GPU render pipeline provides a CPU-side framebuffer that is uploaded to the GPU each frame and rendered as a fullscreen quad. This guide covers the complete GPU rendering architecture, from Elixir API to Rust render thread.
 
 ## Architecture
@@ -277,3 +279,9 @@ A 1920×1080 RGBA framebuffer is ~8MB. Double-buffered = ~16MB per surface.
 - `native/dala_gpu/src/framebuffer.rs` — CPU-side framebuffer
 - `native/dala_gpu/src/nif/command.rs` — Binary command decoder
 - `native/dala_gpu/src/renderer/` — GPU backend trait and implementations
+
+## Related guides
+
+- [gpu_compute.md](gpu_compute.md)
+- [render_engine.md](render_engine.md)
+- [media_runtime.md](media_runtime.md)

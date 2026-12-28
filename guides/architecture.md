@@ -1,5 +1,9 @@
 # Architecture & Prior Art
 
+Use this guide for the high-level Dala model (BEAM on device, screen process, renderer, native UI) and design context.
+
+**Related guides:** [render_engine.md](render_engine.md), [events.md](events.md), [screen_lifecycle.md](screen_lifecycle.md), [build_and_beam_loading.md](build_and_beam_loading.md).
+
 Dala takes an unusual position in the dalaile framework landscape. To understand why it makes the choices it does, it helps to know where it sits relative to what came before.
 
 ## The core idea
@@ -7,7 +11,7 @@ Dala takes an unusual position in the dalaile framework landscape. To understand
 ```
 ┌─────────────────────────────────────────────────────────┐
 │  Your Elixir App                                        │
-│  (GenServers, Phoenix, Ecto, whatever you normally use) │
+│  (GenServers, Phoenix, CubDB, whatever you usually use) │
 └────────────────────────────┬────────────────────────────┘
                              │  OTP supervision tree
                    ┌─────────▼─────────┐
@@ -97,3 +101,11 @@ This is not a debug protocol or a proprietary inspector — it is standard Erlan
 - **No server required.** The app is self-contained. Online features are optional add-ons, not the foundation.
 - **Development speed.** `mix dala.connect` + `nl/1` gives you sub-second code push to a running device. The OTP debug toolchain — tracing, observer, remote IEx — is available without any extra infrastructure.
 - **OTP reliability.** A crashed screen is a crashed GenServer. OTP can restart it, log it, and keep the rest of the app running. You get fault tolerance on dalaile for free.
+
+
+## Related guides
+
+- [render_engine.md](render_engine.md)
+- [binary_protocol.md](binary_protocol.md)
+- [events.md](events.md)
+- [screen_lifecycle.md](screen_lifecycle.md)

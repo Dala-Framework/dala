@@ -4,7 +4,7 @@ defmodule Dala.MixProject do
   def project do
     [
       app: :dala,
-      version: "0.12.1",
+      version: "0.13.0",
       elixir: "~> 1.18",
       erlang: ">= 27.0",
       start_permanent: Mix.env() == :prod,
@@ -22,6 +22,10 @@ defmodule Dala.MixProject do
         plt_file: {:no_warn, "priv/plts/dala.plt"},
         # Optional ML deps may not be loaded; calls into them are runtime-guarded
         ignore_warnings: "dialyzer.ignore-warnings"
+      ],
+      test_coverage: [
+        # NIF-replaced function bodies cannot be instrumented by Erlang cover.
+        ignore_modules: [Dala.Platform.Native]
       ]
     ]
   end

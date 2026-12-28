@@ -38,7 +38,8 @@ defmodule Dala.Platform.Permissions do
   file picker) will raise `FunctionClauseError` — do not call `request/2` for them.
   """
   @spec request(Dala.Socket.t(), capability()) :: Dala.Socket.t()
-  def request(socket, capability)
+  @spec request(Dala.Socket.t(), capability(), module()) :: Dala.Socket.t()
+  def request(socket, capability, native \\ default_native())
       when capability in [
              :camera,
              :microphone,
@@ -48,7 +49,9 @@ defmodule Dala.Platform.Permissions do
              :bluetooth,
              :wifi
            ] do
-    Dala.Platform.Native.request_permission(capability)
+    native.request_permission(capability)
     socket
   end
+
+  defp default_native, do: Application.get_env(:dala, :native_module, Dala.Platform.Native)
 end

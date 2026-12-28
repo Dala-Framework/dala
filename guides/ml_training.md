@@ -1,5 +1,7 @@
 # ML Training Guide
 
+Use this guide for training-oriented ML workflows in Dala/Nx contexts.
+
 Dala's ML training layer builds on optional Nx/Axon/ExBurn dependencies and
 provides modality-specific data pipelines that all produce a shared
 `Dala.ML.Dataset` value. Datasets convert to the `{inputs, targets}` tuple
@@ -241,3 +243,8 @@ model =
 `prepare/2` returns `%{train: dataset, validation: dataset | nil, test: dataset | nil, encoder: encoder, schema: schema, metadata: metadata}`.
 For regression use `Unstructured.regression_model(input_size: ...)` with
 `task: :regression`; it outputs one numeric value per sample.
+
+## Related guides
+
+- [ios_ml_support.md](ios_ml_support.md)
+- [ex_burn.md](ex_burn.md)

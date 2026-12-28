@@ -1,5 +1,9 @@
 # Screen Manager & PubSub
 
+Use this guide when you need inter-screen communication or screen lookup/dispatch by name/id/pid.
+
+**Related guides:** [navigation.md](navigation.md), [events.md](events.md), [screen_lifecycle.md](screen_lifecycle.md).
+
 Dala provides two powerful features for inter-screen communication and screen lifecycle management:
 
 1. **Screen Manager** - Auto-registers screens with unique IDs, allows querying by name/id/pid
@@ -294,3 +298,10 @@ it (pass through other messages with your own `handle_info/2` if needed).
 | Use case | Multi-server apps | Single-device apps |
 
 Dala.PubSub is designed for single-device applications where you need fast, simple pubsub without the overhead of distributed systems. For multi-node scenarios, use Phoenix.PubSub with the PG2 or Redis adapter.
+
+
+## Related guides
+
+- [navigation.md](navigation.md)
+- [events.md](events.md)
+- [message_bus.md](message_bus.md)

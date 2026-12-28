@@ -1,6 +1,10 @@
 # Device Setup and Diagnostics
 
-Dala provides a feature-oriented setup model for checking and applying platform project requirements and for diagnosing runtime capability availability.
+Use this guide to check/fix project-level platform requirements (permissions, plist entries, native wiring) and to diagnose runtime capability availability.
+
+> Scope: this is **feature setup** (Bluetooth/WiFi/storage) for a Dala project. For physical-device provisioning/signing, see [ios_physical_device.md](ios_physical_device.md). For first-time install/deploy, see [getting_started.md](getting_started.md).
+
+Dala provides a feature-oriented setup model via `Dala.Setup` for checking and applying platform project requirements and for diagnosing runtime capability availability.
 
 ## Feature checks and fixes
 
@@ -62,3 +66,10 @@ Dala.Setup.print_diagnostic()
 ```
 
 `diagnostic/0` reports Bluetooth, WiFi, and storage location availability/writability. Runtime setup modules use runtime-safe output (`IO.puts/1`/Logger), not Mix APIs, and report unavailable native capabilities as structured `:error`/`:unsupported` results instead of raising.
+
+
+## Related guides
+
+- [getting_started.md](getting_started.md) — project creation and first deploy.
+- [ios_physical_device.md](ios_physical_device.md) — iOS provisioning/signing.
+- [troubleshooting.md](troubleshooting.md) — setup/deploy errors.

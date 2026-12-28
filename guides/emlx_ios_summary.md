@@ -1,5 +1,7 @@
 # EMLX iOS Integration Summary
 
+Use this guide for a focused EMLX-on-iOS setup summary. For the full ML picture, see [ios_ml_support.md](ios_ml_support.md).
+
 This document summarizes the EMLX integration for iOS in the Dala framework.
 
 ## What Was Added
@@ -138,3 +140,8 @@ result = Nx.dot(a, b)  # Runs on GPU via EMLX
 3. **Add Precompiled Binaries** - Consider providing precompiled MLX iOS binaries
 4. **Integration Tests** - Add tests for the Dala.ML modules
 5. **Update dala_new Templates** - Add EMLX configuration to project templates
+
+## Related guides
+
+- [ios_ml_support.md](ios_ml_support.md)
+- [ml_training.md](ml_training.md)

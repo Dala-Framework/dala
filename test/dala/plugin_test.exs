@@ -8,6 +8,9 @@ defmodule Dala.PluginTest do
   alias Dala.Plugin.Manifest
 
   setup do
+    shell = Mix.shell()
+    on_exit(fn -> Mix.shell(shell) end)
+
     # Stop any existing registry to avoid ETS table conflicts
     case Process.whereis(Dala.Plugin.Registry) do
       nil -> :ok

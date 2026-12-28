@@ -19,7 +19,6 @@ beam_untuned = []
 beam_sbwt_only = []
 beam_full_nerves = []
 beam_use_custom_flags = []
-dala_static_sqlite_nif = []
 
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.13"

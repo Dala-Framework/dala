@@ -63,6 +63,10 @@ when shipping.
 
 ### Workstream 1 — Cross-build infrastructure (~~half day~~ COLLAPSED)
 
+> Superseded: Dala's default persistence now uses CubDB (pure Elixir), and the
+> SQLite/exqlite static NIF steps below were removed from templates, native
+> driver tables, and build/release tooling. Kept as historical context.
+
 - [x] Solve exqlite first — **already done by the existing pipeline**
 - [x] Static archive at `~/.dala/cache/otp-ios-device-*/lib/exqlite-*/priv/sqlite3_nif.a`
       (1.5 MB, valid arm64, `_sqlite3_nif_nif_init` symbol present)
@@ -219,7 +223,7 @@ These are deliberately deferred until the relevant workstream surfaces them:
 
 | Risk | P | Impact | Mitigation |
 |---|---|---|---|
-| exqlite cross-build fails / has C++ runtime headaches | M | blocks workstream 1 | Time-box half day; fallback: investigate system `libsqlite3.dylib` |
+| ~~exqlite cross-build fails~~ (superseded: SQLite removed; CubDB is pure Elixir) | — | — | No action needed |
 | Other NIFs need bespoke per-package work | H (long-term) | future apps may bounce | Document the pattern in dala_dev; accept `--custom-script <path>` escape hatch |
 | Apple validator finds new error categories after obvious 17 | M | adds round trips | Iteration is cheap; budget 4-6 cycles |
 | Bitcode requirement re-enabled by Apple | L | needs `-fembed-bitcode` | Out of scope until Apple acts |

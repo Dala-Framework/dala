@@ -1,5 +1,9 @@
 # Binary Protocol — Dala UI Render Pipeline (v4)
 
+Use this guide as the wire-format specification for Dala's render pipeline.
+
+**Role in the docs:** source of truth for bytes/fields/opcodes. For runtime render flow, see [render_engine.md](render_engine.md). For an implementation walkthrough, see [ui_render_pipeline.md](ui_render_pipeline.md).
+
 ## Overview
 
 Dala's render pipeline serializes UI trees and incremental patches into a compact binary wire format and sends them from the Elixir BEAM to the Rust NIF and native SwiftUI/Compose bridges.

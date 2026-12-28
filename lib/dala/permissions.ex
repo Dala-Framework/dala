@@ -63,9 +63,10 @@ defmodule Dala.Permissions do
 
   @doc "Checks if a permission is currently granted. Returns `:granted` or `:denied`."
   @spec check(permission()) :: :granted | :denied
-  def check(permission) when is_atom(permission) do
+  @spec check(permission(), module()) :: :granted | :denied
+  def check(permission, native \\ Dala.Platform.Native) when is_atom(permission) do
     if supported?(permission) do
-      case Dala.Platform.Native.check_permission(permission_string(permission)) do
+      case native.check_permission(permission_string(permission)) do
         true -> :granted
         false -> :denied
       end
@@ -84,9 +85,10 @@ defmodule Dala.Permissions do
   via the pid's mailbox.
   """
   @spec request(pid(), permission()) :: :ok | {:error, term()}
-  def request(pid, permission) when is_atom(permission) do
+  @spec request(pid(), permission(), module()) :: :ok | {:error, term()}
+  def request(pid, permission, native \\ Dala.Platform.Native) when is_atom(permission) do
     if supported?(permission) do
-      result = Dala.Platform.Native.request_permission(permission_string(permission))
+      result = native.request_permission(permission_string(permission))
       send(pid, {:permission_result, permission, result})
       :ok
     else

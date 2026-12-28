@@ -27,8 +27,9 @@ defmodule Dala.Platform.Linking do
   Returns the socket unchanged.
   """
   @spec open_url(Dala.Socket.t(), String.t()) :: Dala.Socket.t()
-  def open_url(socket, url) when is_binary(url) do
-    Dala.Platform.Native.linking_open_url(url)
+  @spec open_url(Dala.Socket.t(), String.t(), module()) :: Dala.Socket.t()
+  def open_url(socket, url, native \\ default_native()) when is_binary(url) do
+    native.linking_open_url(url)
     socket
   end
 
@@ -38,8 +39,9 @@ defmodule Dala.Platform.Linking do
   Returns `true` if the URL scheme is handled, `false` otherwise.
   """
   @spec can_open?(String.t()) :: boolean()
-  def can_open?(url) when is_binary(url) do
-    Dala.Platform.Native.linking_can_open(url)
+  @spec can_open?(String.t(), module()) :: boolean()
+  def can_open?(url, native \\ default_native()) when is_binary(url) do
+    native.linking_can_open(url)
   end
 
   @doc """
@@ -48,7 +50,10 @@ defmodule Dala.Platform.Linking do
   Returns the URL string or `nil` if the app was not launched via a URL.
   """
   @spec initial_url() :: String.t() | nil
-  def initial_url() do
-    Dala.Platform.Native.linking_initial_url()
+  @spec initial_url(module()) :: String.t() | nil
+  def initial_url(native \\ default_native()) do
+    native.linking_initial_url()
   end
+
+  defp default_native, do: Application.get_env(:dala, :native_module, Dala.Platform.Native)
 end

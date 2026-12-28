@@ -4,9 +4,12 @@
 // They store the dispatcher's LocalPid and build each message in a fresh
 // Rustler OwnedEnv, which is cleared immediately after delivery.
 
+#[cfg(any(target_os = "ios", target_os = "android"))]
 use crate::atom;
+#[cfg(any(target_os = "ios", target_os = "android"))]
 use rustler::env::OwnedEnv;
 use rustler::types::LocalPid;
+#[cfg(any(target_os = "ios", target_os = "android"))]
 use rustler::{Encoder, Env, Term};
 use std::sync::Mutex;
 
@@ -41,6 +44,7 @@ pub fn dispatcher() -> Option<LocalPid> {
     DISPATCHER.lock().ok().and_then(|guard| *guard)
 }
 
+#[cfg(any(target_os = "ios", target_os = "android"))]
 pub fn deliver(message: CallbackMessage) {
     let pid = match dispatcher() {
         Some(pid) => pid,
@@ -51,6 +55,7 @@ pub fn deliver(message: CallbackMessage) {
     let _ = env.send_and_clear(&pid, |env| encode_message(env, &message));
 }
 
+#[cfg(any(target_os = "ios", target_os = "android"))]
 fn message_map<'a>(env: Env<'a>, pairs: Vec<(Term<'a>, Term<'a>)>) -> Term<'a> {
     let keys: Vec<Term<'a>> = pairs.iter().map(|(key, _)| *key).collect();
     let values: Vec<Term<'a>> = pairs.iter().map(|(_, value)| *value).collect();
@@ -58,6 +63,7 @@ fn message_map<'a>(env: Env<'a>, pairs: Vec<(Term<'a>, Term<'a>)>) -> Term<'a> {
     Term::map_from_term_arrays(env, &keys, &values).unwrap_or_else(|_| Term::map_new(env))
 }
 
+#[cfg(any(target_os = "ios", target_os = "android"))]
 fn encode_message<'a>(env: Env<'a>, message: &CallbackMessage) -> Term<'a> {
     match message {
         CallbackMessage::WebviewEvalResult(json) => {

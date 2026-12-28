@@ -1,21 +1,23 @@
 # Components
 
+Use this guide as a component/prop reference for Dala UI. For DSL structure and behavior (`@ref`, control flow, handlers), see [spark_dsl.md](spark_dsl.md).
+
 ## DSL syntax
 
-Screens are defined using the Spark DSL inside a `dala do ... end` block. UI components are declared as nested entities with keyword props:
+Screens are defined with the Spark DSL (`use Dala.Spark.Dsl`). Use top-level `attributes` and `screen` sections (the old `dala do ... end` wrapper is deprecated but still compiles).
 
 ```elixir
 defmodule MyApp.HomeScreen do
   use Dala.Spark.Dsl
 
-  dala do
+  attributes do
     attribute :count, :integer, default: 0
+  end
 
-    screen name: :home do
-      column padding: :space_md, gap: :space_sm do
-        text "Hello", text_size: :xl
-        button "Save", on_tap: :save
-      end
+  screen name: :home do
+    column padding: :space_md, gap: :space_sm do
+      text "Count: @count", text_size: :xl
+      button "Save", on_tap: :save
     end
   end
 
@@ -42,7 +44,7 @@ The two styles are fully interchangeable — you can mix them freely in the same
 
 ---
 
-`Dala.Renderer` serialises the component tree to binary via the custom binary protocol and passes it to the native side in a single NIF call. Compose (Android) and SwiftUI (iOS) handle diffing and rendering.
+`Dala.Ui.Renderer` serialises the component tree to binary via the custom binary protocol and passes it to the native side in a single NIF call. Compose (Android) and SwiftUI (iOS) handle diffing and rendering.
 
 ## Prop values
 
@@ -883,10 +885,8 @@ search_bar(placeholder: "Search...", on_change: {self(), :search_changed}, on_su
 In DSL style, event handlers are atoms that map directly to `handle_event/3` clauses:
 
 ```elixir
-dala do
-  screen name: :home do
-    button "Save", on_tap: :save
-  end
+screen name: :home do
+  button "Save", on_tap: :save
 end
 
 def handle_event(:save, _params, socket) do
@@ -928,3 +928,10 @@ end
 ```
 
 See [Navigation](navigation.md) for full details.
+
+## Related guides
+
+- [spark_dsl.md](spark_dsl.md) — DSL structure, `@ref`, control flow, verification.
+- [ui_design.md](ui_design.md) — UI patterns and composition guidance.
+- [theming.md](theming.md) / [styling.md](styling.md) — tokens and reusable styles.
+- [events.md](events.md) — event props and handlers.

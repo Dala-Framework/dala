@@ -1,25 +1,29 @@
 # UI Render Pipeline — Deep Technical Guide
 
+Use this guide for an end-to-end implementation walkthrough of the render pipeline (Elixir -> NIF -> native bridge -> UI framework).
+
+**Role in the docs:** this is the deep walkthrough. For the runtime flow summary, see [render_engine.md](render_engine.md). For the wire-format source of truth, see [binary_protocol.md](binary_protocol.md).
+
 ## Overview
 
-Dala's UI render pipeline transfers UI tree data from Elixir (BEAM) to native platforms (iOS/Android) using a **custom binary protocol**. This guide explains the complete flow, implementation details, and performance characteristics.
+Dala transfers UI trees and incremental updates from Elixir to native platforms (iOS/Android) using **binary protocol v4** (see `priv/protocol/v4.json`).
 
 ## Architecture
 
-```
-Elixir (Dala.Renderer)
+```text
+Elixir (Dala.Ui.Renderer)
     ↓ 1. Build tree (Dala.Node structs)
     ↓ 2. Prepare + resolve tokens
-    ↓ 3. Encode to binary (encode_tree/1 or encode_frame/1)
+    ↓ 3. Encode v4 binary (encode_tree_with_taps/4 or encode_frame/1)
     ↓ 4. Call Dala.Platform.Native with binary
     ↓
 Rust NIF (dala_nif)
     ↓ 5. Receive binary (zero-copy via Rustler Binary<'a>)
-    ↓ 6. Parse binary directly
+    ↓ 6. Decode/apply transactionally
     ↓ 7. Pass to ObjC/Java
     ↓
 Native Bridge (ObjC / Java)
-    ↓ 8. Convert binary data to native objects
+    ↓ 8. Decode binary data / apply patches
     ↓ 9. Update UI tree
     ↓
 SwiftUI / Jetpack Compose
@@ -34,12 +38,10 @@ Screens define UI using Elixir structs or Spark DSL:
 
 ```elixir
 # In your screen module
-dala do
-  screen name: :home do
-    column do
-      text "Hello World"
-      button "Tap me", on_tap: :tap
-    end
+screen name: :home do
+  column gap: :space_sm do
+    text "Hello World"
+    button "Tap me", on_tap: :tap
   end
 end
 ```
@@ -75,9 +77,9 @@ binary = encode_tree(node)
 nif.set_root_binary(binary)
 ```
 
-Binary format (version 3):
+Binary format (version 4, see [binary_protocol.md](binary_protocol.md) for full spec):
 ```
-[2 bytes magic 0xDAA1][2 bytes version=3][8 bytes node_count][node1][node2]...[nodeN]
+[2B magic 0xDAA1][u16 version=4][u16 flags][u8 msg_type][u8 reserved][u32 count]...
 ```
 
 #### Incremental Patch Encoding
@@ -371,3 +373,9 @@ The binary protocol provides excellent performance with minimal payload sizes.
 - NIF declarations: `lib/dala/platform/native.ex` (`set_root_binary/1`, `apply_patches/1`)
 - Tests: `test/dala/binary_protocol_test.exs` (Elixir) and `native/dala_nif/src/protocol.rs` (Rust)
 - Rust NIF decoder: `native/dala_nif/src/protocol.rs` (fully implemented with 21+ tests)
+
+## Related guides
+
+- [render_engine.md](render_engine.md) — runtime render flow summary.
+- [binary_protocol.md](binary_protocol.md) — wire-format specification.
+- [architecture.md](architecture.md) — system overview.

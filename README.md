@@ -1,7 +1,7 @@
 [![Hex.pm](https://img.shields.io/hexpm/v/dala.svg)](https://hex.pm/packages/dala)
 [![Docs](https://img.shields.io/badge/docs-hexdocs-blue.svg)](https://hexdocs.pm/dala)
 
-> **Status:** Early development. Not yet ready for production use.
+> **Status:** In active development. Not yet ready for production use.
 
 # Dala
 

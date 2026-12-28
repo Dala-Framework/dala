@@ -346,6 +346,10 @@ The fix is a single linker flag at build time:
 
 **Each library has a different owner:**
 
+> Historical note: the `libsqlite3_nif.so` / exqlite entry is superseded —
+> Dala's default app persistence now uses CubDB (pure Elixir), so generated
+> apps no longer build or bundle the SQLite NIF.
+
 | Library | Source | Fix |
 |---|---|---|
 | `liberl_child_setup.so` | OTP runtime | rebuild OTP tarball with the flag |
@@ -367,10 +371,8 @@ added; that same release cycle is the natural place to add
 - **`libdalatest.so`**: add the flag to
   `android/jni/CMakeLists.txt` (or wherever the NDK `LOCAL_LDFLAGS`
   / `target_link_options` live).
-- **exqlite**: file an upstream issue or use Android's
-  `zipalign -p 16384` (page-aligns `.so` LOAD segments) as a
-  post-processing step in the deployer's APK packaging. The
-  `zipalign -p 16384` form is a real flag in NDK 27+.
+- **historical exqlite entry**: no action needed for generated apps — the
+  SQLite NIF has been removed from the default stack.
 - **CameraX / ML Kit**: bump to a version that ships 16 KB-aligned
   binaries. Most current Google libraries already do.
 

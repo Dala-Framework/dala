@@ -1,5 +1,9 @@
 # Events in Dala — User Guide
 
+Use this guide for practical event handling in screens/components (taps, input, gestures, device results).
+
+**Scope:** practical usage. For the envelope/routing contract see [event_model.md](event_model.md). For prop/support status see [event_audit.md](event_audit.md).
+
 Comprehensive guide to receiving events from widgets, gestures, and the
 device. For the underlying design, see [`event_model.md`](event_model.md).
 
@@ -516,3 +520,10 @@ receive" it's a footgun.
 - [`event_model.md`](event_model.md) — design contract, address shape, ID rules
 - [`event_audit.md`](event_audit.md) — current native emitters, migration plan
 - `PLAN.md` — roadmap; what's done, what's coming
+
+
+## Related guides
+
+- [event_model.md](event_model.md)
+- [event_audit.md](event_audit.md)
+- [components.md](components.md)

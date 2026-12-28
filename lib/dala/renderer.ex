@@ -39,4 +39,25 @@ defmodule Dala.Renderer do
   defdelegate compute_layout_hash(node), to: Renderer
   defdelegate hash_id(id), to: Renderer
   defdelegate resolve_prop(value, assigns), to: Renderer
+
+  @doc """
+  Walks a dot-path through maps/structs (and integer-indexed lists) without
+  raising when an intermediate segment is missing or `nil`.
+  """
+  @spec fetch_path(term(), [atom() | binary() | integer()]) :: term()
+  def fetch_path(value, []), do: value
+  def fetch_path(nil, _path), do: nil
+
+  def fetch_path(value, [key | rest]) when is_map(value) do
+    fetch_path(Map.get(value, key), rest)
+  end
+
+  def fetch_path(value, [key | rest]) when is_list(value) and is_integer(key) do
+    case Enum.fetch(value, key) do
+      {:ok, next} -> fetch_path(next, rest)
+      :error -> nil
+    end
+  end
+
+  def fetch_path(_value, _path), do: nil
 end

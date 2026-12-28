@@ -314,7 +314,7 @@ pub extern "C" fn dala_start_beam(app_module: *const c_char) {
         }
     };
 
-    // Set DALA_BEAMS_DIR for Ecto migrations
+    // Set DALA_BEAMS_DIR for flat-dir app priv assets
     std::env::set_var("DALA_BEAMS_DIR", beams_dir.to_str().expect("Rust error"));
 
     // BEAM tuning flags

@@ -2,42 +2,14 @@ defmodule Dala.Media.Audio do
   @compile {:nowarn_undefined, [:Nx]}
   @moduledoc """
   Microphone recording and audio playback.
-
-  Recording requires `:microphone` permission (`Dala.Permissions.request/2`).
-  Playback requires no permission.
-
-  ## Recording
-
-      Dala.Audio.start_recording(socket, format: :aac, quality: :medium)
-      Dala.Audio.stop_recording(socket)
-      # → handle_info({:audio, :recorded, %{path: path, duration: seconds}}, socket)
-      # → handle_info({:audio, :error,    reason},                            socket)
-
-  ## Playback
-
-      Dala.Audio.play(socket, "/path/to/file.m4a")
-      Dala.Audio.play(socket, "/path/to/file.m4a", loop: true, volume: 0.8)
-      Dala.Audio.stop_playback(socket)
-      Dala.Audio.set_volume(socket, 0.5)
-      # → handle_info({:audio, :playback_finished, %{path: path}}, socket)
-      # → handle_info({:audio, :playback_error,    %{reason: reason}}, socket)
-
-  iOS: `AVAudioPlayer` / `AVPlayer`. Android: `MediaPlayer`.
   """
 
   @type format :: :aac | :wav
   @type quality :: :low | :medium | :high
 
-  @doc """
-  Start recording audio from the microphone.
-
-  Options:
-    - `format: :aac | :wav` (default `:aac`)
-    - `quality: :low | :medium | :high` (default `:medium`)
-  """
   @spec start_recording(Dala.Socket.t(), keyword()) :: Dala.Socket.t()
   def start_recording(socket, opts \\ []) do
-    Dala.Platform.Native.audio_start_recording(:json.encode(recording_opts(opts)))
+    native().audio_start_recording(:json.encode(recording_opts(opts)))
     socket
   end
 
@@ -50,30 +22,15 @@ defmodule Dala.Media.Audio do
     }
   end
 
-  @doc """
-  Stop the in-progress recording and save it to a temp file.
-  Result arrives as `{:audio, :recorded, %{path: ..., duration: ...}}`.
-  """
   @spec stop_recording(Dala.Socket.t()) :: Dala.Socket.t()
   def stop_recording(socket) do
-    Dala.Platform.Native.audio_stop_recording()
+    native().audio_stop_recording()
     socket
   end
 
-  @doc """
-  Play an audio file. Stops any currently playing audio first.
-
-  Options:
-    - `loop: boolean` (default `false`)
-    - `volume: float 0.0–1.0` (default `1.0`)
-
-  Result arrives as:
-    - `{:audio, :playback_finished, %{path: path}}`
-    - `{:audio, :playback_error, %{reason: reason}}`
-  """
   @spec play(Dala.Socket.t(), String.t(), keyword()) :: Dala.Socket.t()
   def play(socket, path, opts \\ []) do
-    Dala.Platform.Native.audio_play(path, :json.encode(play_opts(opts)))
+    native().audio_play(path, :json.encode(play_opts(opts)))
     socket
   end
 
@@ -86,17 +43,17 @@ defmodule Dala.Media.Audio do
     }
   end
 
-  @doc "Stop the currently playing audio."
   @spec stop_playback(Dala.Socket.t()) :: Dala.Socket.t()
   def stop_playback(socket) do
-    Dala.Platform.Native.audio_stop_playback()
+    native().audio_stop_playback()
     socket
   end
 
-  @doc "Adjust playback volume (0.0–1.0) without stopping playback."
   @spec set_volume(Dala.Socket.t(), float()) :: Dala.Socket.t()
   def set_volume(socket, volume) when is_float(volume) or is_integer(volume) do
-    Dala.Platform.Native.audio_set_volume(volume / 1.0)
+    native().audio_set_volume(volume / 1.0)
     socket
   end
+
+  defp native, do: Application.get_env(:dala, :native_module, Dala.Platform.Native)
 end

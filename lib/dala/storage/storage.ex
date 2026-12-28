@@ -84,14 +84,14 @@ defmodule Dala.Storage.Storage do
     end
   end
 
+  def resolve_dir(_location), do: {:error, :unknown_location}
+
   defp normalize_dir_path(path) when is_binary(path) do
     case String.trim_trailing(path, "/") do
       "" -> "/"
       trimmed -> trimmed
     end
   end
-
-  def resolve_dir(_location), do: {:error, :unknown_location}
 
   @doc false
   @spec resolve_platform_dir(atom()) :: {:ok, String.t()} | {:error, term()}

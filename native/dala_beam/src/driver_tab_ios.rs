@@ -42,9 +42,6 @@ extern "C" {
     pub fn prim_net_nif_init() -> *mut c_void;
     pub fn asn1rt_nif_nif_init() -> *mut c_void;
     pub fn dala_nif_nif_init() -> *mut c_void;
-    // exqlite sqlite3_nif is linked statically on device (conditionally)
-    #[cfg(feature = "dala_static_sqlite_nif")]
-    pub fn sqlite3_nif_nif_init() -> *mut c_void;
 }
 
 // Driver table
@@ -70,8 +67,7 @@ pub extern "C" fn erts_init_static_drivers() {
     // No-op for static linking
 }
 
-// Static NIF table - size depends on whether sqlite3_nif is included
-#[cfg(not(feature = "dala_static_sqlite_nif"))]
+// Static NIF table
 #[no_mangle]
 pub static mut erts_static_nif_tab: [ErtsStaticNif; 11] = [
     ErtsStaticNif {
@@ -142,80 +138,3 @@ pub static mut erts_static_nif_tab: [ErtsStaticNif; 11] = [
     },
 ];
 
-#[cfg(feature = "dala_static_sqlite_nif")]
-#[no_mangle]
-pub static mut erts_static_nif_tab: [ErtsStaticNif; 12] = [
-    ErtsStaticNif {
-        nif_init: Some(prim_tty_nif_init),
-        is_builtin: 0,
-        nif_mod: THE_NON_VALUE,
-        entry: std::ptr::null_mut(),
-    },
-    ErtsStaticNif {
-        nif_init: Some(erl_tracer_nif_init),
-        is_builtin: 0,
-        nif_mod: THE_NON_VALUE,
-        entry: std::ptr::null_mut(),
-    },
-    ErtsStaticNif {
-        nif_init: Some(prim_buffer_nif_init),
-        is_builtin: 0,
-        nif_mod: THE_NON_VALUE,
-        entry: std::ptr::null_mut(),
-    },
-    ErtsStaticNif {
-        nif_init: Some(prim_file_nif_init),
-        is_builtin: 0,
-        nif_mod: THE_NON_VALUE,
-        entry: std::ptr::null_mut(),
-    },
-    ErtsStaticNif {
-        nif_init: Some(zlib_nif_init),
-        is_builtin: 0,
-        nif_mod: THE_NON_VALUE,
-        entry: std::ptr::null_mut(),
-    },
-    ErtsStaticNif {
-        nif_init: Some(zstd_nif_init),
-        is_builtin: 0,
-        nif_mod: THE_NON_VALUE,
-        entry: std::ptr::null_mut(),
-    },
-    ErtsStaticNif {
-        nif_init: Some(prim_socket_nif_init),
-        is_builtin: 0,
-        nif_mod: THE_NON_VALUE,
-        entry: std::ptr::null_mut(),
-    },
-    ErtsStaticNif {
-        nif_init: Some(prim_net_nif_init),
-        is_builtin: 0,
-        nif_mod: THE_NON_VALUE,
-        entry: std::ptr::null_mut(),
-    },
-    ErtsStaticNif {
-        nif_init: Some(asn1rt_nif_nif_init),
-        is_builtin: 1,
-        nif_mod: THE_NON_VALUE,
-        entry: std::ptr::null_mut(),
-    },
-    ErtsStaticNif {
-        nif_init: Some(dala_nif_nif_init),
-        is_builtin: 0,
-        nif_mod: THE_NON_VALUE,
-        entry: std::ptr::null_mut(),
-    },
-    // sqlite3_nif included when dala_static_sqlite_nif feature is enabled
-    ErtsStaticNif {
-        nif_init: Some(sqlite3_nif_nif_init),
-        is_builtin: 0,
-        nif_mod: THE_NON_VALUE,
-        entry: std::ptr::null_mut(),
-    },
-    ErtsStaticNif {
-        nif_init: None,
-        is_builtin: 0,
-        nif_mod: THE_NON_VALUE,
-        entry: std::ptr::null_mut(),
-    },
-];

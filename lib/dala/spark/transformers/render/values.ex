@@ -4,14 +4,18 @@ defmodule Dala.Spark.Transformers.Render.Values do
   # Pure helpers for @ref interpolation and prop value AST generation.
   # Used by Dala.Spark.Transformers.Render.
 
-  @at_ref_regex Regex.compile!("@([a-zA-Z_]\\w*)")
+  @at_ref_regex Regex.compile!("@([a-zA-Z_]\\w*(?:\\.[a-zA-Z_]\\w*)*)")
+  @assigns_var Macro.var(:assigns, nil)
 
   @spec process_at_refs_in_string(String.t()) ::
           {:literal, Macro.t()} | {:interpolated, Macro.t()}
   def process_at_refs_in_string(string) do
     matches =
       Regex.scan(@at_ref_regex, string, return: :index)
-      |> Enum.map(fn [{start, len}, {key_start, key_len}] ->
+      |> Enum.map(fn [{start, len} | captures] ->
+        [capture] = captures
+        {key_start, key_len} = capture
+
         %{
           full_start: start,
           full_end: start + len,
@@ -34,14 +38,12 @@ defmodule Dala.Spark.Transformers.Render.Values do
       |> Enum.reduce({0, []}, fn match, {offset, acc} ->
         literal_before = binary_part(string, offset, match.full_start - offset)
         key = binary_part(string, match.key_start, match.key_len)
-        key_atom = String.to_atom(key)
+        path = key |> String.split(".") |> Enum.map(&String.to_atom/1)
 
         acc =
           acc
           |> maybe_add_literal(literal_before)
-          |> Kernel.++([
-            quote(do: to_string(unquote(Macro.var(:assigns, nil))[unquote(key_atom)]))
-          ])
+          |> Kernel.++([ref_value_ast(path)])
 
         {match.full_end, acc}
       end)
@@ -53,6 +55,21 @@ defmodule Dala.Spark.Transformers.Render.Values do
     case segments do
       [single] -> single
       multiple -> combine_with_concat(multiple)
+    end
+  end
+
+  defp ref_value_ast([name]) do
+    quote(do: to_string(unquote(@assigns_var)[unquote(name)]))
+  end
+
+  defp ref_value_ast(path) do
+    quote do
+      to_string(
+        Dala.Renderer.fetch_path(
+          unquote(@assigns_var),
+          unquote(Macro.escape(path))
+        )
+      )
     end
   end
 
@@ -77,11 +94,52 @@ defmodule Dala.Spark.Transformers.Render.Values do
     end
   end
 
-  def build_value_ast({:dala_ref, name}, _key),
-    do: quote(do: unquote(Macro.var(:assigns, nil))[unquote(name)])
+  def build_value_ast({:dala_ref, name}, _key) when is_atom(name),
+    do: quote(do: unquote(@assigns_var)[unquote(name)])
 
-  def build_value_ast({:loop_ref, _var, _field} = marker, _key), do: Macro.escape(marker)
-  def build_value_ast({:loop_ref, _var} = marker, _key), do: Macro.escape(marker)
+  def build_value_ast({:dala_ref, path}, _key) when is_list(path) do
+    quote do
+      Dala.Renderer.fetch_path(unquote(@assigns_var), unquote(Macro.escape(path)))
+    end
+  end
+
+  def build_value_ast({:loop_ref, var}, _key) when is_atom(var),
+    do: Macro.var(var, nil)
+
+  def build_value_ast({:loop_ref, var, field}, _key) when is_atom(var) do
+    path = if is_atom(field), do: [field], else: field
+
+    quote do
+      Dala.Renderer.fetch_path(unquote(Macro.var(var, nil)), unquote(Macro.escape(path)))
+    end
+  end
+
+  def build_value_ast({:defui_arg, var}, _key) when is_atom(var),
+    do: Macro.var(var, nil)
+
+  def build_value_ast({:defui_arg_path, var, field}, _key)
+      when is_atom(var) and (is_atom(field) or is_list(field)) do
+    path = if is_atom(field), do: [field], else: field
+
+    quote do
+      Dala.Renderer.fetch_path(unquote(Macro.var(var, nil)), unquote(Macro.escape(path)))
+    end
+  end
+
+  # Condition/expression IR: binary and unary operators over compiled operands.
+  def build_value_ast({:op, op, args}, _key) when is_atom(op) and is_list(args) do
+    {op, [], Enum.map(args, &build_value_ast(&1, nil))}
+  end
+
+  # Map literal AST converted into IR so refs/loop vars inside maps resolve.
+  def build_value_ast({:map_ir, pairs}, _key) when is_list(pairs) do
+    converted =
+      Enum.map(pairs, fn {k, v} ->
+        {build_value_ast(k, nil), build_value_ast(v, nil)}
+      end)
+
+    {:%{}, [], converted}
+  end
 
   def build_value_ast(value, _key) when is_function(value, 1),
     do:
@@ -89,18 +147,15 @@ defmodule Dala.Spark.Transformers.Render.Values do
         do:
           Dala.Renderer.resolve_prop(
             unquote(Macro.escape(value)),
-            unquote(Macro.var(:assigns, nil))
+            unquote(@assigns_var)
           )
       )
 
-  def build_value_ast({:defui_arg, var}, _key) when is_atom(var), do: {var, [], nil}
-
-  def build_value_ast({:defui_arg_path, var, field}, _key)
-      when is_atom(var) and is_atom(field),
-      do: quote(do: Map.get(unquote({var, [], nil}), unquote(field)))
-
   def build_value_ast({:fn, _, _} = fn_ast, _key),
-    do: quote(do: Dala.Renderer.resolve_prop(unquote(fn_ast), unquote(Macro.var(:assigns, nil))))
+    do: quote(do: Dala.Renderer.resolve_prop(unquote(fn_ast), unquote(@assigns_var)))
+
+  def build_value_ast({:&, _, _} = capture_ast, _key),
+    do: quote(do: Dala.Renderer.resolve_prop(unquote(capture_ast), unquote(@assigns_var)))
 
   def build_value_ast({a, b}, _key) do
     quote do: {unquote(build_value_ast(a, nil)), unquote(build_value_ast(b, nil))}

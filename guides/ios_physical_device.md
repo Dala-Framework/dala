@@ -1,5 +1,7 @@
 # iOS Physical Device — Build & Deployment Guide
 
+Use this guide for iOS physical-device provisioning, signing, deploy, and troubleshooting.
+
 Physical iOS devices are fundamentally different from the simulator in ways that
 are not obvious and will waste days if you don't know about them. This document
 covers the happy path and every significant pitfall encountered when getting the
@@ -193,30 +195,22 @@ which is not permitted in iOS sandboxed apps.
 ### 6. Register third-party NIFs in the static NIF table
 
 iOS cannot `dlopen` `.so` NIFs. All NIFs must be statically linked into the
-binary and registered in `driver_tab_ios.c` (which overrides ERTS's
-`erts_static_nif_tab` by being linked before `libbeam.a`).
+binary and registered in the static NIF table (`ios/rust/src/driver_tab_ios.rs`,
+which overrides ERTS's `erts_static_nif_tab` by being linked before `libbeam.a`).
+Default Dala apps use CubDB (pure Elixir) and need no data-layer NIF.
 
-For exqlite's `sqlite3_nif`:
+If you add a native NIF of your own:
 
 ```bash
 # Compile with STATIC_ERLANG_NIF_LIBNAME to get a predictable init symbol
 $CC ... \
-    -DSTATIC_ERLANG_NIF_LIBNAME=sqlite3_nif \
-    -c deps/exqlite/c_src/sqlite3_nif.c -o sqlite3_nif.o
+    -DSTATIC_ERLANG_NIF_LIBNAME=my_nif \
+    -c deps/my_nif/c_src/my_nif.c -o my_nif.o
 ```
 
-This produces `sqlite3_nif_nif_init` instead of `nif_init`. Register it:
-
-```c
-// driver_tab_ios.c
-void *sqlite3_nif_nif_init(void);
-
-ErtsStaticNif erts_static_nif_tab[] = {
-    // ... existing entries ...
-    {sqlite3_nif_nif_init, 0, THE_NON_VALUE, NULL},
-    {NULL,                 0, THE_NON_VALUE, NULL}
-};
-```
+This produces `my_nif_nif_init` instead of `nif_init`. Declare it and add an
+`ErtsStaticNif` entry to `erts_static_nif_tab` before the `None` sentinel, then
+link the archive into the app binary.
 
 ---
 
@@ -398,7 +392,7 @@ entirely; do not re-add it.
 On the device, `dlopen` for a `.so` NIF does not crash the BEAM immediately. It
 logs a warning (`The on_load function for module X returned: {:error, :load_failed}`)
 and the connection pool start-up fails later with a seemingly unrelated error.
-If you see `UndefinedFunctionError` from `Exqlite.Sqlite3NIF.open/2`, the NIF
+If you see `UndefinedFunctionError` from a NIF module's function call, the NIF
 was never loaded — the `.so` does not exist and the static registration is
 missing.
 
@@ -504,3 +498,10 @@ xcrun devicectl device info files \
   --device <DEVICE_UUID> \
   --domain-type systemCrashLogs
 ```
+
+## Related guides
+
+- [getting_started.md](getting_started.md)
+- [device_setup.md](device_setup.md)
+- [publishing.md](publishing.md)
+- [troubleshooting.md](troubleshooting.md)

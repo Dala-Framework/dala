@@ -216,14 +216,40 @@ defmodule Mix.Tasks.Dala.Verify do
       comp.props
       |> Enum.map_join("\n", fn prop ->
         default = Map.get(comp.defaults, prop)
-        default_cell = if default == nil, do: "", else: " (default: `#{inspect(default)}`)"
-        "| `#{prop}` |#{default_cell} |"
+        positional = prop in Map.get(comp, :positional, [])
+
+        notes =
+          [
+            if(default == nil, do: nil, else: "default: `#{inspect(default)}`"),
+            if(positional, do: "positional", else: nil)
+          ]
+          |> Enum.reject(&is_nil/1)
+          |> Enum.join(", ")
+
+        "| `#{prop}` | #{notes} |"
       end)
+
+    meta =
+      [
+        "Category: `#{comp.category}`",
+        case Map.get(comp, :positional, []) do
+          [] -> nil
+          positional -> "Positional: `#{Enum.map_join(positional, ", ", &inspect/1)}`"
+        end,
+        if(comp.category == :container,
+          do: "Children: `#{inspect(comp.children_key || :children)}`",
+          else: nil
+        )
+      ]
+      |> Enum.reject(&is_nil/1)
+      |> Enum.join("  \n")
 
     """
     ### `#{name}`
 
     #{comp.doc}
+
+    #{meta}
 
     ```dala
     #{usage}

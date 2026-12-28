@@ -1,5 +1,9 @@
 # Render Engine Deep Dive
 
+Use this guide for the runtime render flow (how `Dala.Ui.Renderer` prepares, encodes, and sends UI updates).
+
+**Role in the docs:** runtime flow overview. For field-by-field wire format, see [binary_protocol.md](binary_protocol.md). For an end-to-end implementation walkthrough, see [ui_render_pipeline.md](ui_render_pipeline.md).
+
 ## Overview
 
 Dala's render engine transfers UI trees and incremental updates from Elixir (BEAM) to native platforms (iOS/Android) using **binary protocol v4**. The wire format is defined once in `priv/protocol/v4.json`; see [Binary Protocol](binary_protocol.md) for the full field-by-field specification.

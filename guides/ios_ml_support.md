@@ -1,5 +1,7 @@
 # iOS ML Support Guide
 
+Use this guide for ML options on iOS (Nx, EMLX, CoreML, ONNX) and platform constraints.
+
 This guide covers adding machine learning capabilities to Dala apps on iOS using the Nx ecosystem.
 
 ## Overview
@@ -385,3 +387,9 @@ See the [ML Training Guide](./ml_training.md) for examples and the
 - [ML Integration Summary](../docs/reference/ML_INTEGRATION_SUMMARY.md)
 - [ExBurn Integration Guide](./ex_burn.md)
 - [ExBurn GitHub](https://github.com/ohhi-vn/ex_burn)
+
+## Related guides
+
+- [emlx_ios_summary.md](emlx_ios_summary.md)
+- [ml_training.md](ml_training.md)
+- [ex_burn.md](ex_burn.md)

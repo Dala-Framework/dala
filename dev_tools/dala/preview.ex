@@ -216,6 +216,15 @@ defmodule Dala.Designer do
         case comp.category do
           :container ->
             style = build_style(props)
+
+            style =
+              if type == :grid do
+                columns = props[:columns] || 2
+                "display:grid;grid-template-columns: repeat(#{columns}, 1fr);#{style}"
+              else
+                style
+              end
+
             draggable = build_data_attr(props, :draggable, "data-draggable")
             droppable = build_data_attr(props, :droppable, "data-droppable")
             on_long_press = build_data_attr(props, :on_long_press, "data-on-long-press")
@@ -393,6 +402,15 @@ defmodule Dala.Designer do
     ~s(<div class="dala-carousel"><span class="carousel-item">Slide 1</span><span class="carousel-dots">&#x25CF; &#x25CB; &#x25CB;</span></div>)
   end
 
+  defp render_leaf_component(:activity_indicator, _props, _comp, _children) do
+    ~s(<div class="dala-activity-indicator"><div class="spinner"></div></div>)
+  end
+
+  defp render_leaf_component(:camera_preview, props, _comp, _children) do
+    facing = html_escape(to_string(props[:facing] || "back"))
+    ~s(<div class="dala-camera-preview">[Camera: #{facing}]</div>)
+  end
+
   defp render_leaf_component(:snackbar, props, _comp, _children) do
     visible = props[:visible] == true
     message = html_escape(props[:message] || "")
@@ -473,10 +491,6 @@ defmodule Dala.Designer do
     ~s(<div class="dala-video"><div class="video-placeholder">&#x1F3AC; Video</div></div>)
   end
 
-  defp render_leaf_component(:activity_indicator, _props, _comp, _children) do
-    ~s(<div class="dala-activity"><div class="spinner"></div></div>)
-  end
-
   defp render_leaf_component(:status_bar, _props, _comp, _children) do
     ~s(<div class="dala-status-bar"><span>9:41</span><span>&#x1F4F6; &#x1F50B;</span></div>)
   end
@@ -490,10 +504,6 @@ defmodule Dala.Designer do
   defp render_leaf_component(:webview, props, _comp, _children) do
     url = html_escape(props[:url] || props[:source] || "")
     ~s(<div class="dala-webview"><span class="webview-url">&#x1F310; #{url}</span></div>)
-  end
-
-  defp render_leaf_component(:camera_preview, _props, _comp, _children) do
-    ~s(<div class="dala-camera"><div class="camera-viewfinder">&#x1F4F7; Camera</div></div>)
   end
 
   defp render_leaf_component(:native_view, _props, _comp, _children) do
@@ -617,9 +627,9 @@ defmodule Dala.Designer do
   defp css_value(:radius_md), do: "8px"
   defp css_value(:radius_lg), do: "12px"
   defp css_value(:radius_pill), do: "999px"
-  defp css_value(:primary), do: "#2196F3"
-  defp css_value(:surface), do: "#FFFFFF"
-  defp css_value(:on_surface), do: "#212121"
+  defp css_value(:primary), do: "#6750A4"
+  defp css_value(:surface), do: "#FFFBFE"
+  defp css_value(:on_surface), do: "#1C1B1F"
   defp css_value(:on_primary), do: "#FFFFFF"
   defp css_value(value) when is_binary(value), do: value
   defp css_value(true), do: "100%"
@@ -634,10 +644,10 @@ defmodule Dala.Designer do
   defp text_size_to_px(size) when is_integer(size), do: size
   defp text_size_to_px(_), do: 14
 
-  defp color_to_css(:primary), do: "#2196F3"
+  defp color_to_css(:primary), do: "#6750A4"
   defp color_to_css(:on_primary), do: "#FFFFFF"
-  defp color_to_css(:on_surface), do: "#212121"
-  defp color_to_css(:surface), do: "#FFFFFF"
+  defp color_to_css(:on_surface), do: "#1C1B1F"
+  defp color_to_css(:surface), do: "#FFFBFE"
   defp color_to_css(color) when is_binary(color), do: color
   defp color_to_css(color), do: "#{color}"
 
@@ -654,9 +664,9 @@ defmodule Dala.Designer do
   defp base_css do
     """
     :root {
-      --primary: #2196F3;
-      --surface: #FFFFFF;
-      --on-surface: #212121;
+      --primary: #6750A4;
+      --surface: #FFFBFE;
+      --on-surface: #1C1B1F;
       --background: #F5F5F5;
       --border: #E0E0E0;
       --space-xs: 4px;
@@ -875,9 +885,9 @@ defmodule Dala.Designer do
     .dala-chip { display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 12px; margin: 2px; }
     .chip-selected { background: var(--primary); color: white; }
     .chip-default { background: #E0E0E0; color: #333; }
-    .dala-fab { width: 48px; height: 48px; border-radius: 16px; background: var(--primary); color: white; display: flex; align-items: center; justify-content: center; font-size: 18px; box-shadow: 0 4px 12px rgba(33,150,243,0.4); margin: 8px 0; }
+    .dala-fab { width: 48px; height: 48px; border-radius: 16px; background: var(--primary); color: white; display: flex; align-items: center; justify-content: center; font-size: 18px; box-shadow: 0 4px 12px rgba(103,80,164,0.4); margin: 8px 0; }
     .dala-icon-button { width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 18px; background: #F0F0F0; margin: 2px; }
-    .dala-icon-button.selected { background: rgba(33,150,243,0.15); color: var(--primary); }
+    .dala-icon-button.selected { background: rgba(103,80,164,0.15); color: var(--primary); }
     .dala-segmented-button { display: inline-flex; background: #F0F0F0; border-radius: 8px; padding: 2px; }
     .seg-label { padding: 4px 12px; border-radius: 6px; background: white; font-size: 12px; }
     .dala-app-bar { background: var(--primary); color: white; padding: 12px 16px; font-size: 16px; font-weight: 600; display: flex; align-items: center; gap: 12px; }

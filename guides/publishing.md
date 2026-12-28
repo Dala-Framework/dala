@@ -1,5 +1,7 @@
 # Publishing a Dala app to the App Store / TestFlight
 
+Use this guide for release/publishing workflow notes (TestFlight/App Store) and release prerequisites.
+
 iOS publishing is driven by `dala_dev`. This page is a quick orientation;
 the **detailed step-by-step (with screenshots, troubleshooting, and
 all the Apple-portal gotchas) lives in `dala_dev`**:
@@ -85,3 +87,9 @@ For everything else — exact button clicks at developer.apple.com, the
 specific Apple errors and how to read them, what to do when a step
 fails — **see the [detailed dala_dev
 guide](https://hexdocs.pm/dala_dev/publishing_to_testflight.html)**.
+
+## Related guides
+
+- [ios_physical_device.md](ios_physical_device.md)
+- [getting_started.md](getting_started.md)
+- [troubleshooting.md](troubleshooting.md)

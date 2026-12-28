@@ -1,5 +1,7 @@
 # Rustler in Dala - Complete Guide
 
+Use this guide for Rustler/NIF integration in Dala (native extensions, bridge boundaries, build notes).
+
 ## Overview
 
 Dala uses [Rustler](https://github.com/ruster/rustler) to create NIFs (Native Implemented Functions) that bridge Elixir with native code written in Rust. This guide explains how to extend Dala with your own Rust code, handle platform-specific dispatch, and implement message sending.
@@ -276,4 +278,10 @@ end
 - [JNI Documentation](https://docs.oracle.com/javase/8/docs/technotes/guides/jni/)
 - [Objective-C Runtime](https://developer.apple.com/documentation/objectivec/objective-c_runtime)
 - [Erlang NIF C API](http://erlang.org/doc/man/erl_nif.html)
-- [Dala Platform.Native API](guides/render_engine.md)
+- [Render Engine](render_engine.md)
+
+## Related guides
+
+- [architecture.md](architecture.md)
+- [render_engine.md](render_engine.md)
+- [binary_protocol.md](binary_protocol.md)

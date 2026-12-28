@@ -54,7 +54,9 @@ defmodule Dala.Ui.NewComponentsTest do
     assert Widgets.pager([index: 1, on_change: :page_changed], [Widgets.text(text: "P1")]) == %{
              type: :pager,
              props: %{index: 1, on_change: :page_changed},
-             children: [%{type: :text, props: %{text: "P1"}, children: []}]
+             children: [
+               %{type: :text, props: %{text: "P1", text_color: :on_surface}, children: []}
+             ]
            }
 
     assert Widgets.swipe_actions([trailing_actions: [%{id: "delete"}]], [
@@ -62,7 +64,9 @@ defmodule Dala.Ui.NewComponentsTest do
            ]) == %{
              type: :swipe_actions,
              props: %{trailing_actions: [%{id: "delete"}]},
-             children: [%{type: :text, props: %{text: "Row"}, children: []}]
+             children: [
+               %{type: :text, props: %{text: "Row", text_color: :on_surface}, children: []}
+             ]
            }
   end
 

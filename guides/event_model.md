@@ -1,5 +1,9 @@
 # Event Model
 
+Use this guide to understand Dala's canonical event envelope, addressing, and routing rules.
+
+**Scope:** conceptual contract. For day-to-day usage examples see [events.md](events.md). For current prop support see [event_audit.md](event_audit.md).
+
 How events flow from widgets, gestures, and lifecycle observers back to your
 Elixir code. This document is the contract: native producers conform to it,
 renderers map onto it, and user code reads it.
@@ -277,3 +281,10 @@ Dala.Event.trace(fn addr -> addr.widget == :list end)
   throttling design before specifying envelope changes.
 - Multi-stage events (drag-and-drop sessions, IME composition) — see PLAN.md
   Batch 6; likely needs its own envelope variant for session tracking.
+
+
+## Related guides
+
+- [events.md](events.md)
+- [event_audit.md](event_audit.md)
+- [message_bus.md](message_bus.md)

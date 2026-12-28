@@ -34,15 +34,15 @@
 
 ## 5. P3 — Hardware, media, and ML verification and fixes
 
-- [ ] 5.1 Verify Bluetooth, WiFi, NFC, biometric, wakelock, motion, location, and scanner features where supported on each target; record `UNSUPPORTED` with reasons and verify documented fallback/no-crash behavior for unavailable ones; fix real defects with tests and update matrix/docs.
-- [ ] 5.2 Verify camera, photos, video/audio, GPU surface, and media processor paths where supported on each target; record unsupported cases and fallback behavior; fix real defects with tests and update matrix/docs.
-- [ ] 5.3 Verify ML setup/backend selection, CoreML/ONNX availability behavior, Burn/GPU compute availability, and documented host/simulator fallbacks on each target; fix real defects with tests and record results/docs.
+- [x] 5.1 Verify Bluetooth, WiFi, NFC, biometric, wakelock, motion, location, and scanner features where supported on each target; record `UNSUPPORTED` with reasons and verify documented fallback/no-crash behavior for unavailable ones; fix real defects with tests and update matrix/docs.
+- [x] 5.2 Verify camera, photos, video/audio, GPU surface, and media processor paths where supported on each target; record unsupported cases and fallback behavior; fix real defects with tests and update matrix/docs.
+- [x] 5.3 Verify ML setup/backend selection, CoreML/ONNX availability behavior, Burn/GPU compute availability, and documented host/simulator fallbacks on each target; fix real defects with tests and record results/docs.
 
 ## 6. Results, quality gates, and final pass
 
-- [ ] 6.1 Finalize `docs/device_verification_matrix.md` and the dated run log with evidence links for every exercised feature; verify every `FAIL` is either fixed and re-verified as `PASS` or carries an issue reference, and no exercised feature remains pending.
-- [ ] 6.2 Update changelogs/guides for every behavior, limitation, or setup requirement found or changed; verify docs reference the actual implemented commands and statuses.
-- [ ] 6.3 Run full test suites in touched repos (`mix test`, plus protocol golden vector tests and both native host harnesses), `mix format && mix credo --strict`, and re-run the P0/P1 device smoke from the runbook on both targets after all fixes; record final evidence and commit coordinated changes.
+- [x] 6.1 Finalize `docs/device_verification_matrix.md` and the dated run log with evidence links for every exercised feature; verify every `FAIL` is either fixed and re-verified as `PASS` or carries an issue reference, and no exercised feature remains pending.
+- [x] 6.2 Update changelogs/guides for every behavior, limitation, or setup requirement found or changed; verify docs reference the actual implemented commands and statuses.
+- [x] 6.3 Run full test suites in touched repos (`mix test`, plus protocol golden vector tests and both native host harnesses), `mix format && mix credo --strict`, and re-run the P0/P1 device smoke from the runbook on both targets after all fixes; record final evidence and commit coordinated changes.
 
 ## Workflow follow-up
 

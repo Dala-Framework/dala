@@ -1,7 +1,6 @@
 defmodule VerifyApp.ListScreen do
-  @moduledoc "Rock Paper Scissors — each round is persisted with Ecto + SQLite."
+  @moduledoc "Rock Paper Scissors — each round is persisted with CubDB."
   use Dala.Screen
-  import Ecto.Query
 
   @choices ~w(rock paper scissors)
   @emoji   %{"rock" => "🪨", "paper" => "📄", "scissors" => "✂️"}
@@ -43,7 +42,7 @@ defmodule VerifyApp.ListScreen do
       Dala.Ui.Widgets.divider(color: :border),
 
       # ── Round history ─────────────────────────────────────────────
-      # Each row persisted to SQLite; most recent at top.
+      # Each row persisted to CubDB; most recent at top.
       Dala.Ui.Widgets.list(id: :history, items: assigns.rounds),
 
       back_button()
@@ -63,11 +62,7 @@ defmodule VerifyApp.ListScreen do
     %{user: user, computer: computer} = socket.assigns.pending
     result = outcome(user, computer)
 
-    VerifyApp.Repo.insert!(%VerifyApp.Round{
-      user_choice:     user,
-      computer_choice: computer,
-      result:          result
-    })
+    {:ok, _id} = VerifyApp.Rounds.add(user, computer, result)
 
     socket =
       socket
@@ -105,10 +100,7 @@ defmodule VerifyApp.ListScreen do
   end
 
   defp load_rounds do
-    VerifyApp.Repo.all(
-      from r in VerifyApp.Round,
-      order_by: [desc: r.inserted_at]
-    )
+    VerifyApp.Rounds.list()
   end
 
   defp score_bar(assigns) do

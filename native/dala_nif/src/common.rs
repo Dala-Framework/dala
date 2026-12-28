@@ -305,15 +305,18 @@ pub fn platform_clipboard_put(text: &str) {
     println!("[Dala] clipboard_put({}) called (stub)", text);
 }
 
-pub fn platform_clipboard_get<'a>(env: Env<'a>) -> Option<Term<'a>> {
+pub fn platform_clipboard_get<'a>(_env: Env<'a>) -> Option<Term<'a>> {
     #[cfg(target_os = "ios")]
     return Some(match ios::clipboard_get() {
-        Some(text) => (atom(env, "ok"), text).encode(env),
-        None => atom(env, "empty"),
+        Some(text) => (atom(_env, "ok"), text).encode(_env),
+        None => atom(_env, "empty"),
     });
 
     #[cfg(target_os = "android")]
-    return super::android::clipboard_get(env);
+    return super::android::clipboard_get(_env);
+
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    let _ = _env;
 
     None
 }
@@ -824,15 +827,18 @@ pub fn platform_bluetooth_state_with_env(env: &mut jni::JNIEnv) -> String {
     android::bluetooth_state_with_env(env)
 }
 
-pub fn platform_bluetooth_start_scan(services: &[String], timeout_ms: u64) {
+pub fn platform_bluetooth_start_scan(_services: &[String], _timeout_ms: u64) {
     #[cfg(target_os = "ios")]
-    ios::bluetooth_start_scan(services, timeout_ms);
+    ios::bluetooth_start_scan(_services, _timeout_ms);
 
     #[cfg(target_os = "android")]
-    android::bluetooth_start_scan(services, timeout_ms);
+    android::bluetooth_start_scan(_services, _timeout_ms);
 
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    println!("[Dala] bluetooth_start_scan stub");
+    {
+        let _ = (_services, _timeout_ms);
+        println!("[Dala] bluetooth_start_scan stub");
+    }
 }
 
 #[cfg(target_os = "android")]

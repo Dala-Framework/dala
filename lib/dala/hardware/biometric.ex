@@ -20,10 +20,14 @@ defmodule Dala.Hardware.Biometric do
   Android: `BiometricPrompt`
   """
 
+  @spec authenticate(Dala.Socket.t()) :: Dala.Socket.t()
   @spec authenticate(Dala.Socket.t(), keyword()) :: Dala.Socket.t()
-  def authenticate(socket, opts \\ []) do
+  @spec authenticate(Dala.Socket.t(), keyword(), module()) :: Dala.Socket.t()
+  def authenticate(socket, opts \\ [], native \\ default_native()) do
     reason = Keyword.get(opts, :reason, "Authenticate")
-    Dala.Platform.Native.biometric_authenticate(reason)
+    native.biometric_authenticate(reason)
     socket
   end
+
+  defp default_native, do: Application.get_env(:dala, :native_module, Dala.Platform.Native)
 end

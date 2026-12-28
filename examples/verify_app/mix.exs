@@ -21,7 +21,7 @@ defmodule VerifyApp.MixProject do
     [
       {:dala,     path: "/Volumes/Manh500G1/Dala/dala"},
       {:dala_dev, path: "/Volumes/Manh500G1/Dala/dala_dev", only: :dev, runtime: false},
-      {:ecto_sqlite3, "~> 0.18"},
+      {:cubdb, "~> 2.0"},
       {:jason, "~> 1.4"}
     ]
   end

@@ -54,6 +54,8 @@ defmodule Dala.Designer.Canvas do
   ]
 
   defp palette_groups, do: @palette_groups
+  defp component_icons, do: @component_icons
+  defp container_types, do: @container_types
 
   @event_prop_names [
     :on_tap, :on_long_press, :on_double_tap, :on_swipe, :on_swipe_left,
@@ -201,8 +203,8 @@ defmodule Dala.Designer.Canvas do
             <div class="palette-section-title"><%= group_name %></div>
             <div class="palette-items">
               <%= for type <- items do %>
-                <% icon = Map.get(@component_icons, type, "•") %>
-                <% is_container = type in @container_types %>
+                <% icon = Map.get(component_icons(), type, "•") %>
+                <% is_container = type in container_types() %>
                 <% comp = Dala.Ui.Component.get(type) %>
                 <% doc = if comp, do: comp.doc, else: "" %>
                 <div

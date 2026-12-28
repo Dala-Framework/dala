@@ -44,9 +44,10 @@ Each verified row records in the dated run log (`docs/device_verification_runs/<
 | P2.4 | P2 Data/platform | Permissions, settings, state, clipboard, linking, notifications, background | PARTIAL | PARTIAL | settings/state/clipboard/permissions check verified; linking can_open? verified on Android; notifications/background not fully exercised. | run log 2026-12-27 |
 | P2.5 | P2 Data/platform | Message bus envelope helpers, validation, PubSub dispatch, native/device ingress, trace | PASS (smoke) | PASS (smoke) | validate/match/dispatch/receive verified; trace not deeply exercised. | run log 2026-12-27 |
 | P2.6 | P2 Data/platform | Plugin DSL normalization, registry/lifecycle, manifest/protocol decoding, auto-registration, native-view events | PARTIAL | PARTIAL | Registry empty/no-crash verified; no plugin fixtures exercised end-to-end. | run log 2026-12-27 |
-| P3.1 | P3 Device/media/ML | Bluetooth, WiFi, NFC, biometric, wakelock, motion, location, scanner | PENDING | PENDING | | |
-| P3.2 | P3 Device/media/ML | Camera, photos, video/audio, GPU surface, media processor | PENDING | PENDING | | |
-| P3.3 | P3 Device/media/ML | ML setup/backend selection, CoreML/ONNX, Burn/GPU compute availability/fallbacks | PENDING | PENDING | | |
+| P2.7 | P2 Data/platform | Local persistence (CubDB): rounds persist newest-first across restart; no SQLite NIF/exqlite artifacts; legacy `app.db` untouched | PASS | PASS | Native rebuild + deploy on both; 2 rounds played and reloaded after restart; CubDB store at `cubdb/0.cub`; iOS binary/APK/runtime clean of SQLite NIF artifacts. | docs/device_verification_runs/2026-12-28-cubdb-persistence.md |
+| P3.1 | P3 Device/media/ML | Bluetooth, WiFi, NFC, biometric, wakelock, motion, location, scanner | PARTIAL/UNSUPPORTED | PARTIAL | iOS sim: BT unknown, WiFi unavailable, NFC false, wakelock OK, motion false (structured). Android emu: BT powered_on, WiFi connected, NFC false, wakelock OK, motion available. Biometric/location/scanner APIs not deeply exercised. | run log 2026-12-27 |
+| P3.2 | P3 Device/media/ML | Camera, photos, video/audio, GPU surface, media processor | UNSUPPORTED/PARTIAL | UNSUPPORTED/PARTIAL | No interactive camera/photos/video/audio flows on emulators; media GPU pipeline returns structured unavailable (`ex_cubecl_unavailable`). | run log 2026-12-27 |
+| P3.3 | P3 Device/media/ML | ML setup/backend selection, CoreML/ONNX, Burn/GPU compute availability/fallbacks | PASS (fallback) | PASS (fallback) | Setup/backends/verify return structured results without Nx/ExBurn/GPU; ONNX available, Burn/GPU unavailable, no crash. | run log 2026-12-27 |
 
 ## UI component catalog matrix
 

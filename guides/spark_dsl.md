@@ -1,9 +1,10 @@
 # Spark DSL Guide
 
-The Spark DSL lets you define Dala screens declaratively — state as
-attributes, UI as a tree of components — instead of hand-writing `mount/3`
-and `render/1`. Everything is checked at compile time against the component
-registry, so typos fail the build instead of silently rendering wrong UI.
+Use this guide when building Dala screens with the declarative Spark DSL (`use Dala.Spark.Dsl` / `use Dala.Screen`).
+
+The Spark DSL lets you define screens as **state (attributes)** + **view (screen tree)** + **logic (`handle_event/3`)**. It generates `mount/3` and `render/1` and validates props/refs/handlers at compile time against the component registry (`Dala.Ui.Component`).
+
+**Related guides:** [components.md](components.md) (prop/component reference), [ui_design.md](ui_design.md) (patterns), [events.md](events.md) (event handling).
 
 This guide has three parts:
 
@@ -345,6 +346,54 @@ end
 - Assigns set outside the block (e.g. in `handle_info`) work fine — they just
   don't get automatic defaults.
 
+### Concise declarations and validation
+
+The type can be omitted when a literal default makes it inferable:
+
+```elixir
+attributes do
+  attribute :count, default: 0           # inferred :integer
+  attribute :query, default: ""          # inferred :string
+  attribute :enabled, default: true      # inferred :boolean
+  attribute :items, default: []          # inferred :list
+  attribute :meta, default: %{}          # inferred :map
+  attribute :mode, default: :idle        # inferred :atom
+  attribute :token, :string              # explicit type, default nil
+end
+```
+
+Literal defaults are type-checked at compile time (`attribute :count, :integer,
+default: "many"` fails). Duplicate attribute/computed names and duplicate
+`screen` blocks are compile errors.
+
+### Derived values: `computed`
+
+Declare render-time derived values inside `attributes`. They are evaluated in
+declaration order on each render, so later computed values can read earlier
+ones, and any assign change automatically recomputes them:
+
+```elixir
+attributes do
+  attribute :price, :integer, default: 0
+  attribute :qty, :integer, default: 1
+  computed :subtotal, fn assigns -> assigns[:price] * assigns[:qty] end
+  computed :total_label, fn assigns -> "Total: #{assigns[:subtotal]}" end
+end
+
+screen name: :cart do
+  column do
+    text "@total_label"
+    if @subtotal > 100 do
+      text "Free shipping", text_color: :success
+    end
+  end
+end
+```
+
+Computed values are available as `@name` refs in the screen block, but are
+render-only: they are not added to `socket.assigns` and are not visible inside
+`handle_event/3` (read the base attributes there instead).
+
 ## The screen block
 
 ```elixir
@@ -358,7 +407,10 @@ end
   `Page` are stripped, then snake_cased). A module without `name:` and
   without inference-friendly naming raises at compile time — name it or
   pass `name:` explicitly.
-- Top-level entries become the children of the screen's root container.
+- Top-level entries become the root nodes returned by the screen's `render/1`.
+  Use a container (`column`, `safe_area`, …) when you want a single root.
+- Each module may contain at most one `screen` block; a second block is a
+  compile error.
 - The old `dala do ... end` wrapper is deprecated but still compiles.
 
 ## Containers
@@ -409,12 +461,21 @@ list :history, data: @history, on_end_reached: :load_more, empty_text: "Nothing 
 native_view MyChart, id: :revenue         # platform-native component
 ```
 
-For the full per-component prop list, generate the reference from the
-registry rather than trusting prose:
+For the full per-component prop list (including positional args and
+container/leaf category), generate the reference from the registry rather than
+trusting prose:
 
 ```bash
 mix dala.verify --components --markdown-output COMPONENTS.md
 ```
+
+Registry notes:
+- `list_item` is a container (`children` inside it); use `list_item do ... end`.
+- Positional args are registry-defined (e.g. `text "..."`, `native_view MyMod`,
+  `list :id`, `image "src"`). When a prop has both positional and keyword form,
+  prefer the documented keyword name.
+- Widget constructors and DSL share canonical normalization (variant defaults,
+  `list` `data`→`items` transform, alignment aliases).
 
 Unknown props fail the build with a suggestion, so drift between docs and
 code can't hide anymore.
@@ -425,16 +486,21 @@ Three positions:
 
 ```elixir
 text "Count: @count"          # interpolated into any string prop
+text "Hi @user.name"          # dot paths resolve nil-safely
 button "@confirm_label"       # whole-string ref
 slider value: @volume         # bare ref in any prop position
+avatar src: @user.photo.url   # nested paths work in any prop position
 ```
 
-- Refs resolve against the declared **attributes** plus the framework-provided
-  `@safe_area` map.
-- A ref that matches no attribute emits a **compile warning** ("renders
-  empty") — fix the typo or declare the attribute.
+- Refs resolve against the declared **attributes** (and `computed` values)
+  plus the framework-provided `@safe_area` map. Dot paths walk maps/structs
+  and return `nil` if an intermediate segment is missing, so `"Hi @user.name"`
+  renders `"Hi "` instead of crashing when `user` is `nil`.
+- A ref whose root segment matches no attribute emits a **compile warning**
+  ("renders empty") — fix the typo or declare the attribute.
 - Bare *variables* are rejected with a hint (`text mystery` → use
-  `@mystery`). Loop variables are exempt inside their `for` block.
+  `@mystery`). Loop variables are exempt inside their `for` block, including
+  nested field paths (`item.user.name`).
 
 ## Conditional UI
 
@@ -450,9 +516,15 @@ unless @archived do
 end
 ```
 
-- Conditions accept: an attribute ref (`@loading`), a literal, or a
-  `compute(fn assigns -> ...)` expression.
-- Complex expressions (`Map.get(@x, :k) == nil`) are rejected at compile time
+- Conditions accept attribute refs (`@count`, `@user.active`), loop variables,
+  literals, and `compute(fn assigns -> ... end)`, combined with boolean and
+  comparison operators: `and`/`or`/`not`, `&&`/`||`/`!`, `==`/`!=`/`===`/`!==`,
+  `<`/`<=`/`>`/`>=`, and `in`. For example `if @count > 0 do ... end` and
+  `unless @loading or @error do ... end`.
+- Conditions are evaluated at render time per row when used inside `for`, so
+  `if item.done do ... end` sees the loop item and `if @flag` sees current
+  assigns.
+- Arbitrary calls (`Map.get(@x, :k) == nil`) are rejected at compile time
   with guidance — wrap them in `compute/1`.
 - Branches hold full DSL content and splice into the parent's children;
   both branches are optional.
@@ -464,20 +536,41 @@ for item <- @items do
   text item.label
 end
 
+# Elixir-style filters omit rows that don't match
+for item <- @items, item.done do
+  text item.label
+end
+
+for item <- @items, item.score >= @threshold do
+  text item.label
+end
+
 for item <- @items, id: item.id do
   task_row(item)
+end
+
+# Nested loops capture outer bindings
+for group <- @groups do
+  for item <- group.items do
+    text item.user.name
+    text group.name
+  end
 end
 ```
 
 - Inside the block, the loop variable is usable directly (`text item`) and
-  single-level field access works (`item.label`) on atom-keyed maps/structs.
+  nested field paths work (`item.user.name`) on atom-keyed maps/structs.
 - **Key your loops** (`id:`) whenever rows change independently — keyed rows
   get stable ids so the diff engine patches individual rows instead of
-  rebuilding the list.
+  rebuilding the list. Keys can be dotted loop paths (`id: item.meta.id`),
+  refs (`id: @selected`), or `compute/1`.
+- Filters are any expression after the generator (or `if: expr`); they can
+  reference the loop variable, outer loop bindings, and `@ref`s.
 - The `<-` source must be an `@ref`, a literal list, or a `compute/1`
   expression; arbitrary expressions are not evaluated.
-- Nested loops exist but outer variables don't cross inner boundaries
-  (compile error).
+- Nested loops capture outer loop variables; multiple generators in one
+  `for` and unsupported options (`into:`, `uniq:`, `reduce:`) are compile
+  errors instead of being silently ignored.
 
 ## Reusable pieces: `defui`
 
@@ -501,12 +594,47 @@ end
 
 Rules:
 
-- Same module only, defined **above first use** (the parser resolves calls
-  at compile time).
-- Positional args only; wrong arity fails compilation.
-- Bodies see caller `@ref`s and the full DSL.
-- `defui` params can't cross a `for` boundary — compute values before the
-  loop or read them from the item.
+- `defui` may be defined above **or below** its call sites in the same module;
+  call sites are resolved at compile time (arity and unknown names checked).
+- Positional args only; wrong arity fails compilation with the expected arity.
+- Bodies see caller `@ref`s and the full DSL; params work in nested loops and
+  conditions (`for item <- heading.items do text item end`).
+- Event atoms referenced inside a `defui` body participate in missing/unused
+  handler verification.
+
+### Shared components
+
+Define components once in a component module and import them into screens:
+
+```elixir
+defmodule MyApp.Components do
+  use Dala.Spark.Components
+
+  defui stat_card(label, value) do
+    card padding: 16 do
+      column gap: 4 do
+        text label, variant: :caption
+        text value, variant: :title
+      end
+    end
+  end
+end
+
+defmodule MyApp.DashboardScreen do
+  use Dala.Spark.Dsl, components: [MyApp.Components]
+
+  screen name: :dashboard do
+    column gap: 12 do
+      stat_card("Revenue", "$12.4k")
+      stat_card("Users", "1,203")
+    end
+  end
+end
+```
+
+Component modules may import other component modules with
+`use Dala.Spark.Components, components: [...]`; circular imports fail
+compilation. Arity checks and handler verification cover imported components.
 
 ## Derived values: `compute/1`
 
@@ -523,8 +651,9 @@ text text: compute(fn assigns ->
 ```
 
 Use it for formatting, derived colours, and conditions that need more than a
-bare ref. It replaces the old pattern of pre-computing display strings in
-handlers.
+bare ref or a built-in operator. It replaces the old pattern of pre-computing
+display strings in handlers. For values reused across multiple props or rows,
+prefer a `computed` attribute.
 
 ## Events
 
@@ -601,7 +730,9 @@ See `guides/message_bus.md` for the canonical envelope contract.
 | Prop not in the component's registry list | `unknown prop :weight on :text. Did you mean :font_weight?` | **Error** (build fails) |
 | Prop-call inside a container (`column do gap 8 end`) | `:gap is a prop of :column … pass it as a keyword argument` | **Error** |
 | Unknown component name | `Unknown component :buttn …` | **Error** |
-| Condition that isn't a ref/literal/compute | guidance to wrap in `compute/1` | **Error** |
+| Condition that isn't a ref/literal/operator/compute | guidance to wrap in `compute/1` | **Error** |
+| Unsupported `for` clause (multiple generators, `into:`, unknown option) | actionable message naming supported options | **Error** |
+| Duplicate `screen` block or duplicate attribute | error naming the conflict | **Error** |
 | Attribute type outside the seven allowed | invalid-type message | **Error** |
 | `@typo` not among declared attributes | `@typo is not a declared attribute … renders empty` | Warning |
 | `on_tap: :nope` with no clause | missing-handler message after compile | Warning |

@@ -19,8 +19,9 @@ defmodule Dala.Platform.Location do
   Request a single location fix, then stop.
   """
   @spec get_once(Dala.Socket.t()) :: Dala.Socket.t()
-  def get_once(socket) do
-    Dala.Platform.Native.location_get_once()
+  @spec get_once(Dala.Socket.t(), module()) :: Dala.Socket.t()
+  def get_once(socket, native \\ default_native()) do
+    native.location_get_once()
     socket
   end
 
@@ -32,10 +33,12 @@ defmodule Dala.Platform.Location do
 
   Call `stop/1` when done to save battery.
   """
+  @spec start(Dala.Socket.t()) :: Dala.Socket.t()
   @spec start(Dala.Socket.t(), keyword()) :: Dala.Socket.t()
-  def start(socket, opts \\ []) do
+  @spec start(Dala.Socket.t(), keyword(), module()) :: Dala.Socket.t()
+  def start(socket, opts \\ [], native \\ default_native()) do
     accuracy = Keyword.get(opts, :accuracy, :balanced)
-    Dala.Platform.Native.location_start(accuracy)
+    native.location_start(accuracy)
     socket
   end
 
@@ -43,8 +46,11 @@ defmodule Dala.Platform.Location do
   Stop continuous location updates.
   """
   @spec stop(Dala.Socket.t()) :: Dala.Socket.t()
-  def stop(socket) do
-    Dala.Platform.Native.location_stop()
+  @spec stop(Dala.Socket.t(), module()) :: Dala.Socket.t()
+  def stop(socket, native \\ default_native()) do
+    native.location_stop()
     socket
   end
+
+  defp default_native, do: Application.get_env(:dala, :native_module, Dala.Platform.Native)
 end

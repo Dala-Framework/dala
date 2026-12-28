@@ -36,7 +36,7 @@ dala/ios/rust/                  # iOS-specific crate
 ├── src/
 │   ├── lib.rs                  # Module declarations (dala_beam_ios, driver_tab_ios)
 │   ├── dala_beam_ios.rs        # iOS BEAM launcher (erl_start, EPMD, IP detection)
-│   └── driver_tab_ios.rs       # iOS static NIF table (with sqlite3 conditional)
+│   └── driver_tab_ios.rs       # iOS static NIF table
 
 dala/android/jni/rust/          # Android-specific crate
 ├── Cargo.toml
@@ -65,10 +65,8 @@ dala/android/jni/rust/          # Android-specific crate
 | `beam_sbwt_only` | Only SBWT tuning | `BEAM_SBWT_ONLY` | dala_beam |
 | `beam_full_nerves` | Full Nerves tuning (default) | `BEAM_FULL_NERVES` | dala_beam |
 | `beam_use_custom_flags` | Use custom flags | `BEAM_USE_CUSTOM_FLAGS` | dala_beam |
-| `dala_static_sqlite_nif` | Statically link sqlite3 | `DALA_STATIC_SQLITE_NIF` | dala_beam |
 | `dala_bundle_otp` | OTP bundled in app (device) | `DALA_BUNDLE_OTP` | dala-beam-ios |
 | `dala_release` | App Store build (no dist) | `DALA_RELEASE` | dala-beam-ios |
-| `static_sqlite_nif` | Statically link sqlite3 (iOS) | `DALA_STATIC_SQLITE_NIF` | dala-beam-ios |
 
 ## Functions Converted
 
@@ -97,7 +95,7 @@ dala/android/jni/rust/          # Android-specific crate
 - ✅ stdout/stderr redirect to log file
 - ✅ Diagnostic file writing
 - ✅ `DALA_RELEASE` mode (no distribution)
-- ✅ `DALA_BEAMS_DIR` for Ecto migrations
+- ✅ `DALA_BEAMS_DIR` for flat-dir app priv assets
 
 ### Event Senders (stubs — correct FFI signatures, delegate to `dala_nif`)
 - ✅ `dala_send_tap`, `dala_send_change_str/bool/float`
@@ -121,7 +119,7 @@ dala/android/jni/rust/          # Android-specific crate
 - ✅ `driver_tab` (Android & iOS) — `#[repr(C)]` with `ErtsStaticDriver`
 - ✅ `erts_static_nif_tab` (Android & iOS) — `#[repr(C)]` with `ErtsStaticNif`
 - ✅ `erts_init_static_drivers` — no-op (matches C)
-- ✅ Conditional `sqlite3_nif_nif_init` via feature flags (same symbol name)
+- ✅ Single static NIF table without native data-layer NIF entries
 
 ## Remaining Work
 

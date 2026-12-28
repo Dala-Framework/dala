@@ -72,29 +72,7 @@ defmodule Dala.Spark.Dsl.Entities do
       schema = Dala.Ui.Component.prop_schema(comp.name)
       is_container = comp.category == :container
 
-      args =
-        cond do
-          entity_name in [:list, :native_view, :carousel] ->
-            [:id]
-
-          entity_name in [
-            :divider,
-            :spacer,
-            :status_bar,
-            :refresh_control,
-            :activity_indicator,
-            :progress_bar,
-            :safe_area
-          ] ->
-            []
-
-          true ->
-            case comp.props do
-              [first | _] -> [first]
-              [] -> []
-            end
-        end
-
+      args = Map.get(comp, :positional, [])
       examples = Enum.take(comp.examples, 2)
 
       # Build the struct AST: %Spark.Dsl.Entity{...}
@@ -137,29 +115,7 @@ defmodule Dala.Spark.Dsl.Entities do
       entity_name = comp.name
       schema = Dala.Ui.Component.prop_schema(comp.name)
 
-      args =
-        cond do
-          entity_name in [:list, :native_view, :carousel] ->
-            [:id]
-
-          entity_name in [
-            :divider,
-            :spacer,
-            :status_bar,
-            :refresh_control,
-            :activity_indicator,
-            :progress_bar,
-            :safe_area
-          ] ->
-            []
-
-          true ->
-            case comp.props do
-              [first | _] -> [first]
-              [] -> []
-            end
-        end
-
+      args = Map.get(comp, :positional, [])
       examples = Enum.take(comp.examples, 2)
 
       if is_container do

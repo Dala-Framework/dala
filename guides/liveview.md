@@ -1,5 +1,7 @@
 # LiveView Mode
 
+Use this guide for Phoenix LiveView wrapper/integration mode with Dala projects.
+
 LiveView mode lets you ship a dalaile app using only Phoenix LiveView — no native
 UI code required. Dala runs a local Phoenix endpoint on the device and wraps it in
 a native WebView. LiveView updates travel over the existing WebSocket at loopback
@@ -272,3 +274,9 @@ If the WebView shows a connection error, check that:
 - `config :dala, liveview_port:` in `dala.exs` matches the port in `config/dev.exs`
   (`config :my_app, MyAppWeb.Endpoint, http: [port: 4000]`)
 - Both values are the same number
+
+## Related guides
+
+- [getting_started.md](getting_started.md)
+- [architecture.md](architecture.md)
+- [agentic_coding.md](agentic_coding.md)

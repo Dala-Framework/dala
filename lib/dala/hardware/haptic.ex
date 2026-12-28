@@ -35,8 +35,11 @@ defmodule Dala.Hardware.Haptic do
       Dala.Haptic.trigger(socket, :light)
   """
   @spec trigger(Dala.Socket.t(), atom()) :: Dala.Socket.t()
-  def trigger(socket, type) when type in @types do
-    Dala.Platform.Native.haptic(type)
+  @spec trigger(Dala.Socket.t(), atom(), module()) :: Dala.Socket.t()
+  def trigger(socket, type, native \\ default_native()) when type in @types do
+    native.haptic(type)
     socket
   end
+
+  defp default_native, do: Application.get_env(:dala, :native_module, Dala.Platform.Native)
 end

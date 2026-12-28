@@ -5,7 +5,46 @@ All notable changes to Dala are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.13.0]
+
+### Breaking
+
+- **SQLite → CubDB.** Default app persistence in generated native/LiveView
+  projects and `examples/verify_app` now uses CubDB (`cubdb ~> 2.0`) instead of
+  Ecto + `ecto_sqlite3`/`exqlite`. Generated apps no longer ship Ecto repos,
+  schemas, migrations, or SQLite NIF build steps; data lives under
+  `<DALA_DATA_DIR>/cubdb/` (or `priv/data/cubdb/` off-device). Existing SQLite
+  `app.db` files are left untouched and are not auto-migrated.
+- Removed the `dala_static_sqlite_nif` / `static_sqlite_nif` Rust static NIF
+  table feature flags and the SQLite NIF registration; native driver tables now
+  keep a single static NIF table.
+- `dala_dev` build/deploy/release tooling no longer compiles, links, symlinks,
+  bundles, or requires exqlite/sqlite3 NIF artifacts.
+
+### Added
+
+- Screen DSL: `computed` attributes for derived render-time values, and shared
+  reusable `defui` components via `Dala.Spark.Components` / `use Dala.Spark.Dsl, components: [...]`.
+- `Dala.Renderer.fetch_path/2` for nil-safe nested map/struct/list path lookup.
+
+### Changed
+
+- Screen DSL hardening: duplicate `screen`/attribute validation, stricter
+  attribute typing, compile-time validation of local/imported `defui` component
+  calls, and clearer compile diagnostics for DSL authoring errors.
+- Component/widget parity: component registry now declares positional DSL args;
+  `list_item` is a container component with a widget constructor; widget modules
+  build nodes through `Dala.Ui.Component.build_node/3` for registry-driven prop
+  normalization and consistent defaults/transforms.
+- Platform/hardware/connectivity wrappers accept an optional native module
+  argument (defaults preserved) to support deterministic testing/DI.
+- Test coverage config ignores `Dala.Platform.Native` (NIF-replaced module not
+  instrumentable by Erlang cover).
+
+### Fixed
+
+- `Dala.Storage.resolve_dir/1` returns `{:error, :unknown_location}` for invalid
+  locations instead of falling through unexpectedly.
 
 ## [0.12.1] - 2026-12-28
 

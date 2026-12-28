@@ -6,14 +6,15 @@ defmodule Dala.Platform.State do
   State survives app kills and restarts. Any Elixir term can be stored as a
   value; no serialisation step required.
 
-  ## When to use this vs. Ecto
+  ## When to use this vs. CubDB
 
   - **`Dala.State`** — app preferences, UI choices, small per-user settings.
     Think: selected theme, onboarding complete flag, last-opened tab, cached
     user ID. Designed for O(dozens) of keys, not O(thousands) of rows.
 
-  - **Your Ecto Repo** — user records, structured data, anything you'd query,
-    filter, or paginate. Use migrations and schemas for that.
+  - **Your app's CubDB store** — user records, structured data, ordered
+    collections, notes, history, anything you'd filter or paginate. Generated
+    apps ship with a CubDB-backed `DB` module; see `guides/data.md`.
 
   ## Usage
 
@@ -32,8 +33,8 @@ defmodule Dala.Platform.State do
   ## Lifecycle
 
   Started automatically by `Dala.App.start/1` — no setup required.
-  The backing file is stored at `dala_DATA_DIR/dala_state.dets` on device,
-  or `priv/repo/dala_state.dets` in local dev (same directory as the SQLite DB).
+  The backing file is stored as `dala_state.dets` in the app's persistent data
+  directory on device, or under `priv/repo` in local dev.
   """
 
   use GenServer

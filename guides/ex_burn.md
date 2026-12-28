@@ -1,5 +1,7 @@
 # ExBurn (Burn) Integration Guide
 
+Use this guide for ExBurn/Burn integration (`Dala.ML.Burn`) including backend/training/serving notes.
+
 Dala integrates [ExBurn](https://github.com/ohhi-vn/ex_burn), a bridge between Nx and the [Burn](https://burn.dev) deep learning framework (Rust). This enables GPU-accelerated ML/DL training and inference on iOS, Android, and desktop.
 
 ## Status
@@ -611,3 +613,9 @@ raise ExBurn.Error,
 - [GPU Compute](./gpu_compute.md)
 - [Nx Documentation](https://hexdocs.pm/nx)
 - [Axon Documentation](https://hexdocs.pm/axon)
+
+## Related guides
+
+- [ios_ml_support.md](ios_ml_support.md)
+- [ml_training.md](ml_training.md)
+- [gpu_compute.md](gpu_compute.md)

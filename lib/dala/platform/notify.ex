@@ -72,7 +72,8 @@ defmodule Dala.Platform.Notify do
         "data" => data_str
       })
 
-    Dala.Platform.Native.notify_schedule(opts_json)
+    native = Keyword.get(opts, :native, default_native())
+    native.notify_schedule(opts_json)
     socket
   end
 
@@ -81,8 +82,9 @@ defmodule Dala.Platform.Notify do
   Has no effect if the notification has already been delivered.
   """
   @spec cancel(Dala.Socket.t(), String.t()) :: Dala.Socket.t()
-  def cancel(socket, id) do
-    Dala.Platform.Native.notify_cancel(id)
+  @spec cancel(Dala.Socket.t(), String.t(), module()) :: Dala.Socket.t()
+  def cancel(socket, id, native \\ default_native()) do
+    native.notify_cancel(id)
     socket
   end
 
@@ -96,8 +98,11 @@ defmodule Dala.Platform.Notify do
   notifications to it.
   """
   @spec register_push(Dala.Socket.t()) :: Dala.Socket.t()
-  def register_push(socket) do
-    Dala.Platform.Native.notify_register_push()
+  @spec register_push(Dala.Socket.t(), module()) :: Dala.Socket.t()
+  def register_push(socket, native \\ default_native()) do
+    native.notify_register_push()
     socket
   end
+
+  defp default_native, do: Application.get_env(:dala, :native_module, Dala.Platform.Native)
 end

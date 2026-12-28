@@ -36,6 +36,11 @@ defmodule Dala.Spark.Dsl do
     defstruct name: nil, type: nil, default: nil, __spark_metadata__: nil
   end
 
+  defmodule Computed do
+    @moduledoc false
+    defstruct name: nil, fun: nil, __spark_metadata__: nil
+  end
+
   @attribute %Spark.Dsl.Entity{
     name: :attribute,
     target: Attribute,
@@ -179,6 +184,18 @@ defmodule Dala.Spark.Dsl do
           path: [:screen]
     end
 
+    case Module.get_attribute(caller_module, :__dala_dsl_screen_line__) do
+      nil ->
+        Module.put_attribute(caller_module, :__dala_dsl_screen_line__, caller_env.line)
+
+      first_line ->
+        raise CompileError,
+          file: caller_env.file,
+          line: caller_env.line,
+          description:
+            "duplicate `screen` block in #{inspect(caller_module)} (first defined at line #{first_line})"
+    end
+
     validated_opts =
       case Keyword.get(opts, :name) do
         nil -> [name: infer_screen_name(caller_module)]
@@ -186,7 +203,8 @@ defmodule Dala.Spark.Dsl do
       end
 
     # Parse the block AST and build entity structs
-    entities = parse_entities(block, caller_module)
+    ctx = make_context(caller_module, caller_env)
+    entities = parse_entities(block, ctx)
 
     quote do
       # Register this section with Spark DSL state
@@ -233,11 +251,14 @@ defmodule Dala.Spark.Dsl do
 
   # Generate attributes/2 that parses the block AST and builds attribute structs.
   defmacro attributes(do: block) do
-    caller_module = __CALLER__.module
+    caller_env = __CALLER__
+    caller_module = caller_env.module
     ensure_extensions(caller_module)
 
-    # Parse the block AST and build attribute structs
-    attributes = parse_attributes(block, caller_module)
+    # Parse the block AST and build attribute/computed structs
+    ctx = make_context(caller_module, caller_env)
+    attributes = parse_attributes(block, ctx)
+    register_attribute_names!(caller_module, attributes, caller_env)
 
     quote do
       # Register this section with Spark DSL state
@@ -279,9 +300,88 @@ defmodule Dala.Spark.Dsl do
 
   # ── AST parsing for entity blocks ───────────────────────────────────────
 
-  defp parse_entities(block_ast, caller_module) do
-    calls = extract_calls_from_block(block_ast)
-    Enum.flat_map(calls, &parse_entity_call(&1, caller_module, nil))
+  @valid_attribute_types [:integer, :string, :boolean, :float, :atom, :list, :map]
+
+  @doc false
+  @spec valid_attribute_types() :: [atom()]
+  def valid_attribute_types, do: @valid_attribute_types
+
+  defp make_context(module, env, loop_vars \\ []) do
+    %{
+      module: module,
+      env: env,
+      file: env.file,
+      loop_vars: loop_vars,
+      imported: load_imported_components(module, env)
+    }
+  end
+
+  defp load_imported_components(module, env) do
+    module
+    |> Module.get_attribute(:__dala_components__)
+    |> List.wrap()
+    |> Enum.reduce(%{}, fn comp_mod, acc ->
+      cond do
+        not is_atom(comp_mod) ->
+          dsl_error!(
+            env.file,
+            env.line,
+            "component modules must be module aliases, got: #{inspect(comp_mod)}"
+          )
+
+        true ->
+          case Code.ensure_compiled(comp_mod) do
+            {:module, _} ->
+              if function_exported?(comp_mod, :__dala_defui__, 0) do
+                comp_mod.__dala_defui__()
+                |> Enum.reduce(acc, fn entry, acc2 ->
+                  entry = normalize_defui_entry(entry, comp_mod)
+                  Map.put(acc2, entry.name, entry)
+                end)
+              else
+                dsl_error!(
+                  env.file,
+                  env.line,
+                  "#{inspect(comp_mod)} is not a reusable component module (missing __dala_defui__/0)"
+                )
+              end
+
+            {:error, reason} ->
+              dsl_error!(
+                env.file,
+                env.line,
+                "could not load component module #{inspect(comp_mod)}: #{inspect(reason)}"
+              )
+          end
+      end
+    end)
+  end
+
+  defp normalize_defui_entry(%{name: name} = entry, module) when is_atom(name) do
+    entry
+    |> Map.put_new(:arity, 0)
+    |> Map.put_new(:handlers, [])
+    |> Map.put_new(:module, module)
+  end
+
+  defp normalize_defui_entry(other, _module),
+    do: raise(ArgumentError, "invalid defui metadata: #{inspect(other)}")
+
+  defp dsl_error!(file, meta, description) do
+    raise CompileError,
+      file: file,
+      line: ast_line(meta),
+      description: description
+  end
+
+  defp ast_source(ast) do
+    try do
+      Macro.to_string(ast)
+    rescue
+      _ -> inspect(ast)
+    catch
+      _, _ -> inspect(ast)
+    end
   end
 
   # MyApp.CounterScreen → :counter (strips Screen/View/Page suffixes).
@@ -308,193 +408,341 @@ defmodule Dala.Spark.Dsl do
   defp extract_calls_from_block(call) when is_tuple(call), do: [call]
   defp extract_calls_from_block(_), do: []
 
-  defp parse_entity_call(
-         {:if, meta, [condition, [do: then_block, else: else_block]]},
-         caller_module,
-         loop_var
-       ) do
-    converted = convert_condition_value(condition, loop_var, meta)
-
-    then_children =
-      Enum.flat_map(
-        extract_calls_from_block(then_block),
-        &parse_entity_call(&1, caller_module, loop_var)
-      )
-
-    else_children =
-      Enum.flat_map(
-        extract_calls_from_block(else_block),
-        &parse_entity_call(&1, caller_module, loop_var)
-      )
-
-    [
-      %{
-        type: :conditional,
-        props: %{condition: converted},
-        children: [],
-        then_children: then_children,
-        else_children: else_children,
-        __spark_metadata__: %Spark.Dsl.Entity.Meta{anno: meta, properties_anno: %{}}
-      }
-    ]
+  defp parse_entities(block_ast, ctx) do
+    block_ast
+    |> extract_calls_from_block()
+    |> Enum.flat_map(&parse_entity_call(&1, ctx))
   end
 
-  defp parse_entity_call({:if, meta, [condition, [do: then_block]]}, caller_module, loop_var) do
-    converted = convert_condition_value(condition, loop_var, meta)
-
-    then_children =
-      Enum.flat_map(
-        extract_calls_from_block(then_block),
-        &parse_entity_call(&1, caller_module, loop_var)
-      )
-
-    [
-      %{
-        type: :conditional,
-        props: %{condition: converted},
-        children: [],
-        then_children: then_children,
-        else_children: [],
-        __spark_metadata__: %Spark.Dsl.Entity.Meta{anno: meta, properties_anno: %{}}
-      }
-    ]
+  defp parse_entity_call({:if, meta, [condition, kw]}, ctx) when is_list(kw) do
+    parse_branch_conditional(condition, Keyword.get(kw, :do), Keyword.get(kw, :else), meta, ctx)
   end
 
-  # `unless c do X end` is a conditional with the branches swapped — no
-  # negation AST injection, so the condition stays a plain expression.
-  defp parse_entity_call({:unless, meta, [condition, [do: then_block]]}, caller_module, loop_var) do
-    converted = convert_condition_value(condition, loop_var, meta)
-
-    else_children =
-      Enum.flat_map(
-        extract_calls_from_block(then_block),
-        &parse_entity_call(&1, caller_module, loop_var)
-      )
-
-    [
-      %{
-        type: :conditional,
-        props: %{condition: converted},
-        children: [],
-        then_children: [],
-        else_children: else_children,
-        __spark_metadata__: %Spark.Dsl.Entity.Meta{anno: meta, properties_anno: %{}}
-      }
-    ]
+  defp parse_entity_call({:unless, meta, [condition, kw]}, ctx) when is_list(kw) do
+    parse_branch_conditional(condition, Keyword.get(kw, :else), Keyword.get(kw, :do), meta, ctx)
   end
 
-  # `for item <- @items do ... end` — optionally keyed for stable diff
-  # identity: `for item <- @items, id: item.id do ... end`
-  defp parse_entity_call({:for, meta, args}, caller_module, _loop_var) do
+  defp parse_entity_call({:if, meta, _args}, ctx) do
+    dsl_error!(
+      ctx.file,
+      meta,
+      "`if` in a screen block requires a condition and `do ... end` block"
+    )
+  end
+
+  defp parse_entity_call({:unless, meta, _args}, ctx) do
+    dsl_error!(
+      ctx.file,
+      meta,
+      "`unless` in a screen block requires a condition and `do ... end` block"
+    )
+  end
+
+  # `for item <- @items, filter, id: key do ... end`
+  defp parse_entity_call({:for, meta, args}, ctx) when is_list(args) do
     case args do
-      [{:<-, _, [{var, _, _}, enum_ast]} | rest] when is_atom(var) ->
-        {kw, block_ast} = split_for_args(rest)
-
-        children =
-          block_ast
-          |> extract_calls_from_block()
-          |> Enum.flat_map(&parse_entity_call(&1, caller_module, var))
+      [{:<-, _, [{var, _, nil}, enum_ast]} | rest] when is_atom(var) ->
+        {block_ast, clauses} = extract_for_block(rest, meta, ctx)
+        ctx_inner = %{ctx | loop_vars: [var | ctx.loop_vars]}
+        enum = convert_value(enum_ast, ctx)
+        {filters, id_expr} = parse_for_clauses(clauses, ctx_inner, meta, ctx)
+        children = parse_entities(block_ast, ctx_inner)
 
         [
           %{
             type: :for,
             var: var,
-            enum: convert_value(enum_ast, var),
-            id_expr:
-              case Keyword.get(kw, :id) do
-                nil -> nil
-                expr -> convert_value(expr, var)
-              end,
+            enum: enum,
+            id_expr: id_expr,
+            filters: filters,
             children: children,
-            __spark_metadata__: %Spark.Dsl.Entity.Meta{anno: meta, properties_anno: %{}}
+            __spark_metadata__: meta_struct(meta)
           }
         ]
 
       _ ->
-        []
+        dsl_error!(
+          ctx.file,
+          meta,
+          "`for` in a screen block requires a generator: for item <- @items do ... end"
+        )
     end
   end
 
-  defp parse_entity_call({name, meta, args}, caller_module, loop_var) when is_atom(name) do
-    component_name = name
+  defp parse_entity_call({name, meta, args}, ctx) when is_atom(name) do
+    args = if is_list(args), do: args, else: []
 
-    if Map.has_key?(@component_structs, component_name) do
-      {children, opts, _block_ast} = extract_children_and_opts(args, component_name)
-      struct_module = Map.get(@component_structs, component_name)
-      is_container = MapSet.member?(@container_components, component_name)
+    if Map.has_key?(@component_structs, name) do
+      parse_component(name, meta, args, ctx)
+    else
+      parse_defui_or_deferred(name, meta, args, ctx)
+    end
+  end
 
-      parsed_children =
-        if is_container and children != [] do
-          container_comp = Dala.Ui.Component.get(component_name)
+  defp parse_entity_call(_, _), do: []
 
-          Enum.each(
-            children,
-            &reject_prop_call!(&1, component_name, container_comp, caller_module)
-          )
+  defp parse_branch_conditional(condition_ast, truthy_block, falsy_block, meta, ctx) do
+    condition = parse_condition(condition_ast, ctx, meta)
 
-          Enum.flat_map(children, &parse_entity_call(&1, caller_module, loop_var))
+    [
+      %{
+        type: :conditional,
+        props: %{condition: condition},
+        children: [],
+        then_children: parse_entities(truthy_block, ctx),
+        else_children: parse_entities(falsy_block, ctx),
+        __spark_metadata__: meta_struct(meta)
+      }
+    ]
+  end
+
+  defp extract_for_block(rest, meta, ctx) do
+    case List.last(rest) do
+      last when is_list(last) ->
+        if Keyword.keyword?(last) and Keyword.has_key?(last, :do) do
+          block_ast = Keyword.fetch!(last, :do)
+          extra_opts = Keyword.delete(last, :do)
+          remaining = Enum.drop(rest, -1)
+          clauses = Enum.flat_map(remaining, &for_clauses/1)
+
+          clauses =
+            clauses ++ Enum.map(extra_opts, fn {key, value} -> {:option, key, value} end)
+
+          {block_ast, clauses}
         else
-          []
+          dsl_error!(ctx.file, meta, "`for` requires a `do ... end` block")
         end
 
-      entity =
-        build_entity_struct(struct_module, component_name, opts, parsed_children, meta, loop_var)
-
-      [entity]
-    else
-      cond do
-        # Local component defined with defui — emit a deferred call node that
-        # the transformer turns into a runtime `apply(__MODULE__, ...)` splice.
-        defui_defined?(caller_module, name, args) ->
-          validate_defui_call!(caller_module, name, args, meta)
-
-          [
-            %{
-              type: :component,
-              name: name,
-              args: Enum.map(args, &convert_value(&1, loop_var)),
-              props: %{},
-              children: [],
-              __spark_metadata__: %Spark.Dsl.Entity.Meta{anno: meta, properties_anno: %{}}
-            }
-          ]
-
-        true ->
-          # Unknown component — keep a marker so verification reports it instead
-          # of silently dropping it (and the whole subtree) from the render.
-          [
-            %{
-              type: :unknown_component,
-              name: component_name,
-              props: %{},
-              children: [],
-              __spark_metadata__: %Spark.Dsl.Entity.Meta{anno: meta, properties_anno: %{}}
-            }
-          ]
-      end
+      _ ->
+        dsl_error!(ctx.file, meta, "`for` requires a `do ... end` block")
     end
   end
 
-  defp parse_entity_call(_, _, _), do: []
+  defp for_clauses(kw) when is_list(kw) do
+    if Keyword.keyword?(kw) do
+      Enum.map(kw, fn {key, value} -> {:option, key, value} end)
+    else
+      [{:filter, kw}]
+    end
+  end
 
-  # The old "prop call" style (`column do gap :space_sm end`) reads like a
-  # child but names a prop of the enclosing container — fail with a hint that
-  # points at keyword args instead of a misleading "Unknown component :gap".
-  defp reject_prop_call!({name, meta, _args}, container_name, comp, caller_module)
+  defp for_clauses(expr), do: [{:filter, expr}]
+
+  defp parse_for_clauses(clauses, ctx, meta, outer_ctx) do
+    Enum.reduce(clauses, {[], nil}, fn
+      {:option, :id, expr}, {filters, _id} ->
+        {filters, convert_value(expr, ctx)}
+
+      {:option, :if, expr}, {filters, id} ->
+        {filters ++ [parse_condition(expr, ctx, meta)], id}
+
+      {:option, key, _value}, _acc ->
+        dsl_error!(
+          outer_ctx.file,
+          meta,
+          "unsupported `for` option :#{key}. Supported options: :id, :if"
+        )
+
+      {:filter, {:<-, _, _}}, _acc ->
+        dsl_error!(
+          outer_ctx.file,
+          meta,
+          "multiple generators in one `for` are not supported — use nested `for` blocks"
+        )
+
+      {:filter, expr}, {filters, id} ->
+        {filters ++ [parse_condition(expr, ctx, meta)], id}
+    end)
+  end
+
+  # ── Conditions ──────────────────────────────────────────────────────────
+
+  @condition_binary_ops [
+    :and,
+    :or,
+    :&&,
+    :||,
+    :==,
+    :!=,
+    :===,
+    :!==,
+    :<,
+    :<=,
+    :>,
+    :>=,
+    :in
+  ]
+  @condition_unary_ops [:not, :!]
+
+  defp parse_condition(ast, ctx, meta), do: convert_condition_expr(ast, ctx, meta)
+
+  defp convert_condition_expr(ast, ctx, fallback_meta) do
+    case ast do
+      {:compute, _, _} ->
+        convert_value(ast, ctx)
+
+      {op, _meta, [left, right]} when op in @condition_binary_ops ->
+        {:op, op,
+         [
+           convert_condition_expr(left, ctx, fallback_meta),
+           convert_condition_expr(right, ctx, fallback_meta)
+         ]}
+
+      {op, _meta, [arg]} when op in @condition_unary_ops ->
+        {:op, op, [convert_condition_expr(arg, ctx, fallback_meta)]}
+
+      _ ->
+        try do
+          convert_value(ast, ctx)
+        rescue
+          e in CompileError ->
+            if String.contains?(Exception.message(e), "unsupported expression") do
+              dsl_error!(
+                ctx.file,
+                fallback_meta,
+                "unsupported condition expression #{ast_source(ast)} — use an attribute (@name), " <>
+                  "a plain literal, an operator expression, or compute(fn assigns -> ... end)"
+              )
+            else
+              reraise e, __STACKTRACE__
+            end
+        end
+    end
+  end
+
+  # ── Components ──────────────────────────────────────────────────────────
+
+  defp parse_component(name, meta, args, ctx) do
+    comp = Dala.Ui.Component.get(name)
+    struct_module = Map.get(@component_structs, name)
+    is_container = MapSet.member?(@container_components, name)
+
+    {children, opts, _block_ast} = extract_children_and_opts(args, name, ctx, meta)
+
+    if not is_container and has_do_block?(args) do
+      dsl_error!(
+        ctx.file,
+        meta,
+        "leaf component :#{name} does not accept children — remove the do block or use a container"
+      )
+    end
+
+    parsed_children =
+      if is_container and children != [] do
+        Enum.each(children, &reject_prop_call!(&1, name, comp, ctx))
+        Enum.flat_map(children, &parse_entity_call(&1, ctx))
+      else
+        []
+      end
+
+    entity = build_entity_struct(struct_module, name, opts, parsed_children, meta, ctx)
+    [entity]
+  end
+
+  defp parse_defui_or_deferred(name, meta, args, ctx) do
+    case resolve_defui(name, ctx) do
+      {:ok, entry} ->
+        validate_defui_call!(entry, name, args, ctx, meta)
+        converted_args = Enum.map(args, &convert_value(&1, ctx))
+
+        [
+          %{
+            type: :component,
+            name: name,
+            module: Map.get(entry, :module, :local),
+            args: converted_args,
+            handlers: Map.get(entry, :handlers, []),
+            __spark_metadata__: meta_struct(meta)
+          }
+        ]
+
+      :error ->
+        has_block? = Enum.any?(args, &block_or_opts_arg?/1)
+        raw_args = Enum.reject(args, &block_or_opts_arg?/1)
+        converted_args = Enum.map(raw_args, &convert_value(&1, ctx))
+
+        [
+          %{
+            type: :component,
+            name: name,
+            module: nil,
+            args: converted_args,
+            handlers: [],
+            has_block?: has_block?,
+            __spark_metadata__: meta_struct(meta)
+          }
+        ]
+    end
+  end
+
+  defp resolve_defui(name, ctx) do
+    local =
+      Process.get({ctx.module, :dala_defui}, [])
+      |> Enum.find(fn
+        %{name: ^name} -> true
+        {^name, _arity} -> true
+        _ -> false
+      end)
+
+    cond do
+      local != nil ->
+        case local do
+          %{} = entry ->
+            {:ok, Map.put_new(entry, :module, :local)}
+
+          {_name, arity} ->
+            {:ok, %{name: name, arity: arity, module: :local, handlers: []}}
+        end
+
+      imported = Map.get(ctx.imported, name) ->
+        {:ok, imported}
+
+      true ->
+        :error
+    end
+  end
+
+  defp defui_in_scope?(name, ctx), do: match?({:ok, _}, resolve_defui(name, ctx))
+
+  defp validate_defui_call!(entry, name, args, ctx, meta) do
+    expected = Map.get(entry, :arity, 0)
+
+    cond do
+      length(args) != expected ->
+        dsl_error!(
+          ctx.file,
+          meta,
+          "#{inspect(ctx.module)}.#{name}/#{expected + 1} called with #{length(args)} argument(s)"
+        )
+
+      Enum.any?(args, &block_or_opts_arg?/1) ->
+        dsl_error!(
+          ctx.file,
+          meta,
+          "defui component #{name} takes positional arguments only — no do-blocks or keyword options"
+        )
+
+      true ->
+        :ok
+    end
+  end
+
+  defp reject_prop_call!({name, meta, _args}, container_name, comp, ctx)
        when is_atom(name) and name not in [:if, :unless, :for] do
     cond do
       Map.has_key?(@component_structs, name) ->
         :ok
 
-      defui_defined?(caller_module, name, []) ->
+      defui_in_scope?(name, ctx) ->
         :ok
 
       name in comp.props ->
-        raise CompileError,
-          line: ast_line(meta),
-          description:
-            ":#{name} is a prop of #{inspect(container_name)}, not a child component — " <>
-              "pass it as a keyword argument: #{container_name} #{name}: value do ... end"
+        dsl_error!(
+          ctx.file,
+          meta,
+          ":#{name} is a prop of #{inspect(container_name)}, not a child component — " <>
+            "pass it as a keyword argument: #{container_name} #{name}: value do ... end"
+        )
 
       true ->
         :ok
@@ -503,53 +751,8 @@ defmodule Dala.Spark.Dsl do
 
   defp reject_prop_call!(_, _, _, _), do: :ok
 
-  # Conditions support attribute refs (@name), plain literals and compute
-  # functions — anything else would previously be baked as escaped AST data
-  # that evaluated truthy forever, silently picking the wrong branch.
-  defp convert_condition_value(condition, loop_var, meta) do
-    value = convert_value(condition, loop_var)
-    validate_condition!(value, meta)
-    value
-  end
-
-  defp validate_condition!({tag, _}, _) when tag in [:dala_ref, :loop_ref], do: :ok
-  defp validate_condition!({form, _, _}, _) when form in [:fn, :&], do: :ok
-  defp validate_condition!(v, _) when is_function(v, 0) or is_function(v, 1), do: :ok
-
-  defp validate_condition!(v, _)
-       when is_atom(v) or is_binary(v) or is_number(v) or is_boolean(v) or is_nil(v),
-       do: :ok
-
-  defp validate_condition!(list, meta) when is_list(list),
-    do: Enum.each(list, &validate_condition!(&1, meta))
-
-  defp validate_condition!(value, meta) do
-    raise CompileError,
-      line: ast_line(meta),
-      description:
-        "unsupported condition expression #{Macro.to_string(value)} — use an attribute " <>
-          "(@name), a plain literal, or compute(fn assigns -> ... end)"
-  end
-
-  defp split_for_args(rest) do
-    case List.last(rest) do
-      [do: block_ast] ->
-        kw = rest |> List.delete(do: block_ast) |> List.flatten()
-        {kw, block_ast}
-
-      _ ->
-        {[], nil}
-    end
-  end
-
   # Extract children (do block) and opts from the macro call arguments.
-  # The args AST depends on how the component was called:
-  #   text("Hello")               → args = ["Hello"]
-  #   text "Hello"                → args = ["Hello"]
-  #   text "Hello", text_size: :xl → args = ["Hello", text_size: :xl]
-  #   column padding: :md do ... end → args = [padding: :md, do: block]
-  #   divider()                   → args = []
-  defp extract_children_and_opts(args, component_name) do
+  defp extract_children_and_opts(args, component_name, ctx, meta) do
     comp = Dala.Ui.Component.get(component_name)
     is_container = MapSet.member?(@container_components, component_name)
 
@@ -558,92 +761,95 @@ defmodule Dala.Spark.Dsl do
       children = extract_children_from_block(block_ast)
       {children, opts, block_ast}
     else
-      # Leaf components are called with positional args + optional keyword opts
-      # e.g., text("Hello") or text "Hello", text_size: :xl
-      {positional, opts} = extract_leaf_args(args, comp)
+      {positional, opts} = extract_leaf_args(args, comp, ctx, meta)
       {[], positional ++ opts, nil}
     end
   end
 
-  defp extract_leaf_args(args, comp) do
-    # For leaf components, the first prop is the primary content (e.g., text for text component)
-    # If the first arg is a string/binary, it goes to the first prop
-    case args do
-      [first | rest] when is_binary(first) ->
-        opts = List.flatten(rest)
-        {[{first_prop(comp), first}], opts}
+  defp extract_leaf_args(args, comp, ctx, meta) do
+    {positional_args, keyword_args} =
+      Enum.split_with(args, fn arg ->
+        not (is_list(arg) and Keyword.keyword?(arg))
+      end)
 
-      list when is_list(list) ->
-        {[], List.flatten(list)}
+    opts = Enum.flat_map(keyword_args, fn kw -> kw end)
 
-      _ ->
-        {[], []}
+    positional =
+      positional_args
+      |> Enum.with_index()
+      |> Enum.flat_map(fn {arg, idx} ->
+        case positional_prop(comp, idx) do
+          nil ->
+            dsl_error!(
+              ctx.file,
+              meta,
+              "too many positional arguments for :#{comp.name} — use keyword props for the rest"
+            )
+
+          prop ->
+            [{prop, arg}]
+        end
+      end)
+
+    {positional, opts}
+  end
+
+  defp positional_prop(comp, idx) do
+    case Map.fetch(comp, :positional) do
+      {:ok, list} when is_list(list) -> Enum.at(list, idx)
+      :error -> if idx == 0, do: first_prop(comp), else: nil
     end
   end
 
   defp first_prop(%{props: [first | _]}), do: first
   defp first_prop(_), do: :text
 
-  # Extract opts and block from container component args.
-  # Container components are called as:
-  #   column padding: :md, gap: :sm do ... end
-  # Which produces AST args like:
-  #   [[padding: :md, gap: :sm], [do: block_ast]]
-  # Or with explicit parentheses:
-  #   column(padding: :md) do ... end
-  #   args = [padding: :md, do: block_ast]
+  # Container args are keyword props plus an optional trailing do block.
   defp extract_container_args(args) when is_list(args) do
-    # Check if the last element is a [do: block] keyword list
-    case List.last(args) do
-      [do: block_ast] ->
-        # Args are like [[opts...], [do: block]]
-        # The first element is the opts list
-        opts =
-          case List.first(args) do
-            opts_list when is_list(opts_list) -> opts_list
-            _ -> []
-          end
+    flat = List.flatten(args)
 
-        {opts, block_ast}
-
-      _ ->
-        # Args might be like [opts..., do: block] (single flat list)
-        case Keyword.pop(args, :do) do
-          {nil, _} -> {args, nil}
-          {block_ast, opts} -> {opts, block_ast}
-        end
+    if Keyword.keyword?(flat) do
+      {block, opts} = Keyword.pop(flat, :do)
+      {opts, block}
+    else
+      {args, nil}
     end
   end
 
   defp extract_container_args(_), do: {[], nil}
 
   defp extract_children_from_block(nil), do: []
-  defp extract_children_from_block({:__block__, _, children}) when is_list(children), do: children
+
+  defp extract_children_from_block({:__block__, _, children}) when is_list(children),
+    do: children
+
   defp extract_children_from_block(call) when is_tuple(call), do: [call]
   defp extract_children_from_block(_), do: []
 
-  defp build_entity_struct(struct_module, component_name, opts, children, meta, loop_var) do
+  defp has_do_block?(args) do
+    Enum.any?(args, fn arg ->
+      is_list(arg) and Keyword.keyword?(arg) and Keyword.has_key?(arg, :do)
+    end)
+  end
+
+  defp block_or_opts_arg?(arg) when is_list(arg), do: Keyword.keyword?(arg)
+  defp block_or_opts_arg?(_), do: false
+
+  defp build_entity_struct(struct_module, component_name, opts, children, meta, ctx) do
     comp = Dala.Ui.Component.get(component_name)
     opts = opts |> List.wrap() |> Enum.reject(&match?({:do, _}, &1))
 
-    validate_prop_keys!(component_name, comp, opts, meta)
+    validate_prop_keys!(component_name, comp, opts, meta, ctx)
 
     field_values =
       Enum.reduce(opts, %{}, fn
         {key, value}, acc when is_atom(key) ->
-          Map.put(acc, key, convert_value(value, loop_var))
-
-        value, acc when is_binary(value) ->
-          Map.put(acc, first_prop(comp), convert_value(value, loop_var))
-
-        value, acc when is_atom(value) ->
-          Map.put(acc, first_prop(comp), convert_value(value, loop_var))
+          Map.put(acc, key, convert_value(value, ctx))
 
         value, acc ->
-          Map.put(acc, first_prop(comp), convert_value(value, loop_var))
+          Map.put(acc, first_prop(comp), convert_value(value, ctx))
       end)
 
-    # Add children if present
     field_values =
       if children != [] do
         Map.put(field_values, :children, children)
@@ -651,7 +857,6 @@ defmodule Dala.Spark.Dsl do
         field_values
       end
 
-    # Add spark metadata
     field_values =
       Map.put(field_values, :__spark_metadata__, %Spark.Dsl.Entity.Meta{
         anno: meta,
@@ -661,10 +866,7 @@ defmodule Dala.Spark.Dsl do
     struct(struct_module, field_values)
   end
 
-  # struct/2 silently drops keys that aren't struct fields, so a typo'd prop
-  # would vanish from the rendered UI without a trace. Validate against the
-  # registry BEFORE building the struct — broken screens fail the build.
-  defp validate_prop_keys!(component_name, comp, opts, meta) do
+  defp validate_prop_keys!(component_name, comp, opts, meta, ctx) do
     Enum.each(opts, fn
       {key, _value} when is_atom(key) ->
         unless key in comp.props do
@@ -675,11 +877,12 @@ defmodule Dala.Spark.Dsl do
           valid = Enum.map_join(shown, ", ", &":#{&1}")
           suffix = if length(comp.props) > 10, do: "…", else: ""
 
-          raise CompileError,
-            line: ast_line(meta),
-            description:
-              "unknown prop :#{key} on #{inspect(component_name)}.#{hint} " <>
-                "Valid props: #{valid}#{suffix}"
+          dsl_error!(
+            ctx.file,
+            meta,
+            "unknown prop :#{key} on #{inspect(component_name)}.#{hint} " <>
+              "Valid props: #{valid}#{suffix}"
+          )
         end
 
       _ ->
@@ -687,115 +890,464 @@ defmodule Dala.Spark.Dsl do
     end)
   end
 
-  # Convert prop values at DSL-parse time:
-  # - `@name` attribute refs become `{:dala_ref, :name}` markers
-  # - `item.field` inside `for` becomes `{:loop_ref, :item, :field}`
-  # - `compute(fn ... end)` is kept as-is (emitted verbatim by the transformer)
-  @ref_marker :dala_ref
+  # ── Value conversion ─────────────────────────────────────────────────────
 
-  defp convert_value({:@, _, [{name, _, nil}]}, _loop_var) when is_atom(name),
-    do: {@ref_marker, name}
+  defp convert_value(ast, ctx) do
+    {base, fields} = extract_path(ast)
 
-  # defui parameter reference (`title` inside `defui card_header(title)`) —
-  # pre-rewritten by scope_defui_args/2 before parsing.
-  defp convert_value({:__dala_arg__, _meta, [var]}, _loop_var) when is_atom(var),
-    do: {:defui_arg, var}
+    case base do
+      {:@, _, [{name, _, nil}]} when is_atom(name) ->
+        dala_ref_marker(name, fields)
 
-  # Single-level field access on a defui parameter (`text user.name`).
-  defp convert_value({{:., _, [{:__dala_arg__, _meta, [var]}, field]}, _, []}, _loop_var)
-       when is_atom(var) and is_atom(field),
-       do: {:defui_arg_path, var, field}
+      {:__dala_arg__, _, [var]} when is_atom(var) ->
+        defui_arg_marker(var, fields)
 
-  defp convert_value({:compute, _, [[do: fn_ast]]}, _loop_var), do: fn_ast
+      {:__MODULE__, _, nil} when fields == [] ->
+        ctx.module
 
-  defp convert_value({:compute, _, [fn_ast]}, _loop_var)
-       when is_function(fn_ast, 1) or (is_tuple(fn_ast) and elem(fn_ast, 0) == :fn),
-       do: fn_ast
+      {:__aliases__, _, _} = alias_ast when fields == [] ->
+        expand_alias!(alias_ast, ctx)
 
-  defp convert_value({{:., _, [{var, _, nil}, field]}, _, []} = _ast, loop_var)
-       when is_atom(field) and is_atom(var) and var == loop_var,
-       do: {:loop_ref, var, field}
+      {var, meta, nil} when is_atom(var) ->
+        cond do
+          var in ctx.loop_vars ->
+            loop_ref_marker(var, fields)
 
-  # `item.field` where `item` isn't the loop variable in scope — either used
-  # outside a for block entirely or referencing an outer loop's variable.
-  # Both silently baked raw AST before, producing garbage props downstream.
-  defp convert_value({{:., _, [{var, meta, nil}, _field]}, _, []} = _ast, nil)
-       when is_atom(var) do
-    raise CompileError,
-      line: ast_line(meta),
-      description:
-        "`#{var}.<field>` uses a loop variable outside of a `for` block — reference an attribute with @name instead"
+          true ->
+            if fields == [] do
+              dsl_error!(
+                ctx.file,
+                meta,
+                "variable `#{var}` is not in scope inside a screen block — reference an attribute with @#{var}"
+              )
+            else
+              dsl_error!(
+                ctx.file,
+                meta,
+                "`#{var}.<field>` uses a loop variable outside of a `for` block — reference an attribute with @name instead"
+              )
+            end
+        end
+
+      _ ->
+        convert_value_node(ast, ctx)
+    end
   end
 
-  defp convert_value({{:., _, [{var, meta, nil}, _field]}, _, []} = _ast, loop_var)
-       when is_atom(var) and var != loop_var do
-    raise CompileError,
-      line: ast_line(meta),
-      description:
-        "loop variable `#{var}` is not in scope here — only `#{loop_var}` is (nested loops don't capture outer variables)"
+  defp extract_path(ast), do: do_extract_path(ast, [])
+
+  defp do_extract_path({{:., _, [inner, field]}, _, []}, acc) when is_atom(field),
+    do: do_extract_path(inner, [field | acc])
+
+  defp do_extract_path(inner, acc), do: {inner, acc}
+
+  defp dala_ref_marker(name, []), do: {:dala_ref, name}
+  defp dala_ref_marker(name, fields), do: {:dala_ref, [name | fields]}
+
+  defp defui_arg_marker(var, []), do: {:defui_arg, var}
+  defp defui_arg_marker(var, [field]), do: {:defui_arg_path, var, field}
+  defp defui_arg_marker(var, fields), do: {:defui_arg_path, var, fields}
+
+  defp loop_ref_marker(var, []), do: {:loop_ref, var}
+  defp loop_ref_marker(var, [field]), do: {:loop_ref, var, field}
+  defp loop_ref_marker(var, fields), do: {:loop_ref, var, fields}
+
+  defp expand_alias!(alias_ast, ctx) do
+    try do
+      expanded = Macro.expand(alias_ast, ctx.env)
+
+      if is_atom(expanded) do
+        expanded
+      else
+        dsl_error!(
+          ctx.file,
+          alias_ast,
+          "cannot resolve module alias #{ast_source(alias_ast)}"
+        )
+      end
+    rescue
+      _ ->
+        case alias_ast do
+          {:__aliases__, _, parts} ->
+            if Enum.all?(parts, &is_atom/1) do
+              Module.concat(parts)
+            else
+              dsl_error!(
+                ctx.file,
+                alias_ast,
+                "cannot resolve module alias #{ast_source(alias_ast)}"
+              )
+            end
+
+          _ ->
+            dsl_error!(
+              ctx.file,
+              alias_ast,
+              "cannot resolve module alias #{ast_source(alias_ast)}"
+            )
+        end
+    end
   end
 
-  # Bare loop variable (`text item` inside `for item <- @items`) — resolves to
-  # the whole item at expansion time.
-  defp convert_value({var, _meta, nil}, loop_var)
-       when is_atom(loop_var) and loop_var != nil and var == loop_var,
-       do: {:loop_ref, var}
+  defp convert_value_node(ast, ctx) do
+    case ast do
+      {:compute, _, args} ->
+        normalize_compute_args!(args, ctx, ast_meta(ast))
 
-  # A bare variable that isn't the loop variable (or there is no loop at all).
-  defp convert_value({var, meta, ctx}, nil)
-       when is_atom(var) and is_atom(ctx) and var != nil do
-    raise CompileError,
-      line: ast_line(meta),
-      description:
-        "variable `#{var}` is not in scope inside a screen block — reference an attribute with @#{var}"
+      {:%{}, _, pairs} when is_list(pairs) ->
+        {:map_ir,
+         Enum.map(pairs, fn {key, value} ->
+           {convert_value(key, ctx), convert_value(value, ctx)}
+         end)}
+
+      {:{}, meta, elems} when is_list(elems) ->
+        {:{}, meta, Enum.map(elems, &convert_value(&1, ctx))}
+
+      {a, b} ->
+        {convert_value(a, ctx), convert_value(b, ctx)}
+
+      value when is_list(value) ->
+        Enum.map(value, &convert_value(&1, ctx))
+
+      value when is_binary(value) or is_number(value) or is_atom(value) ->
+        value
+
+      {_form, meta, args} = node when is_list(meta) and is_list(args) ->
+        dsl_error!(
+          ctx.file,
+          meta,
+          "unsupported expression #{ast_source(node)} — wrap it in compute(fn assigns -> ... end) " <>
+            "or use an attribute reference"
+        )
+
+      other ->
+        other
+    end
   end
 
-  # Event tuples ({:toggle_task, task.id}) and other literal tuples: convert
-  # elements so refs/loop vars/defui params inside them become markers too.
-  # Placed after the marker-producing clauses so markers pass through.
-  defp convert_value({a, b}, loop_var),
-    do: {convert_value(a, loop_var), convert_value(b, loop_var)}
+  defp normalize_compute_args!(args, ctx, meta) do
+    fun_ast =
+      case args do
+        [[do: fn_ast]] ->
+          fn_ast
 
-  defp convert_value({:{}, meta, elems}, loop_var),
-    do: {:{}, meta, Enum.map(elems, &convert_value(&1, loop_var))}
+        [fn_ast] ->
+          fn_ast
 
-  defp convert_value(value, loop_var) when is_list(value),
-    do: Enum.map(value, &convert_value(&1, loop_var))
+        _ ->
+          dsl_error!(ctx.file, meta, "compute expects an anonymous function or function capture")
+      end
 
-  defp convert_value(value, loop_var) when is_map(value) do
-    Map.new(value, fn {k, v} -> {convert_value(k, loop_var), convert_value(v, loop_var)} end)
+    validate_callable!(fun_ast, ctx, meta, "compute")
   end
 
-  defp convert_value(value, _loop_var), do: value
+  defp validate_callable!(fun_ast, ctx, meta, label) do
+    case fun_ast do
+      {:fn, _, _} ->
+        fun_ast
+
+      {:&, _, _} ->
+        fun_ast
+
+      {:compute, _, args} ->
+        normalize_compute_args!(args, ctx, meta)
+
+      _ ->
+        dsl_error!(
+          ctx.file,
+          meta,
+          "#{label} expects an anonymous function or function capture, got: #{ast_source(fun_ast)}"
+        )
+    end
+  end
+
+  defp ast_meta({_, meta, _}) when is_list(meta), do: meta
+  defp ast_meta(_), do: []
 
   # ── AST parsing for attribute blocks ────────────────────────────────────
 
-  defp parse_attributes(block_ast, caller_module) do
-    calls = extract_calls_from_block(block_ast)
-    Enum.flat_map(calls, &parse_attribute_call(&1, caller_module))
+  defp parse_attributes(block_ast, ctx) do
+    block_ast
+    |> extract_calls_from_block()
+    |> Enum.flat_map(fn
+      {:attribute, meta, args} -> parse_attribute_call(meta, args, ctx)
+      {:computed, meta, args} -> parse_computed_call(meta, args, ctx)
+      _ -> []
+    end)
   end
 
-  defp parse_attribute_call({:attribute, meta, args}, _caller_module) when length(args) >= 2 do
-    [name, type] = Enum.take(args, 2)
+  defp parse_attribute_call(meta, [name_ast | rest], ctx) do
+    name = expect_atom_literal!(name_ast, ctx, meta, "attribute name")
 
-    default =
-      case Enum.at(args, 2) do
-        nil -> nil
-        [default: value] -> value
-        value -> value
+    {type_ast, default_ast, has_default?} = parse_attribute_rest(rest, ctx, meta)
+
+    type =
+      if type_ast == nil do
+        infer_attribute_type!(default_ast, ctx, meta, name)
+      else
+        validate_attribute_type!(type_ast, ctx, meta, name)
       end
+
+    validate_default_literal!(type, default_ast, has_default?, ctx, meta, name)
 
     [
       %Attribute{
         name: name,
         type: type,
-        default: default,
-        __spark_metadata__: %Spark.Dsl.Entity.Meta{anno: meta, properties_anno: %{}}
+        default: default_ast,
+        __spark_metadata__: meta_struct(meta)
       }
     ]
   end
 
-  defp parse_attribute_call(_, _), do: []
+  defp parse_attribute_call(meta, _args, ctx) do
+    dsl_error!(ctx.file, meta, "attribute expects a name and optional type/default")
+  end
+
+  defp parse_attribute_rest([], _ctx, _meta), do: {nil, nil, false}
+
+  defp parse_attribute_rest([second], ctx, meta) do
+    cond do
+      is_atom(second) and second != nil ->
+        {second, nil, false}
+
+      is_list(second) and Keyword.keyword?(second) ->
+        opts = parse_attribute_opts!(second, ctx, meta)
+        {nil, Keyword.get(opts, :default), Keyword.has_key?(opts, :default)}
+
+      true ->
+        {nil, second, true}
+    end
+  end
+
+  defp parse_attribute_rest([type_ast, default_part], ctx, meta) do
+    if is_list(default_part) and Keyword.keyword?(default_part) do
+      opts = parse_attribute_opts!(default_part, ctx, meta)
+      {type_ast, Keyword.get(opts, :default), Keyword.has_key?(opts, :default)}
+    else
+      {type_ast, default_part, true}
+    end
+  end
+
+  defp parse_attribute_rest(_rest, ctx, meta) do
+    dsl_error!(ctx.file, meta, "attribute expects a name, optional type, and default value")
+  end
+
+  defp parse_attribute_opts!(opts, ctx, meta) do
+    Enum.map(opts, fn
+      {:default, value} ->
+        {:default, value}
+
+      {key, _value} ->
+        dsl_error!(
+          ctx.file,
+          meta,
+          "unsupported `attribute` option :#{key}. Supported option: :default"
+        )
+
+      other ->
+        dsl_error!(ctx.file, meta, "invalid `attribute` option: #{inspect(other)}")
+    end)
+  end
+
+  defp expect_atom_literal!(ast, _ctx, _meta, _label) when is_atom(ast) and ast != nil, do: ast
+
+  defp expect_atom_literal!(ast, ctx, meta, label) do
+    dsl_error!(ctx.file, meta, "#{label} must be an atom literal, got: #{ast_source(ast)}")
+  end
+
+  defp validate_attribute_type!(type, ctx, meta, name) do
+    cond do
+      not is_atom(type) or type == nil ->
+        dsl_error!(
+          ctx.file,
+          meta,
+          "attribute :#{name} type must be one of #{Enum.map_join(@valid_attribute_types, ", ", &inspect/1)}"
+        )
+
+      type not in @valid_attribute_types ->
+        dsl_error!(
+          ctx.file,
+          meta,
+          "attribute :#{name} has invalid type #{inspect(type)}. Valid types: #{Enum.map_join(@valid_attribute_types, ", ", &inspect/1)}"
+        )
+
+      true ->
+        type
+    end
+  end
+
+  defp infer_attribute_type!(default_ast, ctx, meta, name) do
+    case default_ast do
+      nil ->
+        dsl_error!(
+          ctx.file,
+          meta,
+          "attribute :#{name} requires a type when no literal default is given"
+        )
+
+      _ ->
+        case literal_type(default_ast) do
+          {:ok, type} ->
+            type
+
+          nil ->
+            dsl_error!(
+              ctx.file,
+              meta,
+              "attribute :#{name} requires an explicit type when the default is nil"
+            )
+
+          :not_literal ->
+            dsl_error!(
+              ctx.file,
+              meta,
+              "attribute :#{name} cannot infer a type from #{ast_source(default_ast)} — declare an explicit type"
+            )
+        end
+    end
+  end
+
+  defp validate_default_literal!(type, default_ast, has_default?, ctx, meta, name) do
+    if has_default? and default_ast != nil do
+      case literal_type(default_ast) do
+        {:ok, ^type} ->
+          :ok
+
+        {:ok, other} ->
+          dsl_error!(
+            ctx.file,
+            meta,
+            "default #{ast_source(default_ast)} for attribute :#{name} does not match type #{inspect(type)} (inferred #{inspect(other)})"
+          )
+
+        nil ->
+          :ok
+
+        :not_literal ->
+          :ok
+      end
+    else
+      :ok
+    end
+  end
+
+  defp literal_type(ast) do
+    cond do
+      is_integer(ast) -> {:ok, :integer}
+      is_float(ast) -> {:ok, :float}
+      is_binary(ast) -> {:ok, :string}
+      ast in [true, false] -> {:ok, :boolean}
+      ast == nil -> nil
+      is_atom(ast) -> {:ok, :atom}
+      is_list(ast) -> {:ok, :list}
+      match?({:%{}, _, _}, ast) -> {:ok, :map}
+      true -> :not_literal
+    end
+  end
+
+  defp parse_computed_call(meta, [name_ast, fun_ast], ctx) do
+    name = expect_atom_literal!(name_ast, ctx, meta, "computed name")
+    fun = validate_callable!(fun_ast, ctx, meta, "computed")
+
+    [
+      %Computed{
+        name: name,
+        fun: fun,
+        __spark_metadata__: meta_struct(meta)
+      }
+    ]
+  end
+
+  defp parse_computed_call(meta, _args, ctx) do
+    dsl_error!(
+      ctx.file,
+      meta,
+      "computed expects a name and an anonymous function: computed :name, fn assigns -> ... end"
+    )
+  end
+
+  defp register_attribute_names!(module, entries, env) do
+    existing = Module.get_attribute(module, :__dala_dsl_attr_names__) || %{}
+
+    updated =
+      Enum.reduce(entries, existing, fn entry, seen ->
+        name = Map.fetch!(entry, :name)
+        line = entity_line(entry)
+
+        case Map.fetch(seen, name) do
+          {:ok, previous_line} ->
+            raise CompileError,
+              file: env.file,
+              line: line,
+              description:
+                "duplicate attribute :#{name} declared in #{inspect(module)} (first declared at line #{previous_line})"
+
+          :error ->
+            Map.put(seen, name, line)
+        end
+      end)
+
+    Module.put_attribute(module, :__dala_dsl_attr_names__, updated)
+  end
+
+  defp entity_line(%{__spark_metadata__: %{anno: anno}}), do: ast_line(anno)
+  defp entity_line(%{line: line}) when is_integer(line), do: line
+  defp entity_line(_), do: 0
+
+  defp meta_struct(meta), do: %Spark.Dsl.Entity.Meta{anno: meta, properties_anno: %{}}
+
+  @doc false
+  @spec component_calls(list()) :: [map()]
+  def component_calls(entities) when is_list(entities) do
+    Enum.flat_map(entities, fn entity ->
+      own =
+        case entity do
+          %{type: :component, name: name} = marker ->
+            [
+              %{
+                name: name,
+                module: Map.get(marker, :module),
+                arity: length(Map.get(marker, :args, [])),
+                line: entity_line(marker),
+                has_block?: Map.get(marker, :has_block?, false)
+              }
+            ]
+
+          _ ->
+            []
+        end
+
+      own ++ component_calls(entities_children(entity))
+    end)
+  end
+
+  @spec component_calls(term()) :: [map()]
+  def component_calls(_), do: []
+
+  defp entities_children(entity) when is_map(entity) do
+    children =
+      case Map.get(entity, :children) do
+        list when is_list(list) -> list
+        _ -> []
+      end
+
+    then_children =
+      case Map.get(entity, :then_children) do
+        list when is_list(list) -> list
+        _ -> []
+      end
+
+    else_children =
+      case Map.get(entity, :else_children) do
+        list when is_list(list) -> list
+        _ -> []
+      end
+
+    children ++ then_children ++ else_children
+  end
+
+  defp entities_children(_), do: []
 
   # ── defui — local component composition ───────────────────────────────────
 
@@ -818,13 +1370,13 @@ defmodule Dala.Spark.Dsl do
 
   The body is parsed with the same rules as a `screen` block: `@ref`s,
   `compute(fn assigns -> ... end)` and `for` loops all work. `@ref`s resolve
-  against the *caller's* assigns at render time. The function must be defined
-  above its first use in the screen block (the parser resolves call sites at
-  compile time). Event handlers referenced inside a `defui` body are not seen
-  by compile-time handler verification.
+  against the *caller's* assigns at render time. defui definitions may appear
+  above or below their call sites in the same module. Event handlers referenced
+  inside a `defui` body participate in handler verification.
   """
   defmacro defui(header, do: block) do
-    caller_module = __CALLER__.module
+    caller_env = __CALLER__
+    caller_module = caller_env.module
 
     {name, args} =
       case header do
@@ -832,8 +1384,7 @@ defmodule Dala.Spark.Dsl do
           raise ArgumentError, "defui names must be plain identifiers"
 
         {name, _meta, args} when is_atom(name) ->
-          args = List.wrap(args || [])
-          {name, args}
+          {name, List.wrap(args || [])}
 
         other ->
           raise ArgumentError, "invalid defui header: #{Macro.to_string(other)}"
@@ -850,75 +1401,48 @@ defmodule Dala.Spark.Dsl do
       end)
 
     ensure_extensions(caller_module)
-
     arg_names = MapSet.new(Enum.map(arg_vars, &elem(&1, 0)))
+    ctx = make_context(caller_module, caller_env)
 
     entities =
       block
       |> scope_defui_args(arg_names)
-      |> parse_entities(caller_module)
+      |> parse_entities(ctx)
 
     nodes_ast = Dala.Spark.Transformers.Render.build_nodes_ast(entities)
 
-    # Register for call-site resolution. The screen block may be re-expanded
-    # by Spark after module attributes are consumed, so the registry lives in
-    # the compiler process dictionary (same pattern as spark_sections).
-    entry = {name, length(arg_vars)}
+    handlers = Dala.Spark.DslVerifier.collect_event_handlers_from_entities(entities)
+
+    entry = %{
+      name: name,
+      arity: length(arg_vars),
+      module: :local,
+      handlers: handlers,
+      calls: component_calls(entities),
+      file: caller_env.file,
+      line: caller_env.line
+    }
+
     existing = Process.get({caller_module, :dala_defui}, [])
-    Process.put({caller_module, :dala_defui}, [entry | List.delete(existing, entry)])
+
+    Process.put(
+      {caller_module, :dala_defui},
+      [entry | Enum.reject(existing, fn e -> Map.get(e, :name) == name end)]
+    )
+
+    Module.put_attribute(caller_module, :__dala_defui_defs__, entry)
+
+    assigns_var = Macro.var(:assigns, nil)
 
     quote do
       @doc false
-      def unquote(name)(assigns, unquote_splicing(arg_vars)) do
+      def unquote(name)(unquote(assigns_var), unquote_splicing(arg_vars)) do
+        _ = unquote(assigns_var)
         unquote(nodes_ast)
       end
     end
   end
 
-  # defui calls are positional-only: reject wrong arity, do-blocks and keyword
-  # options at compile time instead of a confusing runtime failure.
-  defp validate_defui_call!(caller_module, name, args, meta) do
-    expected = defui_arity(caller_module, name)
-
-    cond do
-      is_nil(expected) ->
-        :ok
-
-      length(args) != expected ->
-        raise CompileError,
-          line: ast_line(meta),
-          description:
-            "#{inspect(caller_module)}.#{name}/#{expected + 1} called with #{length(args)} argument(s)"
-
-      Enum.any?(args, &block_or_opts_arg?/1) ->
-        raise CompileError,
-          line: ast_line(meta),
-          description:
-            "defui component #{name} takes positional arguments only — no do-blocks or keyword options"
-
-      true ->
-        :ok
-    end
-  end
-
-  defp block_or_opts_arg?(arg) when is_list(arg), do: Keyword.keyword?(arg)
-  defp block_or_opts_arg?(_), do: false
-
-  defp defui_arity(caller_module, name) do
-    Enum.find_value(Process.get({caller_module, :dala_defui}, []), fn
-      {^name, nargs} -> nargs
-      _ -> nil
-    end)
-  end
-
-  defp ast_line([{:line, line} | _]) when is_integer(line), do: line
-  defp ast_line(meta) when is_integer(meta), do: meta
-  defp ast_line(_), do: 0
-
-  # Rewrite bare references to defui parameters (`text title`) into marker
-  # calls BEFORE parsing, so convert_value turns them into {:defui_arg, var}
-  # markers and the transformer emits the parameter reference instead of
-  # baking raw parse-time AST.
   defp scope_defui_args(ast, args) do
     Macro.prewalk(ast, fn
       {var, meta, ctx} = node when is_atom(var) and is_atom(ctx) ->
@@ -929,15 +1453,56 @@ defmodule Dala.Spark.Dsl do
     end)
   end
 
-  defp defui_defined?(caller_module, name, _args)
-       when is_atom(caller_module) and caller_module != nil,
-       do: defui_arity(caller_module, name) != nil
+  defp ast_line(meta) when is_list(meta) do
+    case Keyword.get(meta, :line) do
+      line when is_integer(line) ->
+        line
 
-  defp defui_defined?(nil, _name, _args), do: false
+      _ ->
+        case Keyword.get(meta, :closing) do
+          line when is_integer(line) -> line
+          _ -> 0
+        end
+    end
+  end
+
+  defp ast_line({_, meta, _}), do: ast_line(meta)
+  defp ast_line(meta) when is_integer(meta), do: meta
+  defp ast_line(_), do: 0
 
   # ── __using__ macro for external consumers ──────────────────────────────
 
-  defmacro __using__(_opts) do
+  defmacro __using__(opts) do
+    caller_module = __CALLER__.module
+    caller_env = __CALLER__
+
+    Module.register_attribute(caller_module, :_spark_dsl_opts, persist: true)
+
+    components =
+      case opts do
+        opts when is_list(opts) ->
+          opts
+          |> Keyword.get(:components, [])
+          |> List.wrap()
+          |> Enum.map(fn comp ->
+            expanded = Macro.expand(comp, caller_env)
+            if is_atom(expanded), do: expanded, else: comp
+          end)
+
+        _ ->
+          []
+      end
+
+    Module.register_attribute(caller_module, :__dala_components__, persist: false)
+    Module.put_attribute(caller_module, :__dala_components__, components)
+    Module.register_attribute(caller_module, :__dala_dsl_screen_line__, persist: false)
+    Module.register_attribute(caller_module, :__dala_dsl_attr_names__, persist: false)
+
+    Module.register_attribute(caller_module, :__dala_defui_defs__,
+      accumulate: true,
+      persist: false
+    )
+
     quote do
       require Dala.Spark.Dsl
       import Dala.Spark.Dsl
@@ -1086,18 +1651,28 @@ defmodule Dala.Spark.Dsl do
       end
   """
   defmacro dala(do: block) do
-    caller_module = __CALLER__.module
+    caller_env = __CALLER__
+    caller_module = caller_env.module
     ensure_extensions(caller_module)
 
     calls = extract_calls_from_block(block)
 
-    {attributes, rest} =
+    {attribute_calls, rest} =
       Enum.split_with(calls, fn
         {:attribute, _, _} -> true
+        {:computed, _, _} -> true
         _ -> false
       end)
 
-    attributes = Enum.flat_map(attributes, &parse_attribute_call(&1, caller_module))
+    ctx = make_context(caller_module, caller_env)
+
+    attributes =
+      Enum.flat_map(attribute_calls, fn
+        {:attribute, meta, args} -> parse_attribute_call(meta, args, ctx)
+        {:computed, meta, args} -> parse_computed_call(meta, args, ctx)
+      end)
+
+    register_attribute_names!(caller_module, attributes, caller_env)
 
     screen_calls =
       case extract_calls_from_block({:__block__, [], rest}) do

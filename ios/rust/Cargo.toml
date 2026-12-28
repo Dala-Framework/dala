@@ -12,6 +12,5 @@ libc = "0.2"
 
 [features]
 default = []
-static_sqlite_nif = []
 dala_bundle_otp = []
 dala_release = []

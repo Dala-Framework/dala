@@ -19,7 +19,7 @@ defmodule Dala.Spark.Transformers.Render do
 
   # Regex compiled at runtime to avoid OTP 28 compile-time literal issue
   # (AGENTS.md rule #9).
-  @at_ref_regex Regex.compile!("@([a-zA-Z_]\\w*)")
+  @at_ref_regex Regex.compile!("@([a-zA-Z_]\\w*(?:\\.[a-zA-Z_]\\w*)*)")
 
   @impl true
   def transform(dsl_state) do
@@ -34,16 +34,40 @@ defmodule Dala.Spark.Transformers.Render do
 
       screen_entities ->
         render_ast = Dala.Spark.Transformers.Render.Builder.build_nodes_ast(screen_entities)
+        computed_ast = build_computed_ast(attributes)
+
+        assigns_var = Macro.var(:assigns, nil)
 
         render_fn =
           quote do
-            def render(unquote(Macro.var(:assigns, nil))) do
+            def render(unquote(assigns_var)) do
+              _ = unquote(assigns_var)
+              unquote_splicing(computed_ast)
               unquote(render_ast)
             end
           end
 
         {:ok, Spark.Dsl.Transformer.eval(dsl_state, [], render_fn)}
     end
+  end
+
+  defp build_computed_ast(attributes) do
+    attributes
+    |> Enum.filter(&Map.has_key?(&1, :fun))
+    |> Enum.map(fn computed ->
+      name = Map.fetch!(computed, :name)
+      fun = Map.fetch!(computed, :fun)
+      assigns_var = Macro.var(:assigns, nil)
+
+      quote do
+        unquote(assigns_var) =
+          Map.put(
+            unquote(assigns_var),
+            unquote(name),
+            Dala.Renderer.resolve_prop(unquote(fun), unquote(assigns_var))
+          )
+      end
+    end)
   end
 
   # A typo'd @ref silently renders as "" — compare every ref against the
@@ -61,7 +85,7 @@ defmodule Dala.Spark.Transformers.Render do
 
     entities
     |> collect_refs([])
-    |> Enum.reject(&MapSet.member?(declared, &1))
+    |> Enum.reject(fn {ref, _line} -> MapSet.member?(declared, ref) end)
     |> Enum.uniq()
     |> Enum.each(fn {ref, line} ->
       known = Enum.map_join(MapSet.to_list(declared), ", ", &":#{&1}")
@@ -103,18 +127,28 @@ defmodule Dala.Spark.Transformers.Render do
   defp collect_refs(value, acc, line) when is_map(value),
     do: value |> Map.to_list() |> collect_refs(acc, line)
 
+  defp collect_refs({:dala_ref, [root | _rest]}, acc, line) when is_atom(root),
+    do: [{root, line} | acc]
+
   defp collect_refs({:dala_ref, name}, acc, line) when is_atom(name),
     do: [{name, line} | acc]
 
   defp collect_refs({:loop_ref, _, _} = _marker, acc, _line), do: acc
   defp collect_refs({:loop_ref, _} = _marker, acc, _line), do: acc
+  defp collect_refs({:defui_arg, _} = _marker, acc, _line), do: acc
+  defp collect_refs({:defui_arg_path, _, _} = _marker, acc, _line), do: acc
+  defp collect_refs({:op, _op, args}, acc, line), do: collect_refs(args, acc, line)
+  defp collect_refs({:map_ir, pairs}, acc, line), do: collect_refs(pairs, acc, line)
+  defp collect_refs({a, b}, acc, line), do: collect_refs([a, b], acc, line)
+  defp collect_refs({:{}, _meta, elems}, acc, line), do: collect_refs(elems, acc, line)
 
   defp collect_refs(value, acc, line) when is_binary(value) do
     matches =
       Regex.scan(@at_ref_regex, value, capture: :all_but_first)
       |> List.flatten()
+      |> Enum.map(fn ref -> ref |> String.split(".") |> hd() |> String.to_atom() end)
 
-    Enum.map(matches, &{String.to_atom(&1), line}) ++ acc
+    Enum.map(matches, &{&1, line}) ++ acc
   end
 
   # compute fns are opaque AST here — refs inside them can't be checked

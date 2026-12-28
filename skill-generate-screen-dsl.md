@@ -67,7 +67,8 @@ Dala.Test.assigns(node)   # expected state after driving taps?
 Screenshots (`mcp__ios-simulator__screenshot`) only when layout matters.
 
 **Step 8 — Extract repetition into `defui` once it repeats.**
-Define above first use; positional args only; bodies support the full DSL.
+Positional args only; bodies support the full DSL; definitions may appear
+above or below call sites; share across screens with `use Dala.Spark.Components`.
 
 ---
 
@@ -147,10 +148,36 @@ end
 
 - Types: `:integer`, `:string`, `:boolean`, `:float`, `:atom`, `:list`,
   `:map`. Anything else fails compilation.
+- Type can be omitted when a literal default makes it inferable:
+  `attribute :count, default: 0` infers `:integer`; `default: ""` → `:string`,
+  `true` → `:boolean`, `[]` → `:list`, `%{}` → `:map`, `:idle` → `:atom`.
+  Literal defaults are type-checked against explicit types; omit type only for
+  unambiguous literals. Duplicate attribute names are compile errors.
 - Every attribute becomes an assign, initialised in generated `mount/3`.
 - Do **not** write a manual `mount/3` — the transformer generates it.
 - Assigns created later (e.g. in `handle_info`) work fine; they just don't
   get automatic defaults.
+
+### Computed attributes (render-local derived values)
+
+```elixir
+attributes do
+  attribute :price, :integer, default: 0
+  attribute :qty, :integer, default: 1
+  computed :subtotal, fn assigns -> assigns[:price] * assigns[:qty] end
+  computed :total_label, fn assigns -> "Total: #{assigns[:subtotal]}" end
+end
+
+screen name: :cart do
+  text "@total_label"
+end
+```
+
+- `computed` entries run in declaration order on every render, so later ones
+  can read earlier computed values; `@name` resolves to them in the screen.
+- Render-only: computed values are not added to `socket.assigns` and are not
+  visible in `handle_event/3` (read base attributes there).
+- Colliding with an attribute or another computed name fails compilation.
 
 ---
 
@@ -175,12 +202,15 @@ button "@confirm_label"       # whole-string ref
 slider value: @volume         # bare ref in any prop position
 ```
 
-- Refs resolve against declared **attributes** plus the framework-provided
-  `@safe_area` map (`@safe_area.top`, `.bottom`, …).
-- A ref matching no attribute emits a **compile warning** ("renders empty")
-  with the declared list — fix the typo or add the attribute.
+- Refs resolve against declared **attributes** (and `computed` values) plus
+  the framework-provided `@safe_area` map (`@safe_area.top`, `.bottom`, …).
+  Dot paths (`@user.name`, `@user.profile.city`) resolve nil-safely and work
+  both bare and inside strings (`"Hi @user.name"`).
+- A ref whose root matches no attribute emits a **compile warning** ("renders
+  empty") with the declared list — fix the typo or add the attribute.
 - Bare *variables* are rejected with a hint (`text mystery` → use
-  `@mystery`). Loop variables are exempt inside their `for` block.
+  `@mystery`). Loop variables are exempt inside their `for` block, including
+  nested paths (`item.user.name`).
 
 ### Computed props (`compute/1`)
 
@@ -222,13 +252,44 @@ end
 
 Rules:
 
-- Positional args only — wrong arity or `do`-blocks fail compilation.
+- `defui` may be defined above or below its call sites in the same module;
+  call sites are resolved at compile time (`header/2 called with 0 argument(s)`).
+- Positional args only — wrong arity or `do`-blocks/keyword options fail
+  compilation.
 - Bodies support the full DSL; `@ref`s resolve against caller assigns.
-- Single-level field access on params works (`text user.name`).
-- Usable inside `for` blocks; a parameter cannot cross the loop boundary
-  (compile error) — read values from the item instead.
-- Event atoms referenced inside `defui` bodies aren't seen by compile-time
+- Nested field access on params works (`text user.name`), and params work
+  inside loops/conditions in the body.
+- Event atoms referenced inside `defui` bodies participate in missing/unused
   handler verification.
+
+### Shared components across screens
+
+```elixir
+defmodule MyApp.Components do
+  use Dala.Spark.Components
+
+  defui stat_card(label, value) do
+    card padding: 16 do
+      text label, variant: :caption
+      text value, variant: :title
+    end
+  end
+end
+
+defmodule MyApp.DashboardScreen do
+  use Dala.Spark.Dsl, components: [MyApp.Components]
+
+  screen name: :dashboard do
+    stat_card("Revenue", "$12.4k")
+  end
+end
+```
+
+- Component modules may import others with
+  `use Dala.Spark.Components, components: [...]`; circular imports fail
+  compilation.
+- Imported component arity is validated at compile time; handler atoms in
+  component bodies participate in handler verification.
 
 ---
 
@@ -280,21 +341,32 @@ Condition rules:
 
 | Allowed | Example |
 |---------|---------|
-| Attribute ref | `@loading` |
+| Attribute ref / path | `@loading`, `@user.active` |
+| Loop variable / path | `item.done`, `item.score >= @threshold` |
 | Plain literal | `true`, `"x"` |
+| Operators | `and`/`or`/`not`, `&&`/`||`/`!`, `==`/`!=`/`<`/`<=`/`>`/`>=`, `in` |
 | compute function | `compute(fn assigns -> map_size(assigns[:errors] || %{}) > 0 end)` |
 
-Anything else (e.g. `Map.get(@x, :k) == nil`) is rejected at compile time —
-wrap it in `compute/1`.
+Conditions evaluate at render time, per row inside `for` (`if @flag` uses
+current assigns; `if item.done` uses the loop item). Arbitrary calls (e.g.
+`Map.get(@x, :k) == nil`) are rejected at compile time — wrap them in
+`compute/1`.
 
 Loop rules:
 
 - The `<-` source must be an `@ref`, literal list, or `compute/1`.
-- Inside the block: bare item (`text item`) and single-level field access
-  (`item.label`, atom-keyed maps/structs) both work.
-- **Key rows** with `id: item.field` — keyed rows get stable ids
+- Elixir-style filters omit rows: `for item <- @items, item.done do ... end`
+  (or `if: item.done`). Filters can reference the item, outer loops, and
+  `@ref`s.
+- Inside the block: bare item (`text item`) and nested field paths
+  (`item.user.name`, atom-keyed maps/structs) both work.
+- **Key rows** with `id:` — keys can be loop paths (`id: item.meta.id`),
+  refs (`id: @selected`), or `compute/1`; keyed rows get stable ids
   (`<parent>:item-<key>`) so the diff engine patches individual rows.
-- Outer variables don't cross nested-loop boundaries (compile error).
+- Nested loops capture outer variables (`for group <- @groups do for item <-
+  group.items do ... end end`).
+- Multiple generators in one `for` and unsupported options (`into:`, `uniq:`,
+  `reduce:`, unknown keys) are compile errors, not silently ignored.
 
 ---
 
@@ -514,6 +586,10 @@ Webview props: `show_url`, `title`, `allow` (URL prefixes), `width`,
 ```elixir
 list :history, data: @items, on_end_reached: :load_more,
   empty_text: "Nothing yet", separator: true
+
+list_item on_tap: :open_item do
+  text "Row content"
+end
 
 tab_bar tabs: [%{id: "home", label: "Home", icon: "home"}],
   active_tab: "home", on_tab_select: :tab_changed
@@ -759,7 +835,9 @@ stack root; combine stacks under `tab_bar/1` or `drawer/1` for shells.
 | Prop not in the component's registry entry | `unknown prop :weight on :text. Did you mean :font_weight?` | **Error** — build fails |
 | Prop-call inside a container | `:gap is a prop of :column … pass it as a keyword argument` | **Error** |
 | Unknown component name | `Unknown component :buttn …` + suggestion | **Error** |
-| Condition that isn't ref/literal/compute | guidance to wrap in `compute/1` | **Error** |
+| Condition that isn't ref/literal/operator/compute | guidance to wrap in `compute/1` | **Error** |
+| Unsupported `for` clause (multiple generators, `into:`, unknown option) | actionable message naming supported options | **Error** |
+| Duplicate `screen` block or duplicate attribute | error naming the conflict | **Error** |
 | Attribute type outside the seven allowed | invalid-type message | **Error** |
 | Leaf given children | leaf-does-not-accept-children message | **Error** |
 | `@typo` not among declared attributes | warning listing declared refs | Warning |
@@ -832,7 +910,7 @@ delete both functions; compile — strictness flags anything mistranslated.
 | Inventing props (`weight:`, `color:` on text) | Compile error with Did-you-mean | Registry names: `font_weight:`, `text_color:` |
 | `text_field value: x` | No such prop — silently-bound state never shows | `text_field text: x` |
 | `on_tap: "save"` (string) | Compile error — handlers are atoms | `on_tap: :save` |
-| Complex conditions (`Map.get(@x,:k)==nil`) | Compile error | Wrap in `compute(fn assigns -> … end)` |
+| Complex function-call conditions (`Map.get(@x,:k)==nil`) | Compile error | Wrap in `compute(fn assigns -> … end)` (comparison/boolean operators work directly) |
 | Unkeyed `for` over editable rows | Whole-list rebuilds on change | Add `id: item.id` |
 | Undeclared `@ref` | Warns; renders empty until declared | Declare the attribute |
 | `dala do … end` wrapper | Deprecated | Flat sections |
