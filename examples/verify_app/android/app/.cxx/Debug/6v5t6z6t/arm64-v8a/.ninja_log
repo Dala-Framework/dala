@@ -1,0 +1,8 @@
+# ninja log v5
+1	48	1798377532793142116	CMakeFiles/verifyapp.dir/beam_jni.c.o	c1f3ad068b01133c
+407	500	1798377590527736068	/Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/build/intermediates/cxx/Debug/6v5t6z6t/obj/arm64-v8a/libsqlite3_nif.so	b392c09bde5c7373
+1	115	1798377532860029789	CMakeFiles/sqlite3_nif.dir/Volumes/Manh500G1/Dala/dala/examples/verify_app/deps/exqlite/c_src/sqlite3_nif.c.o	c6d4b8e8595904d
+1	407	1798377590329505917	/Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/build/intermediates/cxx/Debug/6v5t6z6t/obj/arm64-v8a/libverifyapp.so	d4cf5f870bcb8c95
+1	2079	1798377534786650785	CMakeFiles/sqlite3_nif.dir/Volumes/Manh500G1/Dala/dala/examples/verify_app/deps/exqlite/c_src/sqlite3.c.o	efe708374af065ba
+9	432	1798377812100277419	/Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/build/intermediates/cxx/Debug/6v5t6z6t/obj/arm64-v8a/libverifyapp.so	d4cf5f870bcb8c95
+432	526	1798377812298541191	/Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/build/intermediates/cxx/Debug/6v5t6z6t/obj/arm64-v8a/libsqlite3_nif.so	b392c09bde5c7373

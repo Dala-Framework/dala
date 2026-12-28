@@ -1,0 +1,11 @@
+package com.example.verify_app
+
+import android.app.Activity
+import android.os.Bundle
+
+class DalaScannerActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        finish()
+    }
+}

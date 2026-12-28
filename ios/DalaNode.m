@@ -508,6 +508,10 @@ return typeNum ? (DalaNodeType)typeNum.integerValue : DalaNodeTypeColumn;
                     extern void dala_send_change_float(int handle, double value);
                     dala_send_change_float(h, v);
                 };
+                node.onChangeBool = ^(BOOL v) {
+                    extern void dala_send_change_bool(int handle, int value);
+                    dala_send_change_bool(h, v ? 1 : 0);
+                };
                 break;
             }
             case DALA_FIELD_ON_DISMISS: {
@@ -580,7 +584,7 @@ return typeNum ? (DalaNodeType)typeNum.integerValue : DalaNodeTypeColumn;
         case 19: return DalaNodeTypeIconButton;
         case 20: return DalaNodeTypeImage;
         case 21: return DalaNodeTypeLazyList;
-        case 22: return DalaNodeTypeLazyList;     // list_item fallback
+        case 22: return DalaNodeTypeBox;          // list_item (tap-aware container)
         case 23: return DalaNodeTypeMenu;
         case 24: return DalaNodeTypeModal;
         case 25: return DalaNodeTypeNativeView;

@@ -1,0 +1,23 @@
+                        -H/Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/src/main/jni
+-DCMAKE_SYSTEM_NAME=Android
+-DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+-DCMAKE_SYSTEM_VERSION=28
+-DANDROID_PLATFORM=android-28
+-DANDROID_ABI=arm64-v8a
+-DCMAKE_ANDROID_ARCH_ABI=arm64-v8a
+-DANDROID_NDK=/Users/manhvu/Library/Android/sdk/ndk/25.1.8937393
+-DCMAKE_ANDROID_NDK=/Users/manhvu/Library/Android/sdk/ndk/25.1.8937393
+-DCMAKE_TOOLCHAIN_FILE=/Users/manhvu/Library/Android/sdk/ndk/25.1.8937393/build/cmake/android.toolchain.cmake
+-DCMAKE_MAKE_PROGRAM=/Users/manhvu/Library/Android/sdk/cmake/3.22.1/bin/ninja
+-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=/Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/build/intermediates/cxx/Debug/6v5t6z6t/obj/arm64-v8a
+-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=/Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/build/intermediates/cxx/Debug/6v5t6z6t/obj/arm64-v8a
+-DCMAKE_BUILD_TYPE=Debug
+-B/Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/.cxx/Debug/6v5t6z6t/arm64-v8a
+-GNinja
+-DANDROID_STL=c++_static
+-DOTP_RELEASE=/Users/manhvu/.dala/cache/otp-android-73ba6e0f
+-DOTP_RELEASE_ARM32=/Users/manhvu/.dala/cache/otp-android-arm32-73ba6e0f
+-DERTS_VSN=erts-16.3
+-DDALA_DIR=/Volumes/Manh500G1/Dala/dala
+                        Build command args: []
+                        Version: 2

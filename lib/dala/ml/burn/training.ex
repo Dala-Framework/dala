@@ -204,7 +204,7 @@ defmodule Dala.ML.Burn.Training do
   """
   @spec fit_with_progress(ExBurn.Model.t(), {Nx.Tensor.t(), Nx.Tensor.t()}, keyword()) ::
           {ExBurn.Model.t(), [map()]}
-  def fit_with_progress(%ExBurn.Model{} = model, data, opts \\ []) do
+  def fit_with_progress(%{__struct__: ExBurn.Model} = model, data, opts \\ []) do
     {history_cb, agent} = agent_history_callback()
     verbose = Keyword.get(opts, :verbose, true)
 
@@ -226,7 +226,7 @@ defmodule Dala.ML.Burn.Training do
   """
   @spec fit_with_accuracy(ExBurn.Model.t(), {Nx.Tensor.t(), Nx.Tensor.t()}, keyword()) ::
           ExBurn.Model.t()
-  def fit_with_accuracy(%ExBurn.Model{} = model, data, opts \\ []) do
+  def fit_with_accuracy(%{__struct__: ExBurn.Model} = model, data, opts \\ []) do
     opts = Keyword.put(opts, :accuracy, true)
     Dala.ML.Burn.fit(model, data, opts)
   end

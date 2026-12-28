@@ -56,7 +56,22 @@ defmodule Dala.Node do
       }, "parent:0")
 
   """
-  @spec from_map(map(), String.t()) :: t()
+  @spec from_map(map() | [map()], String.t()) :: t()
+  def from_map([], default_id) do
+    %__MODULE__{id: default_id, type: :column, props: %{}, children: []}
+  end
+
+  def from_map([single], default_id), do: from_map(single, default_id)
+
+  def from_map(list, default_id) when is_list(list) do
+    children =
+      list
+      |> Enum.with_index()
+      |> Enum.map(fn {child, idx} -> from_map(child, "#{default_id}:#{idx}") end)
+
+    %__MODULE__{id: default_id, type: :column, props: %{}, children: children}
+  end
+
   def from_map(%{type: type} = map, default_id) do
     id = map[:id] || Map.get(map, :props, %{})[:id] || default_id
 

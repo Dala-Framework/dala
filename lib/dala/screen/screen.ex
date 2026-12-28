@@ -244,7 +244,10 @@ defmodule Dala.Screen.Screen do
   def terminate(reason, {module, socket, _nav_history, _render_mode, _screen_id}) do
     maybe_pubsub_unsubscribe(module)
     Dala.Screen.Manager.unregister(self())
-    module.terminate(reason, socket)
+
+    if function_exported?(module, :terminate, 2) do
+      module.terminate(reason, socket)
+    end
   end
 
   @impl GenServer
@@ -416,6 +419,39 @@ defmodule Dala.Screen.Screen do
       end
 
     {:noreply, {module, new_socket, nav_history, render_mode, screen_id}}
+  end
+
+  # Legacy UI events delivered by the native bridge (tap/change/focus/...).
+  def handle_info({:tap, tag}, {module, socket, nav_history, render_mode, screen_id}) do
+    dispatch_ui_event(tag, %{}, module, socket, nav_history, render_mode, screen_id)
+  end
+
+  def handle_info({:change, tag, value}, {module, socket, nav_history, render_mode, screen_id}) do
+    dispatch_ui_event(
+      {:change, tag, value},
+      %{"value" => value},
+      module,
+      socket,
+      nav_history,
+      render_mode,
+      screen_id
+    )
+  end
+
+  def handle_info({:focus, tag}, {module, socket, nav_history, render_mode, screen_id}) do
+    dispatch_ui_event(tag, %{}, module, socket, nav_history, render_mode, screen_id)
+  end
+
+  def handle_info({:blur, tag}, {module, socket, nav_history, render_mode, screen_id}) do
+    dispatch_ui_event(tag, %{}, module, socket, nav_history, render_mode, screen_id)
+  end
+
+  def handle_info({:submit, tag}, {module, socket, nav_history, render_mode, screen_id}) do
+    dispatch_ui_event(tag, %{}, module, socket, nav_history, render_mode, screen_id)
+  end
+
+  def handle_info({:select, tag}, {module, socket, nav_history, render_mode, screen_id}) do
+    dispatch_ui_event(tag, %{}, module, socket, nav_history, render_mode, screen_id)
   end
 
   # A component's state changed — re-render so the native view gets fresh props.
@@ -619,6 +655,90 @@ defmodule Dala.Screen.Screen do
     Dala.Socket.put_dala(socket, :nav_action, nil)
   end
 
+  defp dispatch_ui_event(event, params, module, socket, nav_history, render_mode, screen_id) do
+    case module.handle_event(event, params, socket) do
+      {:noreply, new_socket} ->
+        finish_ui_event(module, new_socket, nav_history, render_mode, screen_id)
+
+      {:reply, _response, new_socket} ->
+        finish_ui_event(module, new_socket, nav_history, render_mode, screen_id)
+    end
+  end
+
+  defp finish_ui_event(module, socket, nav_history, render_mode, screen_id) do
+    {new_module, new_socket, new_history, transition} =
+      apply_nav_action(module, socket, nav_history)
+
+    new_socket =
+      if render_mode == :render do
+        do_render(new_module, new_socket, transition)
+      else
+        new_socket
+      end
+
+    {:noreply, {new_module, new_socket, new_history, render_mode, screen_id}}
+  end
+
+  # Attach the screen pid to atom event tags before encoding so the renderer
+  # can register native tap/change handles and route them back here.
+  defp attach_event_targets(tree, pid) when is_list(tree),
+    do: Enum.map(tree, &attach_event_targets(&1, pid))
+
+  defp attach_event_targets(%Dala.Node{} = node, pid) do
+    %{
+      node
+      | props: attach_event_props(node.props, pid),
+        children: Enum.map(node.children, &attach_event_targets(&1, pid))
+    }
+  end
+
+  defp attach_event_targets(%{type: _} = node, pid) do
+    props = node |> Map.get(:props, %{}) |> attach_event_props(pid)
+    children = node |> Map.get(:children, []) |> Enum.map(&attach_event_targets(&1, pid))
+    node |> Map.put(:props, props) |> Map.put(:children, children)
+  end
+
+  defp attach_event_targets(other, _pid), do: other
+
+  @event_key_aliases %{
+    on_toggle: :on_change,
+    on_select: :on_change,
+    on_page_change: :on_change,
+    on_tab_select: :on_change,
+    on_press: :on_tap,
+    on_long_press: :on_tap,
+    on_double_tap: :on_tap,
+    on_refresh: :on_tap,
+    on_submit: :on_tap,
+    on_remove: :on_tap,
+    on_leading: :on_tap,
+    on_action_press: :on_action
+  }
+
+  defp attach_event_props(props, pid) when is_map(props) do
+    props
+    |> Enum.reduce(%{}, fn {k, v}, acc ->
+      canonical = Map.get(@event_key_aliases, k, k)
+
+      cond do
+        canonical in [:on_tap, :on_change, :on_action, :on_dismiss] and is_atom(v) and
+          not is_nil(v) and
+            not Map.has_key?(acc, canonical) ->
+          Map.put(acc, canonical, {pid, v})
+
+        canonical != k and Map.has_key?(acc, canonical) ->
+          # canonical handler already present; keep alias key untouched only
+          # if it does not collide with an existing slot.
+          Map.put_new(acc, k, v)
+
+        true ->
+          Map.put_new(acc, k, v)
+      end
+    end)
+  end
+
+  defp attach_event_props(props, _pid), do: props
+
   # ── Render pipeline ───────────────────────────────────────────────────────
 
   defp do_render(module, socket, transition \\ :none) do
@@ -648,6 +768,7 @@ defmodule Dala.Screen.Screen do
       module.render(socket.assigns)
       |> Dala.Ui.List.expand(list_renderers, self(), socket.assigns)
       |> Dala.Ui.NativeView.expand(self(), platform)
+      |> then(fn {tree, keys} -> {attach_event_targets(tree, self()), keys} end)
 
     Dala.Ui.NativeView.Registry.reconcile(self(), active_component_keys)
 

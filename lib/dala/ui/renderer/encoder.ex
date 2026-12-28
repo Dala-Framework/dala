@@ -2,8 +2,29 @@ defmodule Dala.Ui.Renderer.Encoder do
   @moduledoc false
 
   alias Dala.Ui.Renderer.Protocol
+  alias Dala.Ui.Renderer.Tokens
+
+  @prop_key_aliases %{
+    text_color: :color,
+    selected_value: :value,
+    selected_page: :index
+  }
 
   @event_keys [:on_tap, :on_change, :on_action, :on_dismiss]
+
+  @event_key_aliases %{
+    on_toggle: :on_change,
+    on_select: :on_change,
+    on_page_change: :on_change,
+    on_tab_select: :on_change,
+    on_press: :on_tap,
+    on_long_press: :on_tap,
+    on_double_tap: :on_tap,
+    on_refresh: :on_tap,
+    on_submit: :on_tap,
+    on_remove: :on_tap,
+    on_leading: :on_tap
+  }
 
   @spec encode_tree(Dala.Node.t()) :: binary()
   def encode_tree(%Dala.Node{} = node) do
@@ -167,7 +188,8 @@ defmodule Dala.Ui.Renderer.Encoder do
       |> Enum.reduce({[], []}, fn {key, value}, {entries, taps} ->
         case event_handle(key, value, nif) do
           {:ok, handle} when is_integer(handle) ->
-            tag = Protocol.property_to_tag(key)
+            canonical = Map.get(@event_key_aliases, key, key)
+            tag = Protocol.property_to_tag(canonical)
             entry = {tag, <<handle::little-64>>}
             {[entry | entries], [handle | taps]}
 
@@ -187,17 +209,23 @@ defmodule Dala.Ui.Renderer.Encoder do
     {[<<length(entries)::little-16>>, fields], Enum.reverse(taps)}
   end
 
-  defp event_handle(key, value, nif) when key in @event_keys do
-    case value do
-      {pid, tag} when is_pid(pid) -> {:ok, nif.register_tap({pid, tag})}
-      pid when is_pid(pid) -> {:ok, nif.register_tap(pid)}
-      _ -> :none
+  defp event_handle(key, value, nif) do
+    canonical = Map.get(@event_key_aliases, key, key)
+
+    if canonical in @event_keys do
+      case value do
+        {pid, tag} when is_pid(pid) -> {:ok, nif.register_tap({pid, tag})}
+        pid when is_pid(pid) -> {:ok, nif.register_tap(pid)}
+        _ -> :none
+      end
+    else
+      :none
     end
   end
 
-  defp event_handle(_key, _value, _nif), do: :none
-
   defp encode_single_prop(key, value) do
+    key = Map.get(@prop_key_aliases, key, key)
+
     case Protocol.property_to_tag(key) do
       nil ->
         nil
@@ -210,8 +238,29 @@ defmodule Dala.Ui.Renderer.Encoder do
     end
   end
 
+  @color_tags [3, 4, 130, 131]
+
+  defp encode_typed_prop(tag, "string", value) when tag in @color_tags do
+    case resolve_color(value) do
+      nil -> nil
+      hex -> {tag, hex}
+    end
+  end
+
+  defp encode_typed_prop(_tag, "string", value) when is_atom(value) and not is_nil(value),
+    do: nil
+
   defp encode_typed_prop(tag, "string", value) when is_binary(value), do: {tag, value}
-  defp encode_typed_prop(tag, "f32", value) when is_number(value), do: {tag, encode_f32(value)}
+
+  defp encode_typed_prop(tag, "f32", value) when is_number(value),
+    do: {tag, encode_f32(value)}
+
+  defp encode_typed_prop(tag, "f32", value) when is_atom(value) do
+    case resolve_number_token(value) do
+      nil -> nil
+      number -> {tag, encode_f32(number)}
+    end
+  end
 
   defp encode_typed_prop(tag, "i32", value) when is_integer(value),
     do: {tag, <<value::little-signed-32>>}
@@ -287,11 +336,84 @@ defmodule Dala.Ui.Renderer.Encoder do
   defp encode_patch({:event, target_id, event_type, timestamp, payload}),
     do: encode_event(target_id, event_type, timestamp, payload)
 
+  defp resolve_color(value) when is_binary(value) do
+    case value do
+      "#" <> rest when byte_size(rest) == 6 ->
+        "#" <> String.upcase(rest)
+
+      "#" <> rest when byte_size(rest) == 8 ->
+        # ARGB hex — protocol color strings are #RRGGBB.
+        "#" <> String.upcase(String.slice(rest, 2, 6))
+
+      _ ->
+        nil
+    end
+  end
+
+  defp resolve_color(value) when is_integer(value) do
+    "#" <>
+      String.upcase(
+        Integer.to_string(Bitwise.band(value, 0xFFFFFF), 16)
+        |> String.pad_leading(6, "0")
+      )
+  end
+
+  defp resolve_color(value) when is_atom(value) and not is_nil(value) do
+    resolved =
+      try do
+        Dala.Theme.resolve(value)
+      rescue
+        _ -> nil
+      catch
+        _, _ -> nil
+      end
+
+    cond do
+      is_binary(resolved) ->
+        resolve_color(resolved)
+
+      is_integer(resolved) ->
+        resolve_color(resolved)
+
+      true ->
+        case Map.get(Tokens.colors(), value) do
+          nil -> nil
+          int -> resolve_color(int)
+        end
+    end
+  end
+
+  defp resolve_color(_), do: nil
+
+  defp resolve_number_token(token) when is_atom(token) do
+    resolved =
+      try do
+        Dala.Theme.resolve(token)
+      rescue
+        _ -> nil
+      catch
+        _, _ -> nil
+      end
+
+    case resolved do
+      number when is_number(number) ->
+        number * 1.0
+
+      _ ->
+        case Map.get(Tokens.text_sizes(), token) do
+          nil -> nil
+          number -> number * 1.0
+        end
+    end
+  end
+
   defp encode_f32(value) when is_integer(value), do: <<value * 1.0::float-little-32>>
   defp encode_f32(value), do: <<value::float-little-32>>
 
   defp bool_byte(true), do: 1
   defp bool_byte(false), do: 0
+
+  defp kind_to_byte(:lazy_list), do: kind_to_byte(:list)
 
   defp kind_to_byte(kind) do
     Map.get(Protocol.kind_to_byte_map(), kind) ||

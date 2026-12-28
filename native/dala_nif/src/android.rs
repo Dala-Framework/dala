@@ -1,6 +1,7 @@
 // android.rs - Android-specific NIF implementations using JNI
 
-use jni::objects::{JClass, JString, JValue};
+use jni::objects::{JClass, JObject, JString, JValue};
+use rustler::{Encoder, Env, Term};
 use jni::JNIEnv;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -18,6 +19,7 @@ lazy_static::lazy_static! {
     static ref BRIDGE_CLASS: Mutex<String> = Mutex::new(
         std::env::var("DALA_BRIDGE_CLASS").unwrap_or_else(|_| "com/example/dala/DalaBridge".to_string())
     );
+    static ref BRIDGE_CLASS_REF: Mutex<Option<jni::objects::GlobalRef>> = Mutex::new(None);
 }
 
 pub fn set_bridge_class(name: &str) {
@@ -25,8 +27,37 @@ pub fn set_bridge_class(name: &str) {
     *g = name.to_string();
 }
 
+/// Cache a global reference to the DalaBridge class while still on a Java
+/// thread (JNI_OnLoad). Native threads attached later cannot resolve app
+/// classes with FindClass because they lack the app class loader.
+pub fn cache_bridge_class(env_raw: *mut std::ffi::c_void, name: &str) {
+    unsafe {
+        let mut env = match JNIEnv::from_raw(env_raw as *mut jni::sys::JNIEnv) {
+            Ok(env) => env,
+            Err(e) => {
+                eprintln!("[Dala] cache_bridge_class: invalid env {:?}", e);
+                return;
+            }
+        };
+        match env.find_class(name) {
+            Ok(cls) => match env.new_global_ref(&cls) {
+                Ok(global) => {
+                    *BRIDGE_CLASS_REF.lock().unwrap() = Some(global);
+                }
+                Err(e) => eprintln!("[Dala] Failed to create global ref for DalaBridge: {:?}", e),
+            },
+            Err(e) => eprintln!("[Dala] cache_bridge_class: find_class {} failed: {:?}", name, e),
+        }
+    }
+}
+
 // Helper: get the DalaBridge class
-unsafe fn get_bridge_class<'a>(env: &mut JNIEnv<'a>) -> Option<JClass<'a>> {
+pub fn get_bridge_class<'a>(env: &mut JNIEnv<'a>) -> Option<JClass<'a>> {
+    if let Some(global) = BRIDGE_CLASS_REF.lock().unwrap().as_ref() {
+        if let Ok(obj) = env.new_local_ref(global.as_obj()) {
+            return Some(JClass::from(obj));
+        }
+    }
     let name = BRIDGE_CLASS.lock().unwrap().clone();
     match env.find_class(&name) {
         Ok(c) => Some(c),
@@ -45,7 +76,7 @@ unsafe fn get_bridge_class<'a>(env: &mut JNIEnv<'a>) -> Option<JClass<'a>> {
 }
 
 // Helper: get JNIEnv from JavaVM (for functions that don't receive it directly)
-unsafe fn get_jni_env() -> Option<JNIEnv<'static>> {
+pub fn get_jni_env() -> Option<JNIEnv<'static>> {
     // G_JVM is defined in dala-beam-android crate (android/jni/rust/src/lib.rs)
     // It's set during JNI_OnLoad
     extern "C" {
@@ -53,12 +84,16 @@ unsafe fn get_jni_env() -> Option<JNIEnv<'static>> {
         static G_JVM: *mut std::ffi::c_void;
     }
 
-    if G_JVM.is_null() {
-        eprintln!("[Dala] G_JVM is null");
-        return None;
-    }
-    let jvm = &*(G_JVM as *mut jni::JavaVM);
-    match jvm.attach_current_thread() {
+    let raw_jvm = unsafe { G_JVM } as *mut jni::sys::JavaVM;
+    let jvm = match unsafe { jni::JavaVM::from_raw(raw_jvm) } {
+        Ok(jvm) => jvm,
+        Err(e) => {
+            eprintln!("[Dala] Invalid JavaVM pointer: {:?}", e);
+            return None;
+        }
+    };
+    let jvm: &'static jni::JavaVM = Box::leak(Box::new(jvm));
+    match jvm.attach_current_thread_permanently() {
         Ok(env) => Some(env),
         Err(e) => {
             eprintln!("[Dala] Failed to attach thread: {:?}", e);
@@ -68,7 +103,7 @@ unsafe fn get_jni_env() -> Option<JNIEnv<'static>> {
 }
 
 // Helper: convert Rust string to Java string
-unsafe fn to_jstring<'a>(env: &mut JNIEnv<'a>, s: &str) -> Option<JString<'a>> {
+fn to_jstring<'a>(env: &mut JNIEnv<'a>, s: &str) -> Option<JString<'a>> {
     match env.new_string(s) {
         Ok(jstr) => Some(jstr),
         Err(e) => {
@@ -138,7 +173,8 @@ pub fn set_root_binary(data: &[u8], transition: &str) -> Result<(), String> {
                 ))
             }
         };
-        if let Err(e) = jni_env.set_byte_array_region(&byte_array, 0, data) {
+        let data_i8: Vec<i8> = data.iter().map(|&b| b as i8).collect();
+        if let Err(e) = jni_env.set_byte_array_region(&byte_array, 0, &data_i8) {
             return Err(format!(
                 "android setRootFromBinary: failed to copy bytes: {:?}",
                 e
@@ -155,9 +191,11 @@ pub fn set_root_binary(data: &[u8], transition: &str) -> Result<(), String> {
             }
         };
 
+        let j_byte_array = JObject::from(byte_array);
+        let j_transition = JObject::from(jtransition);
         let args = [
-            jni::objects::JValue::Object(byte_array.into()),
-            jni::objects::JValue::Object(jtransition.into()),
+            jni::objects::JValue::Object(&j_byte_array),
+            jni::objects::JValue::Object(&j_transition),
         ];
 
         match jni_env.call_static_method(
@@ -192,12 +230,83 @@ pub fn exit_app() {
 // ============================================================================
 
 pub fn safe_area() -> super::common::SafeArea {
-    // Stub - requires JNIEnv from JavaVM
+    unsafe {
+        if let Some(mut env) = get_jni_env() {
+            if let Some(class) = get_bridge_class(&mut env) {
+                if let Ok(val) = env.call_static_method(class, "getSafeArea", "()[F", &[]) {
+                    if let Ok(obj) = val.l() {
+                        if !obj.is_null() {
+                            let jarr: jni::objects::JFloatArray = obj.into();
+                            let mut out = [0.0f32; 4];
+                            if env.get_float_array_region(&jarr, 0, &mut out).is_ok() {
+                                return super::common::SafeArea {
+                                    top: out[0] as f64,
+                                    right: out[1] as f64,
+                                    bottom: out[2] as f64,
+                                    left: out[3] as f64,
+                                };
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     super::common::SafeArea {
         top: 0.0,
         bottom: 0.0,
         left: 0.0,
         right: 0.0,
+    }
+}
+
+pub fn storage_dir(location: &str) -> Result<String, &'static str> {
+    unsafe {
+        let mut env = get_jni_env().ok_or("jni_unavailable")?;
+        let class = get_bridge_class(&mut env).ok_or("bridge_not_found")?;
+        let jloc = to_jstring(&mut env, location).ok_or("string_error")?;
+        let j_obj = JObject::from(jloc);
+        let val = env
+            .call_static_method(
+                class,
+                "storage_dir",
+                "(Ljava/lang/String;)Ljava/lang/String;",
+                &[JValue::Object(&j_obj)],
+            )
+            .map_err(|_| "not_supported")?;
+        let obj = val.l().map_err(|_| "not_supported")?;
+        if obj.is_null() {
+            return Err("not_supported");
+        }
+        let jstr: JString = obj.into();
+        env.get_string(&jstr)
+            .map(|s| s.to_string_lossy().to_string())
+            .map_err(|_| "not_supported")
+    }
+}
+
+pub fn storage_external_files_dir(location: &str) -> Result<String, &'static str> {
+    unsafe {
+        let mut env = get_jni_env().ok_or("jni_unavailable")?;
+        let class = get_bridge_class(&mut env).ok_or("bridge_not_found")?;
+        let jloc = to_jstring(&mut env, location).ok_or("string_error")?;
+        let j_obj = JObject::from(jloc);
+        let val = env
+            .call_static_method(
+                class,
+                "storage_external_files_dir",
+                "(Ljava/lang/String;)Ljava/lang/String;",
+                &[JValue::Object(&j_obj)],
+            )
+            .map_err(|_| "not_supported")?;
+        let obj = val.l().map_err(|_| "not_supported")?;
+        if obj.is_null() {
+            return Err("not_supported");
+        }
+        let jstr: JString = obj.into();
+        env.get_string(&jstr)
+            .map(|s| s.to_string_lossy().to_string())
+            .map_err(|_| "not_supported")
     }
 }
 
@@ -255,29 +364,87 @@ pub fn swipe_xy(_x1: f64, _y1: f64, _x2: f64, _y2: f64) {
 // Haptic
 // ============================================================================
 
-pub fn haptic(_type: &str) {
-    // Stub - requires JNIEnv from JavaVM
+pub fn haptic(haptic_type: &str) {
+    unsafe {
+        if let Some(mut env) = get_jni_env() {
+            if let Some(class) = get_bridge_class(&mut env) {
+                if let Some(jstr) = to_jstring(&mut env, haptic_type) {
+                    let j_obj = JObject::from(jstr);
+                    let _ = env.call_static_method(
+                        class,
+                        "haptic",
+                        "(Ljava/lang/String;)V",
+                        &[JValue::Object(&j_obj)],
+                    );
+                }
+            }
+        }
+    }
 }
 
 // ============================================================================
 // Clipboard
 // ============================================================================
 
-pub fn clipboard_put(_text: &str) {
-    // Stub - requires JNIEnv from JavaVM
+pub fn clipboard_put(text: &str) {
+    unsafe {
+        if let Some(mut env) = get_jni_env() {
+            if let Some(class) = get_bridge_class(&mut env) {
+                if let Some(jstr) = to_jstring(&mut env, text) {
+                    let j_obj = JObject::from(jstr);
+                    let _ = env.call_static_method(
+                        class,
+                        "clipboardPut",
+                        "(Ljava/lang/String;)V",
+                        &[JValue::Object(&j_obj)],
+                    );
+                }
+            }
+        }
+    }
 }
 
-pub fn clipboard_get<'a>(_env: rustler::Env<'a>) -> Option<rustler::Term<'a>> {
-    // Stub - requires JNIEnv from JavaVM
-    None
+pub fn clipboard_get<'a>(env_term: rustler::Env<'a>) -> Option<rustler::Term<'a>> {
+    let value = unsafe {
+        let mut env = get_jni_env()?;
+        let class = get_bridge_class(&mut env)?;
+        let val = env
+            .call_static_method(class, "clipboardGet", "()Ljava/lang/String;", &[])
+            .ok()?;
+        let obj = val.l().ok()?;
+        if obj.is_null() {
+            None
+        } else {
+            let jstr: JString = obj.into();
+            env.get_string(&jstr).ok().map(|s| s.to_string_lossy().to_string())
+        }
+    };
+    Some(match value {
+        Some(text) => (atom(env_term, "ok"), text).encode(env_term),
+        None => atom(env_term, "empty"),
+    })
 }
 
 // ============================================================================
 // Share
 // ============================================================================
 
-pub fn share_text(_text: &str) {
-    // Stub - requires JNIEnv from JavaVM
+pub fn share_text(text: &str) {
+    unsafe {
+        if let Some(mut env) = get_jni_env() {
+            if let Some(class) = get_bridge_class(&mut env) {
+                if let Some(jstr) = to_jstring(&mut env, text) {
+                    let j_obj = JObject::from(jstr);
+                    let _ = env.call_static_method(
+                        class,
+                        "shareText",
+                        "(Ljava/lang/String;)V",
+                        &[JValue::Object(&j_obj)],
+                    );
+                }
+            }
+        }
+    }
 }
 
 // ============================================================================
@@ -321,7 +488,7 @@ pub fn wakelock_enabled_with_env(env: &mut JNIEnv) -> bool {
         let sig = "()Z";
         if let Ok(val) = env.call_static_method(class, method, sig, &[]) {
             if let Ok(b) = val.z() {
-                return b != 0;
+                return b;
             }
         }
     }
@@ -339,7 +506,8 @@ pub fn webview_eval_js(env: &mut JNIEnv, code: &str) {
         let method = "evaluateJavascript";
         let sig = "(Ljava/lang/String;)V";
         if let Ok(code_jstring) = env.new_string(code) {
-            let args = [jni::objects::JValue::Object(code_jstring.into())];
+            let j_code = JObject::from(code_jstring);
+            let args = [jni::objects::JValue::Object(&j_code)];
             let _ = env.call_static_method(class, method, sig, &args);
         }
     }
@@ -350,7 +518,8 @@ pub fn webview_post_message(env: &mut JNIEnv, json: &str) {
         let method = "postMessage";
         let sig = "(Ljava/lang/String;)V";
         if let Ok(json_jstring) = env.new_string(json) {
-            let args = [jni::objects::JValue::Object(json_jstring.into())];
+            let j_json = JObject::from(json_jstring);
+            let args = [jni::objects::JValue::Object(&j_json)];
             let _ = env.call_static_method(class, method, sig, &args);
         }
     }
@@ -362,7 +531,7 @@ pub fn webview_can_go_back(env: &mut JNIEnv) -> bool {
         let sig = "()Z";
         if let Ok(val) = env.call_static_method(class, method, sig, &[]) {
             if let Ok(b) = val.z() {
-                return b != 0;
+                return b;
             }
         }
     }
@@ -447,12 +616,12 @@ pub fn bluetooth_start_scan_with_env(env: &mut JNIEnv, services: &[String], time
                     &array_list,
                     "add",
                     "(Ljava/lang/Object;)Z",
-                    &[JValue::Object(jstr.into())],
+                    &[JValue::Object(&JObject::from(jstr))],
                 );
             }
         }
 
-        let args = [JValue::Object(array_list), JValue::Long(timeout_ms as i64)];
+        let args = [JValue::Object(&array_list), JValue::Long(timeout_ms as i64)];
 
         match env.call_static_method(class, method, sig, &args) {
             Ok(_) => {}
@@ -482,7 +651,8 @@ pub fn bluetooth_connect_with_env(env: &mut JNIEnv, device_id: &str) {
         let method = "bluetoothConnect";
         let sig = "(Ljava/lang/String;)V";
         if let Some(jstr) = to_jstring(env, device_id) {
-            let args = [JValue::Object(jstr.into())];
+            let j_obj = JObject::from(jstr);
+            let args = [JValue::Object(&j_obj)];
             match env.call_static_method(class, method, sig, &args) {
                 Ok(_) => {}
                 Err(e) => eprintln!("[Dala] bluetoothConnect failed: {:?}", e),
@@ -502,7 +672,8 @@ pub fn bluetooth_disconnect_with_env(env: &mut JNIEnv, device_id: &str) {
         let method = "bluetoothDisconnect";
         let sig = "(Ljava/lang/String;)V";
         if let Some(jstr) = to_jstring(env, device_id) {
-            let args = [JValue::Object(jstr.into())];
+            let j_obj = JObject::from(jstr);
+            let args = [JValue::Object(&j_obj)];
             let _ = env.call_static_method(class, method, sig, &args);
         }
     }
@@ -517,7 +688,8 @@ pub fn bluetooth_discover_services_with_env(env: &mut JNIEnv, device_id: &str) {
         let method = "bluetoothDiscoverServices";
         let sig = "(Ljava/lang/String;)V";
         if let Some(jstr) = to_jstring(env, device_id) {
-            let args = [JValue::Object(jstr.into())];
+            let j_obj = JObject::from(jstr);
+            let args = [JValue::Object(&j_obj)];
             let _ = env.call_static_method(class, method, sig, &args);
         }
     }
@@ -541,10 +713,13 @@ pub fn bluetooth_read_characteristic_with_env(
             to_jstring(env, service),
             to_jstring(env, characteristic),
         ) {
+            let j_dev = JObject::from(dev);
+            let j_srv = JObject::from(srv);
+            let j_chr = JObject::from(chr);
             let args = [
-                JValue::Object(dev.into()),
-                JValue::Object(srv.into()),
-                JValue::Object(chr.into()),
+                JValue::Object(&j_dev),
+                JValue::Object(&j_srv),
+                JValue::Object(&j_chr),
             ];
             let _ = env.call_static_method(class, method, sig, &args);
         }
@@ -583,11 +758,15 @@ pub fn bluetooth_write_characteristic_with_env(
                     return;
                 }
             };
+            let j_dev = JObject::from(dev);
+            let j_srv = JObject::from(srv);
+            let j_chr = JObject::from(chr);
+            let j_bytes = JObject::from(byte_array);
             let args = [
-                JValue::Object(dev.into()),
-                JValue::Object(srv.into()),
-                JValue::Object(chr.into()),
-                JValue::Object(byte_array.into()),
+                JValue::Object(&j_dev),
+                JValue::Object(&j_srv),
+                JValue::Object(&j_chr),
+                JValue::Object(&j_bytes),
             ];
             let _ = env.call_static_method(class, method, sig, &args);
         }
@@ -612,10 +791,13 @@ pub fn bluetooth_subscribe_with_env(
             to_jstring(env, service),
             to_jstring(env, characteristic),
         ) {
+            let j_dev = JObject::from(dev);
+            let j_srv = JObject::from(srv);
+            let j_chr = JObject::from(chr);
             let args = [
-                JValue::Object(dev.into()),
-                JValue::Object(srv.into()),
-                JValue::Object(chr.into()),
+                JValue::Object(&j_dev),
+                JValue::Object(&j_srv),
+                JValue::Object(&j_chr),
             ];
             let _ = env.call_static_method(class, method, sig, &args);
         }
@@ -640,10 +822,13 @@ pub fn bluetooth_unsubscribe_with_env(
             to_jstring(env, service),
             to_jstring(env, characteristic),
         ) {
+            let j_dev = JObject::from(dev);
+            let j_srv = JObject::from(srv);
+            let j_chr = JObject::from(chr);
             let args = [
-                JValue::Object(dev.into()),
-                JValue::Object(srv.into()),
-                JValue::Object(chr.into()),
+                JValue::Object(&j_dev),
+                JValue::Object(&j_srv),
+                JValue::Object(&j_chr),
             ];
             let _ = env.call_static_method(class, method, sig, &args);
         }
@@ -676,64 +861,23 @@ pub fn wifi_current_network<'a>(env: Env<'a>) -> Term<'a> {
                                 let ip = json["ip"].as_str().unwrap_or("");
                                 let rssi = json["rssi"].as_i64().unwrap_or(0) as i32;
 
-                                // Create an Erlang map
-                                let mut map = rustler::types::map::map_new(env);
-
-                                let connected_atom = if connected {
-                                    atom(env, "true")
-                                } else {
-                                    atom(env, "false")
-                                };
-                                map = rustler::types::map::map_put(
-                                    env,
-                                    map,
+                                // Build Erlang map term
+                                let keys: Vec<Term<'a>> = vec![
                                     atom(env, "connected"),
-                                    connected_atom,
-                                )
-                                .unwrap();
-                                map = rustler::types::map::map_put(
-                                    env,
-                                    map,
                                     atom(env, "ssid"),
-                                    rustler::types::binary::Binary::from_slice(
-                                        env,
-                                        ssid.as_bytes(),
-                                    )
-                                    .unwrap()
-                                    .to_term(env),
-                                )
-                                .unwrap();
-                                map = rustler::types::map::map_put(
-                                    env,
-                                    map,
                                     atom(env, "bssid"),
-                                    rustler::types::binary::Binary::from_slice(
-                                        env,
-                                        bssid.as_bytes(),
-                                    )
-                                    .unwrap()
-                                    .to_term(env),
-                                )
-                                .unwrap();
-                                map = rustler::types::map::map_put(
-                                    env,
-                                    map,
                                     atom(env, "ip"),
-                                    rustler::types::binary::Binary::from_slice(env, ip.as_bytes())
-                                        .unwrap()
-                                        .to_term(env),
-                                )
-                                .unwrap();
-                                map = rustler::types::map::map_put(
-                                    env,
-                                    map,
                                     atom(env, "rssi"),
-                                    rustler::types::Binary::from_slice(env, &rssi.to_be_bytes())
-                                        .unwrap()
-                                        .to_term(env),
-                                )
-                                .unwrap();
-
+                                ];
+                                let values: Vec<Term<'a>> = vec![
+                                    connected.encode(env),
+                                    ssid.encode(env),
+                                    bssid.encode(env),
+                                    ip.encode(env),
+                                    (rssi as i64).encode(env),
+                                ];
+                                let map = Term::map_from_term_arrays(env, &keys, &values)
+                                    .unwrap_or_else(|_| Term::map_new(env));
                                 return map;
                             }
                         }
@@ -806,10 +950,22 @@ pub fn wifi_disable() {
 // Linking
 // ============================================================================
 
-pub fn linking_open_url(_url: &str) {
-    // TODO: Call DalaBridge.openUrl(String) via JNI
-    // Requires ACTION_VIEW intent on Android
-    eprintln!("[Dala] linking_open_url stub: {}", _url);
+pub fn linking_open_url(url: &str) {
+    unsafe {
+        if let Some(mut env) = get_jni_env() {
+            if let Some(class) = get_bridge_class(&mut env) {
+                if let Some(jstr) = to_jstring(&mut env, url) {
+                    let j_obj = JObject::from(jstr);
+                    let _ = env.call_static_method(
+                        class,
+                        "openUrl",
+                        "(Ljava/lang/String;)V",
+                        &[JValue::Object(&j_obj)],
+                    );
+                }
+            }
+        }
+    }
 }
 
 pub fn linking_can_open<'a>(env: rustler::Env<'a>) -> rustler::Term<'a> {
@@ -839,7 +995,7 @@ pub fn motion_available() -> bool {
                 if let Ok(val) = jni_env.call_static_method(class, "isMotionAvailable", "()Z", &[])
                 {
                     if let Ok(b) = val.z() {
-                        return b != 0;
+                        return b;
                     }
                 }
             }
@@ -866,11 +1022,11 @@ pub fn motion_start(sensors: &[String], interval_ms: u64) {
                             &array_list,
                             "add",
                             "(Ljava/lang/Object;)Z",
-                            &[JValue::Object(jstr.into())],
+                            &[JValue::Object(&JObject::from(jstr))],
                         );
                     }
                 }
-                let args = [JValue::Object(array_list), JValue::Int(interval_ms as i32)];
+                let args = [JValue::Object(&array_list), JValue::Int(interval_ms as i32)];
                 let _ = jni_env.call_static_method(
                     class,
                     "startMotionSensors",
@@ -902,7 +1058,7 @@ pub fn nfc_available() -> bool {
             if let Some(class) = get_bridge_class(&mut jni_env) {
                 if let Ok(val) = jni_env.call_static_method(class, "isNFCAvailable", "()Z", &[]) {
                     if let Ok(b) = val.z() {
-                        return b != 0;
+                        return b;
                     }
                 }
             }
@@ -1191,12 +1347,7 @@ pub fn device_locale<'a>(env: Env<'a>) -> Term<'a> {
                     if let Ok(jstring) = val.l() {
                         if let Ok(s) = jni_env.get_string(&JString::from(jstring)) {
                             let rust_str: String = s.into();
-                            return rustler::types::binary::Binary::from_slice(
-                                env,
-                                rust_str.as_bytes(),
-                            )
-                            .unwrap()
-                            .to_term(env);
+                            return rust_str.encode(env);
                         }
                     }
                 }
@@ -1216,12 +1367,7 @@ pub fn device_language<'a>(env: Env<'a>) -> Term<'a> {
                     if let Ok(jstring) = val.l() {
                         if let Ok(s) = jni_env.get_string(&JString::from(jstring)) {
                             let rust_str: String = s.into();
-                            return rustler::types::binary::Binary::from_slice(
-                                env,
-                                rust_str.as_bytes(),
-                            )
-                            .unwrap()
-                            .to_term(env);
+                            return rust_str.encode(env);
                         }
                     }
                 }
@@ -1241,12 +1387,7 @@ pub fn device_region<'a>(env: Env<'a>) -> Term<'a> {
                     if let Ok(jstring) = val.l() {
                         if let Ok(s) = jni_env.get_string(&JString::from(jstring)) {
                             let rust_str: String = s.into();
-                            return rustler::types::binary::Binary::from_slice(
-                                env,
-                                rust_str.as_bytes(),
-                            )
-                            .unwrap()
-                            .to_term(env);
+                            return rust_str.encode(env);
                         }
                     }
                 }

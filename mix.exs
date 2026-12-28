@@ -4,7 +4,7 @@ defmodule Dala.MixProject do
   def project do
     [
       app: :dala,
-      version: "0.12.0",
+      version: "0.12.1",
       elixir: "~> 1.18",
       erlang: ">= 27.0",
       start_permanent: Mix.env() == :prod,
@@ -209,7 +209,19 @@ defmodule Dala.MixProject do
         guides
         mix.exs mix.lock
         README.md LICENSE
-      )
+      ),
+      exclude_patterns: [
+        "lib/dala_preview",
+        "lib/dala_preview/**",
+        "dev_tools",
+        "dev_tools/**",
+        "android/jni/rust/target",
+        "android/jni/rust/target/**",
+        "ios/rust/target",
+        "ios/rust/target/**",
+        "priv/native",
+        "priv/native/**"
+      ]
     ]
   end
 

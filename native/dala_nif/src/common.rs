@@ -4,6 +4,10 @@
 
 #[cfg(target_os = "android")]
 use jni::JNIEnv;
+#[cfg(target_os = "ios")]
+use crate::ios;
+#[cfg(target_os = "android")]
+use crate::android;
 use rustler::{Encoder, Env, Term};
 use std::sync::Mutex;
 
@@ -29,32 +33,51 @@ lazy_static::lazy_static! {
     static ref TRANSITION: Mutex<String> = Mutex::new("none".to_string());
 }
 
-// Tap handle registry
-const MAX_TAP_HANDLES: usize = 256;
+// Tap handle registry. Each registered event target keeps the destination pid
+// and the original Elixir tag term in a dedicated OwnedEnv so native callbacks
+// running off the BEAM scheduler threads can deliver messages back to Elixir.
+use rustler::env::{OwnedEnv, SavedTerm};
+use rustler::types::LocalPid;
 
-#[derive(Clone, Copy, Default)]
-struct TapHandle {
-    active: bool,
+pub struct TapHandle {
+    pub active: bool,
+    pub pid: Option<LocalPid>,
+    pub env: Option<OwnedEnv>,
+    pub tag: Option<SavedTerm>,
+}
+
+impl Default for TapHandle {
+    fn default() -> Self {
+        Self {
+            active: false,
+            pid: None,
+            env: None,
+            tag: None,
+        }
+    }
 }
 
 lazy_static::lazy_static! {
-    static ref TAP_HANDLES: Mutex<[TapHandle; MAX_TAP_HANDLES]> =
-        Mutex::new([TapHandle::default(); MAX_TAP_HANDLES]);
-    static ref TAP_HANDLE_NEXT: Mutex<usize> = Mutex::new(0);
+    static ref TAP_HANDLES: Mutex<Vec<Option<TapHandle>>> = Mutex::new(Vec::new());
 }
 
 // Component handle registry
-const MAX_COMPONENT_HANDLES: usize = 64;
+pub struct ComponentHandle {
+    pub active: bool,
+    pub pid: Option<LocalPid>,
+}
 
-#[derive(Clone, Copy, Default)]
-struct ComponentHandle {
-    active: bool,
+impl Default for ComponentHandle {
+    fn default() -> Self {
+        Self {
+            active: false,
+            pid: None,
+        }
+    }
 }
 
 lazy_static::lazy_static! {
-    static ref COMPONENT_HANDLES: Mutex<[ComponentHandle; MAX_COMPONENT_HANDLES]> =
-        Mutex::new([ComponentHandle::default(); MAX_COMPONENT_HANDLES]);
-    static ref COMPONENT_HANDLE_NEXT: Mutex<usize> = Mutex::new(0);
+    static ref COMPONENT_HANDLES: Mutex<Vec<ComponentHandle>> = Mutex::new(Vec::new());
 }
 
 // ============================================================================
@@ -119,52 +142,83 @@ pub fn platform_apply_patches(data: &[u8]) -> Result<(), String> {
 // ============================================================================
 
 pub fn register_tap_internal() -> i32 {
-    let mut next = TAP_HANDLE_NEXT.lock().unwrap();
     let mut handles = TAP_HANDLES.lock().unwrap();
+    let handle = handles.len() as i32;
+    handles.push(Some(TapHandle::default()));
+    handle
+}
 
-    if *next >= MAX_TAP_HANDLES {
-        return -1;
-    }
-
-    handles[*next].active = true;
-    let handle = *next as i32;
-    *next += 1;
+pub fn register_tap_target(pid: LocalPid, env: OwnedEnv, tag: SavedTerm) -> i32 {
+    let mut handles = TAP_HANDLES.lock().unwrap();
+    let handle = handles.len() as i32;
+    handles.push(Some(TapHandle {
+        active: true,
+        pid: Some(pid),
+        env: Some(env),
+        tag: Some(tag),
+    }));
     handle
 }
 
 pub fn clear_taps_internal() {
-    let mut next = TAP_HANDLE_NEXT.lock().unwrap();
     let mut handles = TAP_HANDLES.lock().unwrap();
+    handles.clear();
+}
 
-    for i in 0..*next {
-        handles[i].active = false;
+pub fn dispatch_tap_handle<F>(handle: i32, build: F)
+where
+    F: for<'a> FnOnce(Env<'a>, Term<'a>) -> Term<'a>,
+{
+    if handle < 0 {
+        return;
     }
-    *next = 0;
+    let handles = TAP_HANDLES.lock().unwrap();
+    let Some(Some(entry)) = handles.get(handle as usize) else {
+        return;
+    };
+    let (Some(pid), Some(env), Some(saved)) = (&entry.pid, &entry.env, &entry.tag) else {
+        return;
+    };
+    env.run(|e| {
+        let tag = saved.load(e);
+        let msg = build(e, tag);
+        let _ = e.send(pid, msg);
+    });
 }
 
 // ============================================================================
 // Public functions — component registry
 // ============================================================================
 
-pub fn register_component_internal() -> i32 {
-    let mut next = COMPONENT_HANDLE_NEXT.lock().unwrap();
+pub fn register_component_internal(pid: Option<LocalPid>) -> i32 {
     let mut handles = COMPONENT_HANDLES.lock().unwrap();
-
-    if *next >= MAX_COMPONENT_HANDLES {
-        return -1;
-    }
-
-    handles[*next].active = true;
-    let handle = *next as i32;
-    *next += 1;
+    let handle = handles.len() as i32;
+    handles.push(ComponentHandle {
+        active: true,
+        pid,
+    });
     handle
 }
 
 pub fn deregister_component_internal(handle: i32) {
     let mut handles = COMPONENT_HANDLES.lock().unwrap();
-    if handle >= 0 && (handle as usize) < MAX_COMPONENT_HANDLES {
-        handles[handle as usize].active = false;
+    if handle >= 0 {
+        if let Some(entry) = handles.get_mut(handle as usize) {
+            entry.active = false;
+            entry.pid = None;
+        }
     }
+}
+
+pub fn component_pid(handle: i32) -> Option<LocalPid> {
+    if handle < 0 {
+        return None;
+    }
+    let handles = COMPONENT_HANDLES.lock().unwrap();
+    handles
+        .get(handle as usize)
+        .filter(|h| h.active)
+        .and_then(|h| h.pid)
 }
 
 // ============================================================================
@@ -251,12 +305,15 @@ pub fn platform_clipboard_put(text: &str) {
     println!("[Dala] clipboard_put({}) called (stub)", text);
 }
 
-pub fn platform_clipboard_get<'a>(_env: Env<'a>) -> Option<Term<'a>> {
+pub fn platform_clipboard_get<'a>(env: Env<'a>) -> Option<Term<'a>> {
     #[cfg(target_os = "ios")]
-    return ios::clipboard_get();
+    return Some(match ios::clipboard_get() {
+        Some(text) => (atom(env, "ok"), text).encode(env),
+        None => atom(env, "empty"),
+    });
 
     #[cfg(target_os = "android")]
-    return super::android::clipboard_get(_env);
+    return super::android::clipboard_get(env);
 
     None
 }
@@ -526,8 +583,26 @@ pub fn platform_take_launch_notification<'a>(_env: Env<'a>) -> Option<Term<'a>> 
 // Platform dispatch — storage
 // ============================================================================
 
-pub fn platform_storage_dir<'a>(env: Env<'a>, _location: &str) -> Option<Term<'a>> {
-    Some((atom(env, "error"), atom(env, "not_supported")).encode(env))
+pub fn platform_storage_dir<'a>(env: Env<'a>, location: &str) -> Option<Term<'a>> {
+    #[cfg(target_os = "ios")]
+    {
+        return match ios::storage_dir(location) {
+            Ok(path) => Some(path.encode(env)),
+            Err(reason) => Some((atom(env, "error"), atom(env, reason)).encode(env)),
+        };
+    }
+    #[cfg(target_os = "android")]
+    {
+        return match crate::android::storage_dir(location) {
+            Ok(path) => Some(path.encode(env)),
+            Err(reason) => Some((atom(env, "error"), atom(env, reason)).encode(env)),
+        };
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    {
+        let _ = (env, location);
+        Some((atom(env, "error"), atom(env, "not_supported")).encode(env))
+    }
 }
 
 pub fn platform_storage_save_to_photo_library(_path: &str) -> Result<(), &'static str> {
@@ -538,7 +613,15 @@ pub fn platform_storage_save_to_media_store(_path: &str, _type: &str) -> Result<
     Err("not_supported")
 }
 
-pub fn platform_storage_external_files_dir<'a>(env: Env<'a>, _type: &str) -> Option<Term<'a>> {
+pub fn platform_storage_external_files_dir<'a>(env: Env<'a>, location: &str) -> Option<Term<'a>> {
+    #[cfg(target_os = "android")]
+    {
+        return match crate::android::storage_external_files_dir(location) {
+            Ok(path) => Some(path.encode(env)),
+            Err(reason) => Some((atom(env, "error"), atom(env, reason)).encode(env)),
+        };
+    }
+    let _ = location;
     Some((atom(env, "error"), atom(env, "not_supported")).encode(env))
 }
 
@@ -584,7 +667,7 @@ pub fn platform_webview_go_back() {
 
 pub fn platform_ui_tree<'a>(_env: Env<'a>) -> Option<Term<'a>> {
     #[cfg(target_os = "ios")]
-    return ios::ui_tree();
+    return ios::ui_tree().map(|s| s.encode(_env));
 
     #[cfg(target_os = "android")]
     return super::android::ui_tree(_env);
@@ -594,7 +677,7 @@ pub fn platform_ui_tree<'a>(_env: Env<'a>) -> Option<Term<'a>> {
 
 pub fn platform_ui_debug<'a>(_env: Env<'a>) -> Option<Term<'a>> {
     #[cfg(target_os = "ios")]
-    return ios::ui_debug();
+    return ios::ui_debug().map(|s| s.encode(_env));
 
     #[cfg(target_os = "android")]
     return super::android::ui_debug(_env);
@@ -741,7 +824,7 @@ pub fn platform_bluetooth_state_with_env(env: &mut jni::JNIEnv) -> String {
     android::bluetooth_state_with_env(env)
 }
 
-pub fn platform_bluetooth_start_scan(_services: &[String], _timeout_ms: u64) {
+pub fn platform_bluetooth_start_scan(services: &[String], timeout_ms: u64) {
     #[cfg(target_os = "ios")]
     ios::bluetooth_start_scan(services, timeout_ms);
 
@@ -1016,7 +1099,7 @@ mod tests {
 
     #[test]
     fn test_component_registry() {
-        let h1 = register_component_internal();
+        let h1 = register_component_internal(None);
         assert!(h1 >= 0);
 
         deregister_component_internal(h1);

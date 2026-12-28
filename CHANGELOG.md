@@ -7,6 +7,21 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-28
+
+### Fixed
+
+- Removed stale `lib/dala_preview/**` prototype modules that referenced
+  `Phoenix.LiveView` (a dev/test-only dependency) from the Hex package. This
+  fixes `mix dala.install` failing to compile `dala` in fresh projects with
+  `module Phoenix.LiveView is not loaded and could not be found`.
+- Added package `exclude_patterns` and a release packaging regression test so
+  dev-only modules and dev/test-only dependency references cannot leak into
+  shipped `lib/` sources.
+
+  Existing projects locked to `dala` 0.12.0 can upgrade with
+  `mix deps.update dala`.
+
 ## [0.12.0] - 2026-12-27
 
 ### Breaking

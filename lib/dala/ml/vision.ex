@@ -136,7 +136,7 @@ defmodule Dala.ML.Vision do
   @spec decode(term(), keyword()) :: {:ok, Nx.Tensor.t()} | {:error, term()}
   def decode(source, opts \\ [])
 
-  def decode(%Nx.Tensor{} = tensor, _opts) do
+  def decode(%{__struct__: Nx.Tensor} = tensor, _opts) do
     {:ok, ensure_rgb!(tensor)}
   rescue
     e in ArgumentError -> {:error, Exception.message(e)}
@@ -163,7 +163,7 @@ defmodule Dala.ML.Vision do
   `:first`.
   """
   @spec preprocess(Nx.Tensor.t(), keyword()) :: Nx.Tensor.t()
-  def preprocess(%Nx.Tensor{} = tensor, opts \\ []) do
+  def preprocess(%{__struct__: Nx.Tensor} = tensor, opts \\ []) do
     case Nx.shape(tensor) do
       {_n, _h, _w, _c} ->
         preprocess_batch(tensor, opts)
@@ -190,7 +190,7 @@ defmodule Dala.ML.Vision do
   - `:contrast` — `{min, max}` contrast multiplier range (default: `{1.0, 1.0}`)
   """
   @spec augment(Nx.Tensor.t(), keyword()) :: Nx.Tensor.t()
-  def augment(%Nx.Tensor{} = image, opts \\ []) do
+  def augment(%{__struct__: Nx.Tensor} = image, opts \\ []) do
     case Nx.shape(image) do
       {_h, _w, _c} ->
         seed = Keyword.get(opts, :seed, 0)
@@ -461,10 +461,10 @@ defmodule Dala.ML.Vision do
   defp decode_with_callback(decoder, source) do
     try do
       case decoder.(source) do
-        {:ok, %Nx.Tensor{} = tensor} ->
+        {:ok, %{__struct__: Nx.Tensor} = tensor} ->
           {:ok, ensure_rgb!(tensor)}
 
-        %Nx.Tensor{} = tensor ->
+        %{__struct__: Nx.Tensor} = tensor ->
           {:ok, ensure_rgb!(tensor)}
 
         {:error, reason} ->
@@ -629,7 +629,7 @@ defmodule Dala.ML.Vision do
     end
   end
 
-  defp ensure_rgb!(%Nx.Tensor{} = tensor) do
+  defp ensure_rgb!(%{__struct__: Nx.Tensor} = tensor) do
     case Nx.shape(tensor) do
       {_h, _w} ->
         Nx.stack([tensor, tensor, tensor], axis: -1)

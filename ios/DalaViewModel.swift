@@ -4,7 +4,7 @@
 import Combine
 import SwiftUI
 
-@objc public class DalaViewModel: NSObject, ObservableObject {
+@objc(DalaViewModel) public class DalaViewModel: NSObject, ObservableObject {
     @objc public static let shared = DalaViewModel()
 
     @Published public var root: DalaNode? = nil
@@ -152,7 +152,7 @@ public class DalaHostingController: UIHostingController<DalaRootView> {
 
 // Factory: lets ObjC (AppDelegate.m) create the SwiftUI hosting controller
 // without knowing about the generic UIHostingController<DalaRootView> type.
-@objc public class DalaUIFactory: NSObject {
+@objc(DalaUIFactory) public class DalaUIFactory: NSObject {
     @objc public static func makeRootViewController() -> UIViewController {
         return DalaHostingController(rootView: DalaRootView())
     }

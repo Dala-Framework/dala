@@ -130,6 +130,14 @@ defmodule Dala.Media.Gpu.Processor do
   @spec start_pipeline(non_neg_integer(), non_neg_integer()) ::
           {:ok, context()} | {:error, term()}
   def start_pipeline(width, height) do
+    if not Code.ensure_loaded?(ExCubecl) do
+      {:error, :ex_cubecl_unavailable}
+    else
+      do_start_pipeline(width, height)
+    end
+  end
+
+  defp do_start_pipeline(width, height) do
     num_pixels = width * height * 4
 
     with {:ok, input_buf} <- build_buffer_zeros(num_pixels, :u8),
@@ -159,7 +167,7 @@ defmodule Dala.Media.Gpu.Processor do
       }) do
     Compute.free_many([input, output, temp])
 
-    if pipeline do
+    if pipeline && Code.ensure_loaded?(ExCubecl) do
       ExCubecl.pipeline_free(pipeline)
     end
 
@@ -294,7 +302,7 @@ defmodule Dala.Media.Gpu.Processor do
   @doc """
   Read a video frame from a media source.
 
-  Returns `{:ok, %ExCubecl.VideoFrame{}}` or `{:error, :eof}` when done.
+  Returns `{:ok, %{__struct__: ExCubecl.VideoFrame}}` or `{:error, :eof}` when done.
   """
   @spec read_video_frame(source()) :: {:ok, ExCubecl.VideoFrame.t()} | {:error, term()}
   def read_video_frame(source) do
@@ -304,7 +312,7 @@ defmodule Dala.Media.Gpu.Processor do
   @doc """
   Read audio samples from a media source.
 
-  Returns `{:ok, %ExCubecl.AudioSamples{}}` or `{:error, :eof}` when done.
+  Returns `{:ok, %{__struct__: ExCubecl.AudioSamples}}` or `{:error, :eof}` when done.
   """
   @spec read_audio_samples(source()) :: {:ok, ExCubecl.AudioSamples.t()} | {:error, term()}
   def read_audio_samples(source) do
@@ -326,11 +334,11 @@ defmodule Dala.Media.Gpu.Processor do
 
   ## Parameters
 
-  - `frame` — `%ExCubecl.VideoFrame{}` struct
+  - `frame` — `%{__struct__: ExCubecl.VideoFrame}` struct
   - `filter` — filter atom (e.g. `:blur`, `:sharpen`, `:denoise`, `:beauty`)
   - `params` — map of filter-specific parameters
 
-  Returns `{:ok, %ExCubecl.VideoFrame{}}`.
+  Returns `{:ok, %{__struct__: ExCubecl.VideoFrame}}`.
   """
   @spec apply_filter(ExCubecl.VideoFrame.t(), atom(), map()) ::
           {:ok, ExCubecl.VideoFrame.t()} | {:error, term()}
@@ -344,7 +352,7 @@ defmodule Dala.Media.Gpu.Processor do
 
   `filters` is a list of `{filter_name, params}` tuples, applied in order.
 
-  Returns `{:ok, %ExCubecl.VideoFrame{}}`.
+  Returns `{:ok, %{__struct__: ExCubecl.VideoFrame}}`.
   """
   @spec filter_chain(ExCubecl.VideoFrame.t(), [filter_spec()], map()) ::
           {:ok, ExCubecl.VideoFrame.t()} | {:error, term()}
@@ -381,7 +389,7 @@ defmodule Dala.Media.Gpu.Processor do
   @doc """
   Write a video frame to an encoder.
 
-  `frame` is an `%ExCubecl.VideoFrame{}` struct.
+  `frame` is an `%{__struct__: ExCubecl.VideoFrame}` struct.
   `encoder` is a reference returned by `start_encoder/2`.
 
   Returns `:ok` or `{:error, term()}`.
@@ -394,7 +402,7 @@ defmodule Dala.Media.Gpu.Processor do
   @doc """
   Write audio samples to an encoder.
 
-  `samples` is an `%ExCubecl.AudioSamples{}` struct.
+  `samples` is an `%{__struct__: ExCubecl.AudioSamples}` struct.
   `encoder` is a reference returned by `start_encoder/2`.
 
   Returns `:ok` or `{:error, term()}`.
@@ -445,14 +453,14 @@ defmodule Dala.Media.Gpu.Processor do
 
   ## Parameters
 
-  - `base` — base `%ExCubecl.VideoFrame{}`
-  - `overlay` — overlay `%ExCubecl.VideoFrame{}`
+  - `base` — base `%{__struct__: ExCubecl.VideoFrame}`
+  - `overlay` — overlay `%{__struct__: ExCubecl.VideoFrame}`
   - `opts` — options map:
     - `:x` — horizontal position (default: 0)
     - `:y` — vertical position (default: 0)
     - `:alpha` — blend alpha 0.0..1.0 (default: 1.0)
 
-  Returns `{:ok, %ExCubecl.VideoFrame{}}`.
+  Returns `{:ok, %{__struct__: ExCubecl.VideoFrame}}`.
   """
   @spec overlay(ExCubecl.VideoFrame.t(), ExCubecl.VideoFrame.t(), map()) ::
           {:ok, ExCubecl.VideoFrame.t()} | {:error, term()}
@@ -465,13 +473,13 @@ defmodule Dala.Media.Gpu.Processor do
 
   ## Parameters
 
-  - `frame` — `%ExCubecl.VideoFrame{}`
+  - `frame` — `%{__struct__: ExCubecl.VideoFrame}`
   - `opts` — options map:
     - `:width` — target width
     - `:height` — target height
     - `:interpolation` — `:nearest` | `:bilinear` | `:bicubic` (default: `:bilinear`)
 
-  Returns `{:ok, %ExCubecl.VideoFrame{}}`.
+  Returns `{:ok, %{__struct__: ExCubecl.VideoFrame}}`.
   """
   @spec scale(ExCubecl.VideoFrame.t(), map()) ::
           {:ok, ExCubecl.VideoFrame.t()} | {:error, term()}
@@ -484,14 +492,14 @@ defmodule Dala.Media.Gpu.Processor do
 
   ## Parameters
 
-  - `frame` — `%ExCubecl.VideoFrame{}`
+  - `frame` — `%{__struct__: ExCubecl.VideoFrame}`
   - `opts` — options map:
     - `:x` — left edge
     - `:y` — top edge
     - `:width` — crop width
     - `:height` — crop height
 
-  Returns `{:ok, %ExCubecl.VideoFrame{}}`.
+  Returns `{:ok, %{__struct__: ExCubecl.VideoFrame}}`.
   """
   @spec crop(ExCubecl.VideoFrame.t(), map()) ::
           {:ok, ExCubecl.VideoFrame.t()} | {:error, term()}
@@ -504,11 +512,11 @@ defmodule Dala.Media.Gpu.Processor do
 
   ## Parameters
 
-  - `frame` — `%ExCubecl.VideoFrame{}`
+  - `frame` — `%{__struct__: ExCubecl.VideoFrame}`
   - `format` — target format atom (e.g. `:rgba`, `:bgra`, `:yuv420p`, `:nv12`)
   - `opts` — additional options map
 
-  Returns `{:ok, %ExCubecl.VideoFrame{}}`.
+  Returns `{:ok, %{__struct__: ExCubecl.VideoFrame}}`.
   """
   @spec convert(ExCubecl.VideoFrame.t(), atom(), map()) ::
           {:ok, ExCubecl.VideoFrame.t()} | {:error, term()}
@@ -519,7 +527,7 @@ defmodule Dala.Media.Gpu.Processor do
   @doc """
   Mix two video frames with equal weight via ExCubecl.Video.
 
-  Returns `{:ok, %ExCubecl.VideoFrame{}}`.
+  Returns `{:ok, %{__struct__: ExCubecl.VideoFrame}}`.
   """
   @spec mix(ExCubecl.VideoFrame.t(), ExCubecl.VideoFrame.t(), map()) ::
           {:ok, ExCubecl.VideoFrame.t()} | {:error, term()}
@@ -532,7 +540,7 @@ defmodule Dala.Media.Gpu.Processor do
   @doc """
   Mix two audio sample buffers via ExCubecl.Audio.
 
-  Returns `{:ok, %ExCubecl.AudioSamples{}}`.
+  Returns `{:ok, %{__struct__: ExCubecl.AudioSamples}}`.
   """
   @spec mix_audio(ExCubecl.AudioSamples.t(), ExCubecl.AudioSamples.t(), map()) ::
           {:ok, ExCubecl.AudioSamples.t()} | {:error, term()}
@@ -543,7 +551,7 @@ defmodule Dala.Media.Gpu.Processor do
   @doc """
   Overlay audio samples onto a base via ExCubecl.Audio.
 
-  Returns `{:ok, %ExCubecl.AudioSamples{}}`.
+  Returns `{:ok, %{__struct__: ExCubecl.AudioSamples}}`.
   """
   @spec overlay_audio(ExCubecl.AudioSamples.t(), ExCubecl.AudioSamples.t(), map()) ::
           {:ok, ExCubecl.AudioSamples.t()} | {:error, term()}
@@ -554,7 +562,7 @@ defmodule Dala.Media.Gpu.Processor do
   @doc """
   Resample audio to a different sample rate via ExCubecl.Audio.
 
-  Returns `{:ok, %ExCubecl.AudioSamples{}}`.
+  Returns `{:ok, %{__struct__: ExCubecl.AudioSamples}}`.
   """
   @spec resample_audio(ExCubecl.AudioSamples.t(), non_neg_integer(), map()) ::
           {:ok, ExCubecl.AudioSamples.t()} | {:error, term()}
@@ -565,7 +573,7 @@ defmodule Dala.Media.Gpu.Processor do
   @doc """
   Convert audio channel layout via ExCubecl.Audio.
 
-  Returns `{:ok, %ExCubecl.AudioSamples{}}`.
+  Returns `{:ok, %{__struct__: ExCubecl.AudioSamples}}`.
   """
   @spec convert_audio_channels(ExCubecl.AudioSamples.t(), atom(), map()) ::
           {:ok, ExCubecl.AudioSamples.t()} | {:error, term()}

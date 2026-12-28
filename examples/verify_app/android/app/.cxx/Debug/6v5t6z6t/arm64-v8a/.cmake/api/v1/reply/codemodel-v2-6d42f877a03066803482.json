@@ -1,0 +1,69 @@
+{
+	"configurations" : 
+	[
+		{
+			"directories" : 
+			[
+				{
+					"build" : ".",
+					"jsonFile" : "directory-.-Debug-f5ebdc15457944623624.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.6.0"
+					},
+					"projectIndex" : 0,
+					"source" : ".",
+					"targetIndexes" : 
+					[
+						0,
+						1
+					]
+				}
+			],
+			"name" : "Debug",
+			"projects" : 
+			[
+				{
+					"directoryIndexes" : 
+					[
+						0
+					],
+					"name" : "verifyapp",
+					"targetIndexes" : 
+					[
+						0,
+						1
+					]
+				}
+			],
+			"targets" : 
+			[
+				{
+					"directoryIndex" : 0,
+					"id" : "sqlite3_nif::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-sqlite3_nif-Debug-e68e6c0cb60ae41616cb.json",
+					"name" : "sqlite3_nif",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "verifyapp::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-verifyapp-Debug-bdd53b785a4b0db92c39.json",
+					"name" : "verifyapp",
+					"projectIndex" : 0
+				}
+			]
+		}
+	],
+	"kind" : "codemodel",
+	"paths" : 
+	{
+		"build" : "/Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/.cxx/Debug/6v5t6z6t/arm64-v8a",
+		"source" : "/Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/src/main/jni"
+	},
+	"version" : 
+	{
+		"major" : 2,
+		"minor" : 3
+	}
+}

@@ -157,7 +157,11 @@ defmodule Dala.Gpu.Compute do
 
   @doc "Return the EXCubeCL version string."
   @spec version() :: String.t()
-  def version, do: ExCubecl.version()
+  def version do
+    if Code.ensure_loaded?(ExCubecl), do: ExCubecl.version(), else: "unavailable"
+  rescue
+    _ -> "unavailable"
+  end
 
   @doc "Return true if a real GPU is available (not CPU fallback)."
   @spec gpu?() :: boolean()
@@ -179,15 +183,25 @@ defmodule Dala.Gpu.Compute do
   @doc "Return the list of available kernel names."
   @spec kernels() :: [String.t()]
   def kernels do
-    case ExCubecl.kernels() do
-      {:ok, names} -> names
-      {:error, _} -> []
+    if Code.ensure_loaded?(ExCubecl) do
+      case ExCubecl.kernels() do
+        {:ok, names} -> names
+        {:error, _} -> []
+      end
+    else
+      []
     end
+  rescue
+    _ -> []
   end
 
   @doc "Return the list of supported dtype atoms."
   @spec supported_dtypes() :: [atom()]
-  def supported_dtypes, do: ExCubecl.supported_dtypes()
+  def supported_dtypes do
+    if Code.ensure_loaded?(ExCubecl), do: ExCubecl.supported_dtypes(), else: []
+  rescue
+    _ -> []
+  end
 
   @doc "Check if the EXCubeCL NIF is loaded and available."
   @spec available?() :: boolean()

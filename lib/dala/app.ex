@@ -5,6 +5,10 @@ defmodule Dala.App do
   This module delegates to `Dala.App.App` for application functionality.
   """
 
+  @callback navigation(platform :: atom()) :: map()
+  @callback on_start() :: term()
+  @optional_callbacks [on_start: 0]
+
   @doc """
   Defines an application module.
   """
@@ -31,4 +35,10 @@ defmodule Dala.App do
   """
   @spec drawer([map()]) :: map()
   defdelegate drawer(branches), to: Dala.App.App
+
+  @doc """
+  Validate and register screen modules for use in navigation.
+  """
+  @spec screens([module()]) :: :ok
+  defdelegate screens(screen_modules), to: Dala.App.App
 end

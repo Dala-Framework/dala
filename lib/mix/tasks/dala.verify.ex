@@ -238,9 +238,32 @@ defmodule Mix.Tasks.Dala.Verify do
   # ── Screen module discovery ──────────────────────────────────────────────────
 
   defp find_dala_screens do
-    # Find all loaded modules that use Dala.Spark.Dsl
-    :code.all_loaded()
-    |> Enum.map(fn {mod, _} -> mod end)
+    # Ensure the project is compiled and its application modules are available
+    # to discover screens. In a mix task the project's modules are typically
+    # not loaded into the VM yet.
+    Mix.Task.run("compile", [])
+    Mix.Task.run("loadpaths", [])
+
+    app = Mix.Project.config()[:app]
+
+    app_modules =
+      case app do
+        nil ->
+          []
+
+        app_name ->
+          _ = Application.load(app_name)
+
+          case Application.spec(app_name, :modules) do
+            mods when is_list(mods) -> mods
+            _ -> []
+          end
+      end
+
+    loaded_modules = :code.all_loaded() |> Enum.map(fn {mod, _} -> mod end)
+
+    (app_modules ++ loaded_modules)
+    |> Enum.uniq()
     |> Enum.filter(fn mod ->
       Code.ensure_loaded?(mod) and
         function_exported?(mod, :__spark_dsl__, 0)

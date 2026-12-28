@@ -35,7 +35,7 @@ defmodule Dala.ML.Burn.Serving do
   Creates a new ExBurn serving for the given compiled model.
   """
   @spec new(ExBurn.Model.t(), keyword()) :: ExBurn.Serving.t()
-  def new(%ExBurn.Model{} = model, opts \\ []) do
+  def new(%{__struct__: ExBurn.Model} = model, opts \\ []) do
     ExBurn.Serving.new(model, opts)
   end
 
@@ -47,7 +47,7 @@ defmodule Dala.ML.Burn.Serving do
   in your application tree.
   """
   @spec build(ExBurn.Model.t(), keyword()) :: Nx.Serving.t()
-  def build(%ExBurn.Model{} = model, opts \\ []) do
+  def build(%{__struct__: ExBurn.Model} = model, opts \\ []) do
     ExBurn.Serving.build(model, opts)
   end
 
@@ -75,7 +75,7 @@ defmodule Dala.ML.Burn.Serving do
   This is a convenience wrapper around `Nx.Serving.run/2`.
   """
   @spec run(ExBurn.Serving.t(), Nx.Tensor.t()) :: Nx.Tensor.t()
-  def run(%ExBurn.Serving{} = serving, input) do
+  def run(%{__struct__: ExBurn.Serving} = serving, input) do
     ExBurn.Serving.run(serving, input)
   end
 
@@ -83,19 +83,19 @@ defmodule Dala.ML.Burn.Serving do
   Returns the status of the serving as a map.
   """
   @spec status(ExBurn.Serving.t()) :: map()
-  def status(%ExBurn.Serving{} = serving) do
+  def status(%{__struct__: ExBurn.Serving} = serving) do
     ExBurn.Serving.status(serving)
   end
 
   @doc "Returns a new serving with the specified batch size."
   @spec with_batch_size(ExBurn.Serving.t(), pos_integer()) :: ExBurn.Serving.t()
-  def with_batch_size(%ExBurn.Serving{} = serving, batch_size) do
+  def with_batch_size(%{__struct__: ExBurn.Serving} = serving, batch_size) do
     ExBurn.Serving.with_batch_size(serving, batch_size)
   end
 
   @doc "Returns a new serving with the specified batch timeout."
   @spec with_timeout(ExBurn.Serving.t(), pos_integer()) :: ExBurn.Serving.t()
-  def with_timeout(%ExBurn.Serving{} = serving, timeout) do
+  def with_timeout(%{__struct__: ExBurn.Serving} = serving, timeout) do
     ExBurn.Serving.with_timeout(serving, timeout)
   end
 
@@ -125,7 +125,7 @@ defmodule Dala.ML.Burn.Serving do
       ]
   """
   @spec supervise(ExBurn.Model.t(), keyword()) :: {:ok, pid()} | {:error, term()}
-  def supervise(%ExBurn.Model{} = model, opts \\ []) do
+  def supervise(%{__struct__: ExBurn.Model} = model, opts \\ []) do
     name = Keyword.get(opts, :name, :burn_serving)
     supervisor = Keyword.fetch!(opts, :supervisor)
     serving = build(model, opts)

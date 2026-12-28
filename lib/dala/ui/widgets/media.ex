@@ -166,6 +166,6 @@ defmodule Dala.Ui.Widgets.Media do
           else: p
       end)
 
-    %{type: :web_view, props: node_props, children: []}
+    %{type: :webview, props: node_props, children: []}
   end
 end

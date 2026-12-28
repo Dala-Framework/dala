@@ -16,7 +16,8 @@ defmodule Dala.Protocol.Hash do
 
   @spec layout_hash(atom(), map(), list()) :: non_neg_integer()
   def layout_hash(type, props, children) when is_map(props) and is_list(children) do
-    kind_byte = Map.get(Protocol.kind_to_byte_map(), type, 0)
+    kind = if type == :lazy_list, do: :list, else: type
+    kind_byte = Map.get(Protocol.kind_to_byte_map(), kind, 0)
 
     data =
       IO.iodata_to_binary([

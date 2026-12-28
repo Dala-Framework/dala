@@ -23,17 +23,17 @@ pub struct ErtsStaticDriver {
 #[repr(C)]
 pub struct ErtsStaticNif {
     /// NIF initialization function
-    pub nif_init: Option<extern "C" fn() -> *mut c_void>,
+    pub nif_init: Option<unsafe extern "C" fn() -> *mut c_void>,
     /// Is this a built-in NIF?
     pub is_builtin: c_int,
     /// Module atom (THE_NON_VALUE for dynamic loading)
-    pub nif_mod: c_ulong,
+    pub nif_mod: u64,
     /// Entry pointer (unused for static NIFs)
     pub entry: *mut c_void,
 }
 
 // THE_NON_VALUE is used to indicate "no module atom yet"
-const THE_NON_VALUE: c_ulong = c_ulong::MAX;
+const THE_NON_VALUE: u64 = 0;
 
 // ── External Driver Entries (from ERTS) ───────────────────────────────────
 

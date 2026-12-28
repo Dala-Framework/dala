@@ -381,7 +381,7 @@
     if (error) {
         NSLog(@"[Dala BLE] Error discovering services for %@: %@", identifier, error);
         if (self.servicesDiscoveredCallback) {
-            self.servicesDiscoveredCallback(identifier.UTF8String, nil, error.localizedDescription ? error.localizedDescription.UTF8String : @"Unknown error");
+            self.servicesDiscoveredCallback(identifier.UTF8String, nil, error.localizedDescription ? error.localizedDescription.UTF8String : "Unknown error");
         }
         return;
     }
@@ -424,7 +424,7 @@
     if (error) {
         NSLog(@"[Dala BLE] Error reading characteristic %@ for %@: %@", characteristic.UUID.UUIDString, identifier, error);
         if (self.characteristicReadCallback) {
-            self.characteristicReadCallback(identifier.UTF8String, characteristic.service.UUID.UUIDString.UTF8String, characteristic.UUID.UUIDString.UTF8String, nil, 0, error.localizedDescription ? error.localizedDescription.UTF8String : @"Unknown error");
+            self.characteristicReadCallback(identifier.UTF8String, characteristic.service.UUID.UUIDString.UTF8String, characteristic.UUID.UUIDString.UTF8String, nil, 0, error.localizedDescription ? error.localizedDescription.UTF8String : "Unknown error");
         }
         return;
     }
@@ -450,7 +450,7 @@
     if (error) {
         NSLog(@"[Dala BLE] Error writing characteristic %@ for %@: %@", characteristic.UUID.UUIDString, identifier, error);
         if (self.characteristicWrittenCallback) {
-            self.characteristicWrittenCallback(identifier.UTF8String, characteristic.service.UUID.UUIDString.UTF8String, characteristic.UUID.UUIDString.UTF8String, error.localizedDescription ? error.localizedDescription.UTF8String : @"Unknown error");
+            self.characteristicWrittenCallback(identifier.UTF8String, characteristic.service.UUID.UUIDString.UTF8String, characteristic.UUID.UUIDString.UTF8String, error.localizedDescription ? error.localizedDescription.UTF8String : "Unknown error");
         }
         return;
     }

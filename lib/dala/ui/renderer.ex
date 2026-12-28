@@ -62,7 +62,9 @@ defmodule Dala.Ui.Renderer do
   end
 
   def render_patches(old_tree, new_tree, platform, nif, transition) do
-    patches = Dala.Ui.Diff.diff(old_tree, new_tree)
+    new_node = to_node(new_tree, "root")
+    old_node = to_node(old_tree, "root")
+    patches = Dala.Ui.Diff.diff(old_node, new_node)
 
     if patches == [] do
       {:ok, []}

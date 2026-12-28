@@ -9,6 +9,13 @@ defmodule Dala.Storage.LocationTest do
     def storage_dir(_location), do: {:error, "operation failed"}
   end
 
+  defmodule TrailingSlashNative do
+    def platform, do: :ios
+
+    def storage_dir(location),
+      do: Path.join(System.tmp_dir!(), "dala_trailing_#{location}") <> "/"
+  end
+
   setup do
     tmp_dir =
       Path.join(
@@ -82,6 +89,15 @@ defmodule Dala.Storage.LocationTest do
 
       error = assert_raise ArgumentError, fn -> Storage.dir(:nowhere) end
       assert error.message =~ "unknown storage location"
+    end
+
+    test "normalizes native storage dirs with a trailing slash", %{root: _root} do
+      Application.put_env(:dala, :storage_native_module, TrailingSlashNative)
+
+      assert {:ok, dir} = Storage.resolve_dir(:documents)
+      refute String.ends_with?(dir, "/")
+      assert {:ok, file} = Storage.resolve_path(:documents, "note.txt")
+      assert file == Path.join(dir, "note.txt")
     end
 
     test "invalid relative paths are rejected without touching files", %{root: root} do

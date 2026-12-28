@@ -1,0 +1,4 @@
+/Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/.cxx/Debug/6v5t6z6t/arm64-v8a/CMakeFiles/verifyapp.dir
+/Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/.cxx/Debug/6v5t6z6t/arm64-v8a/CMakeFiles/sqlite3_nif.dir
+/Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/.cxx/Debug/6v5t6z6t/arm64-v8a/CMakeFiles/edit_cache.dir
+/Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/.cxx/Debug/6v5t6z6t/arm64-v8a/CMakeFiles/rebuild_cache.dir

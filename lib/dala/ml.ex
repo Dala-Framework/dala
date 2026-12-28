@@ -149,7 +149,7 @@ defmodule Dala.ML do
 
     %{
       platform: platform,
-      backend: Dala.Ml.Nx.default_backend(),
+      backend: if(nx_available?(), do: Dala.Ml.Nx.default_backend(), else: :unavailable),
       emlx_available: Dala.ML.EMLX.available?(),
       coreml_available:
         ios?() and Code.ensure_loaded?(Dala.Native) and
@@ -231,7 +231,7 @@ defmodule Dala.ML do
   """
   @spec available_backends() :: [atom()]
   def available_backends do
-    backends = [:nx]
+    backends = if nx_available?(), do: [:nx], else: []
 
     backends =
       if Dala.ML.EMLX.available?() do

@@ -84,6 +84,7 @@ defmodule Dala.App.App do
       """
       def start do
         Dala.Platform.NativeLogger.install()
+        Dala.Dev.LogBuffer.start()
 
         # Compile theme from options passed to `use Dala.App, theme: [...]`
         # and store it so Dala.Renderer picks it up on every render.

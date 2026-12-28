@@ -403,7 +403,7 @@ struct DalaNodeView: View, Equatable {
                 Button(action: { node.onTap?() }) {
                     Text(node.text ?? "")
                         .font(node.resolvedFont)
-                        .foregroundColor(node.textColor.map { Color($0) } ?? Color.clear)
+                        .foregroundColor(node.textColor.map { Color($0) } ?? Color.primary)
                         .lineLimit(1)
                         .frame(maxWidth: node.fillWidth ? .infinity : nil)
                 }

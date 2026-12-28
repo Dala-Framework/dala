@@ -59,7 +59,7 @@ defmodule Dala.ML.Dataset do
     {inputs, targets} =
       samples
       |> Enum.map(fn
-        {%Nx.Tensor{} = input, %Nx.Tensor{} = target} -> {input, target}
+        {%{__struct__: Nx.Tensor} = input, %{__struct__: Nx.Tensor} = target} -> {input, target}
         {input, target} -> {Nx.tensor(input), Nx.tensor(target)}
       end)
       |> Enum.unzip()
@@ -272,7 +272,7 @@ defmodule Dala.ML.Dataset do
     %{dataset | inputs: apply_normalization(inputs, stats)}
   end
 
-  def normalize_with_stats(%Nx.Tensor{} = tensor, stats, _opts) do
+  def normalize_with_stats(%{__struct__: Nx.Tensor} = tensor, stats, _opts) do
     apply_normalization(tensor, stats)
   end
 
@@ -305,7 +305,7 @@ defmodule Dala.ML.Dataset do
 
   # ── Private ──────────────────────────────────────────────────────
 
-  defp to_tensor(%Nx.Tensor{} = tensor), do: tensor
+  defp to_tensor(%{__struct__: Nx.Tensor} = tensor), do: tensor
   defp to_tensor(other), do: Nx.tensor(other)
 
   defp validate_sample_count!(inputs, targets) do

@@ -13,6 +13,16 @@ defmodule Dala.Spark.Transformers.GenerateMount do
   def transform(dsl_state) do
     attributes = Spark.Dsl.Transformer.get_entities(dsl_state, [:attributes])
 
+    # Legacy `dala do ... end` blocks persist attributes directly rather than
+    # through the Spark section macros; fall back to those persisted entities
+    # so generated mount/3 still seeds every declared attribute default.
+    attributes =
+      if attributes == [] do
+        Spark.Dsl.Transformer.get_persisted(dsl_state, :dala_dsl_attributes, [])
+      else
+        attributes
+      end
+
     if Enum.any?(attributes) do
       assign_calls =
         Enum.map(attributes, fn attr ->

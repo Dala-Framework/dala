@@ -1,0 +1,124 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(verifyapp)
+
+# Paths injected by build.gradle (read from android/local.properties or env vars).
+# OTP_RELEASE (arm64), OTP_RELEASE_ARM32, ERTS_VSN, DALA_DIR are set via -D flags.
+
+# Select OTP path and Rust target based on target ABI.
+if(ANDROID_ABI STREQUAL "armeabi-v7a")
+    set(OTP_DIR "${OTP_RELEASE_ARM32}")
+    set(RUST_TARGET "armv7-linux-androideabi")
+    set(RUST_TARGET_ENV "ARMV7_LINUX_ANDROIDEABI")
+    set(RUST_LINKER_CLANG "armv7a-linux-androideabi28-clang")
+else()
+    set(OTP_DIR "${OTP_RELEASE}")
+    set(RUST_TARGET "aarch64-linux-android")
+    set(RUST_TARGET_ENV "AARCH64_LINUX_ANDROID")
+    set(RUST_LINKER_CLANG "aarch64-linux-android28-clang")
+endif()
+
+# Project root is 5 directories above this CMakeLists.txt
+# (android/app/src/main/jni → ../../../../../). Used to locate deps/.
+set(DALA_DEPS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../deps")
+
+# ── Rust native bridge (BEAM launcher + NIFs) ─────────────────────────────
+# Locate the Android NDK toolchain and cross-compile the Rust static libs for
+# the current ABI. They are linked into this library below.
+if(CMAKE_HOST_APPLE)
+    set(NDK_HOST "darwin-x86_64")
+else()
+    set(NDK_HOST "linux-x86_64")
+endif()
+set(NDK_BIN_DIR "${CMAKE_ANDROID_NDK}/toolchains/llvm/prebuilt/${NDK_HOST}/bin")
+set(RUST_LINKER "${NDK_BIN_DIR}/${RUST_LINKER_CLANG}")
+
+find_program(CARGO_EXECUTABLE cargo HINTS "$ENV{HOME}/.cargo/bin" REQUIRED)
+
+set(DALA_NIF_LIB "${DALA_DIR}/target/${RUST_TARGET}/release/libdala_nif.a")
+set(DALA_BEAM_LIB "${DALA_DIR}/android/jni/rust/target/${RUST_TARGET}/release/libdala_beam.a")
+
+execute_process(
+    COMMAND ${CMAKE_COMMAND} -E env
+        "CARGO_TARGET_${RUST_TARGET_ENV}_LINKER=${RUST_LINKER}"
+        "${CARGO_EXECUTABLE}" build --manifest-path "${DALA_DIR}/native/dala_nif/Cargo.toml" --target "${RUST_TARGET}" --release --lib
+    WORKING_DIRECTORY "${DALA_DIR}"
+    RESULT_VARIABLE DALA_NIF_BUILD_RESULT
+)
+if(NOT DALA_NIF_BUILD_RESULT EQUAL 0)
+    message(FATAL_ERROR "Failed to build dala_nif for Android (${RUST_TARGET})")
+endif()
+
+execute_process(
+    COMMAND ${CMAKE_COMMAND} -E env
+        "CARGO_TARGET_${RUST_TARGET_ENV}_LINKER=${RUST_LINKER}"
+        "${CARGO_EXECUTABLE}" build --manifest-path "${DALA_DIR}/android/jni/rust/Cargo.toml" --target "${RUST_TARGET}" --release
+    WORKING_DIRECTORY "${DALA_DIR}"
+    RESULT_VARIABLE DALA_BEAM_BUILD_RESULT
+)
+if(NOT DALA_BEAM_BUILD_RESULT EQUAL 0)
+    message(FATAL_ERROR "Failed to build dala_beam for Android (${RUST_TARGET})")
+endif()
+
+add_library(verifyapp SHARED
+    beam_jni.c
+)
+
+target_include_directories(verifyapp PRIVATE
+    ${DALA_DIR}/android/jni
+    ${OTP_DIR}/${ERTS_VSN}/include
+)
+
+target_compile_definitions(verifyapp PRIVATE STATIC_ERLANG_NIF)
+
+target_link_libraries(verifyapp
+    PRIVATE
+    -Wl,--allow-multiple-definition
+    -Wl,--whole-archive
+    ${DALA_BEAM_LIB}
+    ${DALA_NIF_LIB}
+    ${OTP_DIR}/${ERTS_VSN}/lib/libbeam.a
+    ${OTP_DIR}/${ERTS_VSN}/lib/internal/liberts_internal_r.a
+    ${OTP_DIR}/${ERTS_VSN}/lib/internal/libethread.a
+    ${OTP_DIR}/${ERTS_VSN}/lib/libzstd.a
+    ${OTP_DIR}/${ERTS_VSN}/lib/libepcre.a
+    ${OTP_DIR}/${ERTS_VSN}/lib/libryu.a
+    ${OTP_DIR}/${ERTS_VSN}/lib/asn1rt_nif.a
+    -Wl,--no-whole-archive
+    android
+    log
+    z
+    m
+    dl
+    c++_static
+)
+
+# ── exqlite / SQLite NIF ──────────────────────────────────────────────────
+# Compiles exqlite's C extension as a separate shared library so the APK
+# packages it in jniLibs/ with the apk_data_file SELinux label, which allows
+# dlopen() from an untrusted_app process. The BEAM launcher creates a symlink at
+# <beams_dir>/priv/sqlite3_nif.so → <nativeLibraryDir>/libsqlite3_nif.so
+# before erl_start, so :erlang.load_nif/2 (called from exqlite's on_load)
+# resolves to the correct path via :code.priv_dir(:exqlite).
+#
+# TODO: elixir_make could gain Android/iOS cross-compilation support to make
+# this step automatic — Nerves has already established precedent. If that lands,
+# this target can be removed and elixir_make will handle it.
+add_library(sqlite3_nif SHARED
+    ${DALA_DEPS_DIR}/exqlite/c_src/sqlite3_nif.c
+    ${DALA_DEPS_DIR}/exqlite/c_src/sqlite3.c
+)
+
+target_include_directories(sqlite3_nif PRIVATE
+    ${DALA_DEPS_DIR}/exqlite/c_src
+    ${OTP_DIR}/${ERTS_VSN}/include
+)
+
+target_compile_definitions(sqlite3_nif PRIVATE
+    SQLITE_THREADSAFE=1
+)
+
+target_link_libraries(sqlite3_nif
+    verifyapp
+    android
+    log
+)

@@ -12,7 +12,11 @@ defmodule Dala.Ui.Widgets.Content do
   def text(props) when is_list(props), do: text(Map.new(props))
 
   def text(%{} = props) do
-    props = Helpers.apply_variant_defaults(props)
+    props =
+      props
+      |> Helpers.apply_variant_defaults()
+      |> Map.put_new(:text_color, :on_surface)
+
     allowed = @typography_props ++ @layout_props ++ @gesture_props ++ @accessibility_props
     %{type: :text, props: Map.take(props, allowed), children: []}
   end
@@ -22,7 +26,10 @@ defmodule Dala.Ui.Widgets.Content do
   def button(props) when is_list(props), do: button(Map.new(props))
 
   def button(%{} = props) do
-    props = Map.put_new(props, :text, props[:title])
+    props =
+      props
+      |> Map.put_new(:text, props[:title])
+      |> Map.put_new(:text_color, :on_primary)
 
     allowed =
       [:text, :title, :on_tap, :disabled] ++

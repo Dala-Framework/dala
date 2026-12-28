@@ -5,9 +5,60 @@ defmodule Dala.Platform.Native do
   # These stubs return :nif_not_loaded until the Rust crate is compiled and linked.
   # Specs are intentionally omitted here: signatures are defined by the Rust NIF.
 
-  use Rustler,
-    otp_app: :dala,
-    crate: :dala_nif
+  # Compile the Rust crate at build time, but use a device-aware @on_load:
+  # Rustler's generated loader calls Application.app_dir(:dala), which fails in
+  # the flat on-device BEAM layout where all .beam files live in one directory.
+  @rustler_config Rustler.Compiler.compile_crate(
+                    :dala,
+                    Application.compile_env(:dala, __MODULE__, []),
+                    otp_app: :dala,
+                    crate: :dala_nif
+                  )
+
+  for resource <- @rustler_config.external_resources do
+    @external_resource resource
+  end
+
+  @load_data @rustler_config.load_data
+  @on_load :dala_rustler_init
+
+  @doc false
+  def dala_rustler_init do
+    :code.purge(__MODULE__)
+
+    host_path =
+      try do
+        {:ok, Application.app_dir(:dala, "priv/native/dala_nif") |> to_charlist()}
+      rescue
+        _ -> :error
+      catch
+        _, _ -> :error
+      end
+
+    result =
+      case host_path do
+        {:ok, path} -> :erlang.load_nif(path, @load_data)
+        :error -> {:error, :bad_path}
+      end
+
+    case result do
+      :ok ->
+        :ok
+
+      {:error, {:already_loaded, _}} ->
+        :ok
+
+      _ ->
+        # On device the NIF is statically linked into the app binary via the
+        # ERTS static NIF table (driver_tab_ios.rs / driver_tab.rs). An empty
+        # path asks ERTS to bind the statically registered NIF for this module.
+        case :erlang.load_nif(~c"", @load_data) do
+          :ok -> :ok
+          {:error, {:already_loaded, _}} -> :ok
+          other -> other
+        end
+    end
+  end
 
   # NIF function declarations
   # These are the Rustler NIF functions defined in native/dala_nif/src/lib.rs

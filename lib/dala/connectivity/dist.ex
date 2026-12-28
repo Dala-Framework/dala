@@ -85,7 +85,7 @@ defmodule Dala.Connectivity.Dist do
           "Dala.Dist: no " <> env_var <> " set, deriving cookie from app name"
         )
 
-        :crypto.hash(:sha256, app_name) |> Base.encode16() |> String.to_atom()
+        :erlang.md5(app_name) |> Base.encode16() |> String.to_atom()
 
       cookie_str ->
         # Validate cookie format to prevent issues
@@ -94,7 +94,7 @@ defmodule Dala.Connectivity.Dist do
             "Dala.Dist: invalid cookie length in " <> env_var <> ", using fallback"
           )
 
-          :crypto.hash(:sha256, app_name) |> Base.encode16() |> String.to_atom()
+          :erlang.md5(app_name) |> Base.encode16() |> String.to_atom()
         else
           # Log warning about atom creation (atoms are not GC'd)
           Dala.Platform.Native.log(
@@ -159,7 +159,12 @@ defmodule Dala.Connectivity.Dist do
             cookie = Keyword.fetch!(opts, :cookie)
             delay = Keyword.get(opts, :delay, @default_delay)
             dist_port = Keyword.get(opts, :dist_port, 9100)
-            node = apply_suffix(base_node, System.get_env("dala_NODE_SUFFIX"))
+
+            node =
+              apply_suffix(
+                base_node,
+                System.get_env("DALA_NODE_SUFFIX") || System.get_env("dala_NODE_SUFFIX")
+              )
 
             if node != base_node do
               Dala.Platform.Native.log("Dala.Dist: node suffix applied — #{base_node} → #{node}")

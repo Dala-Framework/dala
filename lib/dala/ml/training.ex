@@ -92,7 +92,7 @@ defmodule Dala.ML.Training do
   Trains a model using the unified training entry point.
 
   Accepts an Axon graph, an `{axon_graph, params}` tuple, an Axon model state
-  with a `:graph` option, or an `%ExBurn.Model{}`. Returns `{:ok, result}` where
+  with a `:graph` option, or an `%{__struct__: ExBurn.Model}`. Returns `{:ok, result}` where
   `result` contains `:backend`, `:model`, `:history`, and `:metrics`.
 
   ## Options
@@ -625,7 +625,7 @@ defmodule Dala.ML.Training do
     ArgumentError -> name
   end
 
-  defp scalar_value(%Nx.Tensor{} = tensor) do
+  defp scalar_value(%{__struct__: Nx.Tensor} = tensor) do
     if Nx.size(tensor) == 1 do
       Nx.to_number(tensor)
     else

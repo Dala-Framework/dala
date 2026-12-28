@@ -6,6 +6,18 @@ use std::ffi::{CStr, CString};
 use std::ptr;
 
 use crate::common::atom;
+use rustler::{Encoder, Env, Term};
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct UIEdgeInsets {
+    pub top: f64,
+    pub left: f64,
+    pub bottom: f64,
+    pub right: f64,
+}
+
+type BOOL = i8;
 
 // For WiFi IP address lookup
 #[cfg(target_os = "ios")]
@@ -88,20 +100,11 @@ pub fn platform() -> &'static str {
 // ============================================================================
 
 pub fn log(msg: &str) {
-    // SAFETY: msg_cstr is a valid UTF-8 C string created from Rust.
-    // NSString::stringWithUTF8String: expects a null-terminated C string.
-    // NSLog::log: takes an NSString object. Both conversions are valid.
-    let msg_cstr = CString::new(msg).unwrap_or_default();
-    unsafe {
-        let ns_msg: *mut Object =
-            msg_send![class!(NSString), stringWithUTF8String: msg_cstr.as_ptr()];
-        let _: () = msg_send![class!(NSLog), log: ns_msg];
-    }
+    eprintln!("[Dala] {}", msg);
 }
 
 pub fn log_with_level(level: &str, msg: &str) {
-    let full = format!("[{}] {}", level, msg);
-    log(&full);
+    eprintln!("[{}] {}", level, msg);
 }
 
 // ============================================================================
@@ -121,6 +124,104 @@ pub fn exit_app() {
 }
 
 // ============================================================================
+// Main-thread dispatch
+// ============================================================================
+
+unsafe fn run_on_main_thread(f: Box<dyn FnOnce()>) {
+    extern "C" {
+        static _dispatch_main_q: u8;
+        fn dispatch_sync_f(
+            queue: *mut std::ffi::c_void,
+            context: *mut std::ffi::c_void,
+            work: unsafe extern "C" fn(*mut std::ffi::c_void),
+        );
+        fn pthread_main_np() -> libc::c_int;
+    }
+
+    if pthread_main_np() != 0 {
+        f();
+        return;
+    }
+
+    struct Ctx(Option<Box<dyn FnOnce()>>);
+    unsafe extern "C" fn trampoline(ptr: *mut std::ffi::c_void) {
+        let ctx = &mut *(ptr as *mut Ctx);
+        if let Some(f) = ctx.0.take() {
+            f();
+        }
+    }
+
+    let mut ctx = Box::new(Ctx(Some(f)));
+    let queue = &_dispatch_main_q as *const u8 as *mut std::ffi::c_void;
+    dispatch_sync_f(
+        queue,
+        &mut *ctx as *mut Ctx as *mut std::ffi::c_void,
+        trampoline,
+    );
+}
+
+// ============================================================================
+// Storage locations
+// ============================================================================
+
+pub fn storage_dir(location: &str) -> Result<String, &'static str> {
+    unsafe {
+        let path = match location {
+            "documents" => {
+                let dirs = NSSearchPathForDirectoriesInDomains(9, 1, true);
+                first_path(dirs)
+            }
+            "cache" => {
+                let dirs = NSSearchPathForDirectoriesInDomains(13, 1, true);
+                first_path(dirs)
+            }
+            "app_support" => {
+                let dirs = NSSearchPathForDirectoriesInDomains(14, 1, true);
+                first_path(dirs)
+            }
+            "temp" => {
+                let s: *mut Object = NSTemporaryDirectory();
+                if s.is_null() { None } else { Some(string_from_ns_string(s)) }
+            }
+            _ => return Err("unknown_location"),
+        };
+
+        let Some(path) = path else {
+            return Err("not_supported");
+        };
+        let ns_path = ns_string_from_str(&path);
+        let fm: *mut Object = msg_send![class!(NSFileManager), defaultManager];
+        let _: BOOL = msg_send![fm, createDirectoryAtPath: ns_path withIntermediateDirectories: YES attributes: std::ptr::null_mut::<Object>() error: std::ptr::null_mut::<*mut Object>()];
+        Ok(path)
+    }
+}
+
+unsafe fn first_path(dirs: *mut Object) -> Option<String> {
+    if dirs.is_null() {
+        return None;
+    }
+    let count: usize = msg_send![dirs, count];
+    if count == 0 {
+        return None;
+    }
+    let first: *mut Object = msg_send![dirs, objectAtIndex: 0usize];
+    if first.is_null() {
+        None
+    } else {
+        Some(string_from_ns_string(first))
+    }
+}
+
+extern "C" {
+    fn NSSearchPathForDirectoriesInDomains(
+        directory: libc::c_ulong,
+        domain_mask: libc::c_ulong,
+        expand_tilde: bool,
+    ) -> *mut Object;
+    fn NSTemporaryDirectory() -> *mut Object;
+}
+
+// ============================================================================
 // Safe area
 // ============================================================================
 
@@ -128,7 +229,7 @@ pub fn safe_area() -> super::common::SafeArea {
     // SAFETY: UIEdgeInsets must be accessed from the main thread.
     // dispatch_sync_f is used instead of block transmute (no UB).
     unsafe {
-        let mut insets = objc::runtime::UIEdgeInsets {
+        let mut insets = UIEdgeInsets {
             top: 0.0,
             left: 0.0,
             bottom: 0.0,
@@ -139,7 +240,7 @@ pub fn safe_area() -> super::common::SafeArea {
             if context.is_null() {
                 return;
             }
-            let out = context as *mut objc::runtime::UIEdgeInsets;
+            let out = context as *mut UIEdgeInsets;
             let app: *mut Object = msg_send![class!(UIApplication), sharedApplication];
             if app.is_null() {
                 return;
@@ -156,19 +257,19 @@ pub fn safe_area() -> super::common::SafeArea {
             if window.is_null() {
                 return;
             }
-            let value: objc::runtime::UIEdgeInsets = msg_send![window, safeAreaInsets];
+            let value: UIEdgeInsets = msg_send![window, safeAreaInsets];
             *out = value;
         }
 
         extern "C" {
-            fn dispatch_get_main_queue() -> *mut std::ffi::c_void;
+            static _dispatch_main_q: u8;
             fn dispatch_sync_f(
                 queue: *mut std::ffi::c_void,
                 context: *mut std::ffi::c_void,
                 work: unsafe extern "C" fn(*mut std::ffi::c_void),
             );
         }
-        let queue = dispatch_get_main_queue();
+        let queue = &_dispatch_main_q as *const u8 as *mut std::ffi::c_void;
         dispatch_sync_f(
             queue,
             &mut insets as *mut _ as *mut std::ffi::c_void,
@@ -332,25 +433,35 @@ pub fn haptic(_type: &str) {
 // ============================================================================
 
 pub fn clipboard_put(text: &str) {
-    // SAFETY: UIPasteboard::generalPasteboard returns a valid object.
-    // setString: is a standard UIPasteboard method.
+    let text = text.to_string();
     unsafe {
-        let ns_text = ns_string_from_str(text);
-        let pasteboard: *mut Object = msg_send![class!(UIPasteboard), generalPasteboard];
-        let _: () = msg_send![pasteboard, setString: ns_text];
+        run_on_main_thread(Box::new(move || {
+            let ns_text = ns_string_from_str(&text);
+            let pasteboard: *mut Object = msg_send![class!(UIPasteboard), generalPasteboard];
+            if !pasteboard.is_null() && !ns_text.is_null() {
+                let _: () = msg_send![pasteboard, setString: ns_text];
+            }
+        }));
     }
 }
 
 pub fn clipboard_get() -> Option<String> {
-    // SAFETY: UIPasteboard::generalPasteboard returns a valid object.
-    // string is a standard UIPasteboard method.
     unsafe {
-        let pasteboard: *mut Object = msg_send![class!(UIPasteboard), generalPasteboard];
-        let string: *mut Object = msg_send![pasteboard, string];
-        if string.is_null() {
-            return None;
-        }
-        Some(string_from_ns_string(string))
+        let result = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+        let result2 = result.clone();
+        run_on_main_thread(Box::new(move || {
+            let pasteboard: *mut Object = msg_send![class!(UIPasteboard), generalPasteboard];
+            if pasteboard.is_null() {
+                return;
+            }
+            let string: *mut Object = msg_send![pasteboard, string];
+            if !string.is_null() {
+                if let Ok(mut guard) = result2.lock() {
+                    *guard = Some(string_from_ns_string(string));
+                }
+            }
+        }));
+        result.lock().ok().and_then(|g| g.clone())
     }
 }
 
@@ -377,28 +488,33 @@ pub fn share_text(text: &str) {
 // ============================================================================
 
 pub fn wakelock_enable() {
-    // SAFETY: UIApplication.sharedApplication is always valid in a running app.
-    // Setting idleTimerDisabled prevents the screen from sleeping.
     unsafe {
-        let app: *mut Object = msg_send![class!(UIApplication), sharedApplication];
-        let _: () = msg_send![app, setIdleTimerDisabled: YES];
+        run_on_main_thread(Box::new(|| {
+            let app: *mut Object = msg_send![class!(UIApplication), sharedApplication];
+            let _: () = msg_send![app, setIdleTimerDisabled: YES];
+        }));
     }
 }
 
 pub fn wakelock_disable() {
-    // SAFETY: UIApplication.sharedApplication is always valid in a running app.
     unsafe {
-        let app: *mut Object = msg_send![class!(UIApplication), sharedApplication];
-        let _: () = msg_send![app, setIdleTimerDisabled: NO];
+        run_on_main_thread(Box::new(|| {
+            let app: *mut Object = msg_send![class!(UIApplication), sharedApplication];
+            let _: () = msg_send![app, setIdleTimerDisabled: NO];
+        }));
     }
 }
 
 pub fn wakelock_enabled() -> bool {
-    // SAFETY: isIdleTimerDisabled returns a BOOL.
     unsafe {
-        let app: *mut Object = msg_send![class!(UIApplication), sharedApplication];
-        let enabled: BOOL = msg_send![app, isIdleTimerDisabled];
-        enabled != 0
+        let result = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let result2 = result.clone();
+        run_on_main_thread(Box::new(move || {
+            let app: *mut Object = msg_send![class!(UIApplication), sharedApplication];
+            let enabled: BOOL = msg_send![app, isIdleTimerDisabled];
+            result2.store(enabled != 0, std::sync::atomic::Ordering::SeqCst);
+        }));
+        result.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
@@ -548,7 +664,7 @@ extern "C" {
         serviceUUID: *const libc::c_char,
         characteristicUUID: *const libc::c_char,
         value: *const u8,
-        valueLen: libc::c_size_t,
+        valueLen: usize,
     );
     fn DalaBluetoothSubscribe(
         identifier: *const libc::c_char,
@@ -659,7 +775,7 @@ pub fn bluetooth_write_characteristic(
                 c_svc.as_ptr(),
                 c_char.as_ptr(),
                 value.as_ptr(),
-                value.len() as libc::c_size_t,
+                value.len() as usize,
             );
         }
     }
@@ -694,92 +810,31 @@ pub fn bluetooth_unsubscribe(device_id: &str, service: &str, characteristic: &st
 // ============================================================================
 
 pub fn wifi_current_network<'a>(env: Env<'a>) -> Term<'a> {
-    // iOS: Use CNCopyCurrentNetworkInfo to get SSID/BSSID
-    // Note: iOS 13+ requires special entitlements and location permission
-    // Returns a map with: connected, ssid, bssid, ip, rssi
-
     unsafe {
-        // Import CoreWiFi/CaptiveNetwork framework functions
         use core_foundation::base::TCFType;
         use core_foundation::string::CFString;
 
-        // Get the WiFi interface name (usually "en0")
-        let iface_name = CString::new("en0").unwrap();
-
-        // Call CNCopyCurrentNetworkInfo
-        // This function is deprecated in iOS 14+ but still works with entitlements
-        type CNCopyCurrentNetworkInfoFunc =
-            unsafe extern "C" fn(*const libc::c_void) -> *mut libc::c_void;
-
-        // Load the function from SystemConfiguration framework
-        let net_info: *mut libc::c_void = ptr::null_mut();
-
-        // For now, we'll use a simpler approach with the available APIs
-        // In production, you'd need to properly link against SystemConfiguration
-
-        // Get IP address for en0 interface
+        let _iface_name = CString::new("en0").unwrap();
         let ip_addr = get_wifi_ip_address();
-
-        // Try to get SSID using Objective-C approach
         let ssid = get_wifi_ssid();
         let bssid = get_wifi_bssid();
-
         let connected = !ssid.is_empty();
 
-        // Build the result map
-        let connected_term = if connected {
-            rustler::types::atom::Atom::from_str(env, "true")
-                .unwrap()
-                .to_term(env)
-        } else {
-            rustler::types::atom::Atom::from_str(env, "false")
-                .unwrap()
-                .to_term(env)
-        };
-
-        let ssid_term =
-            rustler::types::binary::Binary::from_bytes(env, ssid.as_bytes()).to_term(env);
-        let bssid_term =
-            rustler::types::binary::Binary::from_bytes(env, bssid.as_bytes()).to_term(env);
-        let ip_term =
-            rustler::types::binary::Binary::from_bytes(env, ip_addr.as_bytes()).to_term(env);
-
-        // RSSI (signal strength) - not easily available on iOS without NEHotspotNetwork
-        let rssi_term = rustler::types::binary::Binary::from_bytes(env, b"0".as_ref()).to_term(env);
-
-        let result = rustler::types::map::map_new(env, 5);
-        let result = rustler::types::map::map_put(
-            result,
-            rustler::types::binary::Binary::from_bytes(env, b"connected").to_term(env),
-            connected_term,
-        )
-        .unwrap();
-        let result = rustler::types::map::map_put(
-            result,
-            rustler::types::binary::Binary::from_bytes(env, b"ssid").to_term(env),
-            ssid_term,
-        )
-        .unwrap();
-        let result = rustler::types::map::map_put(
-            result,
-            rustler::types::binary::Binary::from_bytes(env, b"bssid").to_term(env),
-            bssid_term,
-        )
-        .unwrap();
-        let result = rustler::types::map::map_put(
-            result,
-            rustler::types::binary::Binary::from_bytes(env, b"ip").to_term(env),
-            ip_term,
-        )
-        .unwrap();
-        let result = rustler::types::map::map_put(
-            result,
-            rustler::types::binary::Binary::from_bytes(env, b"rssi").to_term(env),
-            rssi_term,
-        )
-        .unwrap();
-
-        result
+        let keys: Vec<Term<'a>> = vec![
+            "connected".encode(env),
+            "ssid".encode(env),
+            "bssid".encode(env),
+            "ip".encode(env),
+            "rssi".encode(env),
+        ];
+        let values: Vec<Term<'a>> = vec![
+            connected.encode(env),
+            ssid.encode(env),
+            bssid.encode(env),
+            ip_addr.encode(env),
+            "0".encode(env),
+        ];
+        Term::map_from_term_arrays(env, &keys, &values).unwrap_or_else(|_| Term::map_new(env))
     }
 }
 
@@ -802,7 +857,7 @@ unsafe fn get_wifi_ip_address() -> String {
             let name = CStr::from_ptr(ifa_ref.ifa_name);
             if name.to_string_lossy() == "en0" {
                 // Check if the interface is up and running
-                if (ifa_ref.ifa_flags & (IFF_UP | IFF_RUNNING)) == (IFF_UP | IFF_RUNNING) {
+                if (ifa_ref.ifa_flags & ((IFF_UP | IFF_RUNNING) as u32)) == ((IFF_UP | IFF_RUNNING) as u32) {
                     if !ifa_ref.ifa_addr.is_null() {
                         let sa = &*(ifa_ref.ifa_addr as *const sockaddr_in);
                         if sa.sin_family as i32 == AF_INET {
@@ -1026,9 +1081,7 @@ pub fn device_locale<'a>(env: Env<'a>) -> Term<'a> {
             return atom(env, "unknown");
         }
         let rust_str = CStr::from_ptr(c_str).to_string_lossy().to_string();
-        rustler::types::binary::Binary::from_slice(env, rust_str.as_bytes())
-            .unwrap()
-            .to_term(env)
+        rust_str.encode(env)
     }
 }
 
@@ -1041,9 +1094,7 @@ pub fn device_language<'a>(env: Env<'a>) -> Term<'a> {
             return atom(env, "unknown");
         }
         let rust_str = CStr::from_ptr(c_str).to_string_lossy().to_string();
-        rustler::types::binary::Binary::from_slice(env, rust_str.as_bytes())
-            .unwrap()
-            .to_term(env)
+        rust_str.encode(env)
     }
 }
 
@@ -1056,8 +1107,6 @@ pub fn device_region<'a>(env: Env<'a>) -> Term<'a> {
             return atom(env, "unknown");
         }
         let rust_str = CStr::from_ptr(c_str).to_string_lossy().to_string();
-        rustler::types::binary::Binary::from_slice(env, rust_str.as_bytes())
-            .unwrap()
-            .to_term(env)
+        rust_str.encode(env)
     }
 }

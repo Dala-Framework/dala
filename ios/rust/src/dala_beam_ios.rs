@@ -192,7 +192,9 @@ pub extern "C" fn dala_start_beam(app_module: *const c_char) {
     let otp_root = resolve_sim_otp_root();
 
     let bindir = otp_root.join(ERTS_VSN).join("bin");
-    let beams_dir = otp_root.join(module);
+    let nested_beams = otp_root.join("otp").join(module);
+    let legacy_beams = otp_root.join(module);
+    let beams_dir = if nested_beams.exists() { nested_beams } else { legacy_beams };
     let elixir_dir = otp_root.join("lib/elixir/ebin");
     let logger_dir = otp_root.join("lib/logger/ebin");
     let boot_path = otp_root
@@ -232,6 +234,21 @@ pub extern "C" fn dala_start_beam(app_module: *const c_char) {
                 .expect("Failed to convert crash dump path to string"),
         );
         std::env::set_var("ERL_CRASH_DUMP_SECONDS", "30");
+
+        // iOS OTP builds do not ship the inet_gethost helper executable.
+        // Force file-only host resolution via an inetrc so kernel boot never
+        // tries to spawn it.
+        let inetrc_path = PathBuf::from(&docs_dir).join("inetrc");
+        let hosts_path = PathBuf::from(&docs_dir).join("hosts");
+        let _ = fs::write(&hosts_path, "127.0.0.1 localhost\n");
+        let _ = fs::write(
+            &inetrc_path,
+            format!(
+                "{{lookup, [file]}}.\n{{hosts_file, \"{}\"}}.\n",
+                hosts_path.display()
+            ),
+        );
+        std::env::set_var("ERL_INETRC", &inetrc_path);
     }
 
     // Distribution port

@@ -3,11 +3,6 @@
 #import "DalaCoreMLManager.h"
 #import <CoreML/CoreML.h>
 
-@interface DalaCoreMLModel ()
-@property (nonatomic, strong) MLModel *model;
-@property (nonatomic, strong) NSString *modelIdentifier;
-@end
-
 @implementation DalaCoreMLModel
 @end
 
@@ -113,7 +108,7 @@
         } else if ([value isKindOfClass:[NSData class]]) {
             // Handle multi-array input (convert NSData to MLMultiArray)
             // This is a simplified version - real implementation would need shape info
-            featureDict[key] = [MLFeatureValue featureValueWithData:(NSData *)value];
+            // Raw NSData inputs require shape metadata; unsupported in simplified wrapper.
 
         } else if ([value isKindOfClass:[NSString class]]) {
             // Handle string input
@@ -136,8 +131,8 @@
     }
 
     NSError *dictError = nil;
-    MLFeatureProvider *inputProvider = [[MLDictionaryFeatureProvider alloc] initWithDictionary:featureDict
-                                                                                    error:&dictError];
+    id<MLFeatureProvider> inputProvider = [[MLDictionaryFeatureProvider alloc] initWithDictionary:featureDict
+                                                                                        error:&dictError];
     if (dictError) {
         if (callback) {
             callback([identifier UTF8String], NULL, [[dictError localizedDescription] UTF8String]);

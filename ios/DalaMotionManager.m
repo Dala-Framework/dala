@@ -57,7 +57,7 @@
                 double ay = data.acceleration.y * 9.81;
                 double az = data.acceleration.z * 9.81;
                 double gx = 0, gy = 0, gz = 0;
-                int64_t ts = (int64_t)([data.timestamp * 1000]);
+                int64_t ts = (int64_t)(data.timestamp * 1000.0);
                 self.motionCallback(ax, ay, az, gx, gy, gz, ts);
             }];
     }
@@ -72,7 +72,7 @@
                 double gy = data.rotationRate.y;
                 double gz = data.rotationRate.z;
                 double ax = 0, ay = 0, az = 0;
-                int64_t ts = (int64_t)([data.timestamp * 1000]);
+                int64_t ts = (int64_t)(data.timestamp * 1000.0);
                 self.motionCallback(ax, ay, az, gx, gy, gz, ts);
             }];
     }

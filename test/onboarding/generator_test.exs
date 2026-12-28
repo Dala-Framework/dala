@@ -196,6 +196,13 @@ defmodule Dala.Onboarding.GeneratorTest do
       result = shell_project("mix dala.install", ws, timeout: 600_000)
       assert_success(result)
       refute_output(result, ~r/\*\* \(.*Error\)/)
+      refute_output(result, "module Phoenix.LiveView is not loaded")
+
+      lock = File.read!(Path.join(ws.project_dir, "mix.lock"))
+      assert [_, version] = Regex.run(~r/"dala":\s+\{:hex,\s+:dala,\s+"([^"]+)"/, lock)
+      assert Version.compare(version, "0.12.1") != :lt
+
+      refute File.exists?(Path.join([ws.project_dir, "deps/dala/lib/dala_preview"]))
       mark_passed()
     end
 

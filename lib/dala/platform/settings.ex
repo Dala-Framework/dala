@@ -24,13 +24,26 @@ defmodule Dala.Platform.Settings do
   @doc "Get a setting value by key. Returns `nil` if the key is not set."
   @spec get(String.t()) :: any() | nil
   def get(key) when is_binary(key) do
-    Dala.Platform.Native.settings_get(key)
+    try do
+      Dala.Platform.State.get({:dala_setting, key})
+    rescue
+      _ -> nil
+    catch
+      _, _ -> nil
+    end
   end
 
   @doc "Set a setting value. Returns the socket unchanged."
   @spec set(Dala.Socket.t(), String.t(), any()) :: Dala.Socket.t()
   def set(socket, key, value) when is_binary(key) do
-    Dala.Platform.Native.settings_set(key, value)
+    try do
+      Dala.Platform.State.put({:dala_setting, key}, value)
+    rescue
+      _ -> :ok
+    catch
+      _, _ -> :ok
+    end
+
     socket
   end
 

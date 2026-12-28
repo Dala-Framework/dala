@@ -3,12 +3,12 @@
 
 use crate::common::*;
 use crate::{ok, term_or_error};
-use rustler::{Env, NifResult, Term};
+use rustler::{Encoder, Env, NifResult, Term};
 
 #[rustler::nif(schedule = "DirtyCpu")]
-fn register_component<'a>(env: Env<'a>, _pid: Term<'a>) -> NifResult<Term<'a>> {
-    let _handle = register_component_internal();
-    ok(env)
+fn register_component<'a>(env: Env<'a>, pid: Term<'a>) -> NifResult<Term<'a>> {
+    let handle = crate::ffi::register_component_target(pid)?;
+    Ok((handle as i64).encode(env))
 }
 
 #[rustler::nif(schedule = "DirtyCpu")]

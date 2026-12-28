@@ -13,7 +13,8 @@ defmodule Dala.Screen.Manager do
 
   @doc "Starts the screen manager (supervision child spec)."
   @spec start_link(keyword()) :: GenServer.on_start()
-  def start_link(_opts) do
+  def start_link(opts \\ []) do
+    _ = opts
     GenServer.start_link(__MODULE__, :ok, name: __MODULE__)
   end
 

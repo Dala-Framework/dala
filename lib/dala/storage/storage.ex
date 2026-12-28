@@ -69,7 +69,8 @@ defmodule Dala.Storage.Storage do
   @spec resolve_dir(atom()) :: {:ok, String.t()} | {:error, term()}
   def resolve_dir(location) when location in @locations do
     if native_platform() in [:ios, :android] do
-      with {:ok, path} <- safe_native_dir(location),
+      with {:ok, raw_path} <- safe_native_dir(location),
+           path = normalize_dir_path(raw_path),
            :ok <- ensure_directory(path) do
         {:ok, path}
       end
@@ -83,13 +84,21 @@ defmodule Dala.Storage.Storage do
     end
   end
 
+  defp normalize_dir_path(path) when is_binary(path) do
+    case String.trim_trailing(path, "/") do
+      "" -> "/"
+      trimmed -> trimmed
+    end
+  end
+
   def resolve_dir(_location), do: {:error, :unknown_location}
 
   @doc false
   @spec resolve_platform_dir(atom()) :: {:ok, String.t()} | {:error, term()}
   def resolve_platform_dir(location) when is_atom(location) do
     if native_platform() in [:ios, :android] do
-      with {:ok, path} <- safe_native_dir(location),
+      with {:ok, raw_path} <- safe_native_dir(location),
+           path = normalize_dir_path(raw_path),
            :ok <- ensure_directory(path) do
         {:ok, path}
       end

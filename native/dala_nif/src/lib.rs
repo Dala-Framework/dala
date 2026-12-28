@@ -5,6 +5,7 @@ use std::sync::Mutex;
 mod android;
 mod callbacks;
 mod common;
+mod ffi;
 #[cfg(target_os = "ios")]
 mod ios;
 mod nifs;
@@ -45,6 +46,13 @@ pub(crate) fn term_or_error<'a>(env: Env<'a>, opt: Option<Term<'a>>) -> NifResul
 
 fn error_tuple<'a>(env: Env<'a>, message: &str) -> Term<'a> {
     (atom(env, "error"), message.to_string()).encode(env)
+}
+
+fn term_to_string(term: Term) -> NifResult<String> {
+    match term.decode::<String>() {
+        Ok(s) => Ok(s),
+        Err(_) => term.atom_to_string(),
+    }
 }
 
 #[cfg(target_os = "ios")]
@@ -132,25 +140,6 @@ pub(crate) fn register_bluetooth_callbacks() {
     // No-op on non-iOS platforms
 }
 
-// Deliver webview eval result to Elixir
-#[no_mangle]
-#[allow(clippy::not_unsafe_ptr_arg_deref)]
-pub extern "C" fn dala_deliver_webview_eval_result(json_utf8: *const std::ffi::c_char) {
-    if json_utf8.is_null() {
-        return;
-    }
-
-    let json = {
-        let cstr = unsafe { std::ffi::CStr::from_ptr(json_utf8) };
-        match cstr.to_str() {
-            Ok(s) => s.to_string(),
-            Err(_) => return,
-        }
-    };
-
-    callbacks::deliver(callbacks::CallbackMessage::WebviewEvalResult(json));
-}
-
 // ============================================================================
 // Platform
 // ============================================================================
@@ -180,8 +169,8 @@ fn log<'a>(env: Env<'a>, msg: Term<'a>) -> NifResult<Term<'a>> {
 
 #[rustler::nif]
 fn log_level<'a>(env: Env<'a>, level: Term<'a>, msg: Term<'a>) -> NifResult<Term<'a>> {
-    let level_str: String = level.decode()?;
-    let msg_str: String = msg.decode()?;
+    let level_str: String = term_to_string(level)?;
+    let msg_str: String = term_to_string(msg)?;
     platform_log_with_level(&level_str, &msg_str);
     ok(env)
 }
@@ -192,7 +181,7 @@ fn log_level<'a>(env: Env<'a>, level: Term<'a>, msg: Term<'a>) -> NifResult<Term
 
 #[rustler::nif]
 fn set_transition<'a>(env: Env<'a>, transition: Term<'a>) -> NifResult<Term<'a>> {
-    let s: String = transition.decode()?;
+    let s: String = term_to_string(transition)?;
     set_transition_internal(&s);
     ok(env)
 }
@@ -226,8 +215,8 @@ fn set_taps<'a>(env: Env<'a>, _taps: Term<'a>) -> NifResult<Term<'a>> {
 }
 
 #[rustler::nif]
-fn register_tap<'a>(env: Env<'a>, _pid: Term<'a>) -> NifResult<Term<'a>> {
-    let handle = register_tap_internal();
+fn register_tap<'a>(env: Env<'a>, target: Term<'a>) -> NifResult<Term<'a>> {
+    let handle = ffi::register_event_target(env, target)?;
     Ok((handle as i64).encode(env))
 }
 
@@ -300,8 +289,10 @@ fn clipboard_put<'a>(env: Env<'a>, text: Term<'a>) -> NifResult<Term<'a>> {
 
 #[rustler::nif(schedule = "DirtyCpu")]
 fn clipboard_get<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
-    let result = platform_clipboard_get(env);
-    term_or_error(env, result)
+    match platform_clipboard_get(env) {
+        Some(term) => Ok(term),
+        None => Ok(atom(env, "empty")),
+    }
 }
 
 #[rustler::nif(schedule = "DirtyCpu")]

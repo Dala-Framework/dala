@@ -77,9 +77,6 @@ fn device_set_dispatcher<'a>(env: Env<'a>, pid: Term<'a>) -> NifResult<Term<'a>>
     let local_pid: rustler::types::LocalPid = pid.decode()?;
     callbacks::set_dispatcher(local_pid);
 
-    #[cfg(target_os = "ios")]
-    crate::register_bluetooth_callbacks();
-
     ok(env)
 }
 

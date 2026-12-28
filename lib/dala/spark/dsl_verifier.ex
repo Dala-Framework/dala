@@ -99,9 +99,11 @@ defmodule Dala.Spark.DslVerifier do
       forms
       |> Enum.flat_map(fn
         {:function, _anno, :handle_event, 3, clauses} ->
-          for {:clause, _a2, [{:atom, _a3, name} | _args], _guards, _body} <- clauses,
-              is_atom(name),
-              do: name
+          clauses
+          |> Enum.map(fn {:clause, _a2, [pattern | _args], _guards, _body} ->
+            event_name_from_pattern(pattern)
+          end)
+          |> Enum.reject(&is_nil/1)
 
         _ ->
           []
@@ -111,6 +113,43 @@ defmodule Dala.Spark.DslVerifier do
       _ -> []
     end
   end
+
+  # Extracts the logical event tag from a handle_event/3 clause head.
+  # Handles plain `:save` atoms as well as tuple events such as
+  # `{:change, :volume, value}` or `{:tap, {:list, id, :select, index}}`.
+  defp event_name_from_pattern({:atom, _anno, name}) when is_atom(name), do: name
+
+  defp event_name_from_pattern({:tuple, _anno, elems}) do
+    case elems do
+      [{:atom, _, :tap}, {:tuple, _, [{:atom, _, :list}, _, {:atom, _, :select} | _]} | _] ->
+        :select
+
+      [{:atom, _, kind}, {:atom, _, tag} | _]
+      when kind in [
+             :change,
+             :tap,
+             :select,
+             :focus,
+             :blur,
+             :submit,
+             :action,
+             :swipe,
+             :long_press,
+             :double_tap
+           ] and
+             is_atom(tag) ->
+        tag
+
+      [{:atom, _, kind} | _]
+      when kind in [:select, :action, :back] ->
+        kind
+
+      _ ->
+        nil
+    end
+  end
+
+  defp event_name_from_pattern(_), do: nil
 
   # ── Attribute verification ──────────────────────────────────────────────────
 
@@ -463,25 +502,30 @@ defmodule Dala.Spark.DslVerifier do
       end)
 
     # Inverse check: handlers defined but never referenced from the tree are
-    # usually dead code or a typo'd on_tap:
+    # usually dead code or a typo'd on_tap. Screens that build their UI in a
+    # manual render/1 (no DSL entities) cannot be checked this way.
     referenced_names = MapSet.new(declared, fn {h, _} -> h end)
 
     unused_warnings =
-      defined_handlers
-      |> Enum.map(fn
-        %{name: name} -> name
-        name when is_atom(name) -> name
-      end)
-      |> Enum.reject(&(&1 in referenced_names))
-      |> Enum.map(fn handler ->
-        %{
-          type: :info,
-          module: module,
-          line: 0,
-          message:
-            "handle_event(:#{handler}, _, _) is defined in #{inspect(module)} but never referenced from the UI tree"
-        }
-      end)
+      if entities == [] do
+        []
+      else
+        defined_handlers
+        |> Enum.map(fn
+          %{name: name} -> name
+          name when is_atom(name) -> name
+        end)
+        |> Enum.reject(&(&1 in referenced_names))
+        |> Enum.map(fn handler ->
+          %{
+            type: :info,
+            module: module,
+            line: 0,
+            message:
+              "handle_event(:#{handler}, _, _) is defined in #{inspect(module)} but never referenced from the UI tree"
+          }
+        end)
+      end
 
     missing_warnings ++ unused_warnings
   end

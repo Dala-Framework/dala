@@ -1,0 +1,17 @@
+[
+{
+  "directory": "/Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/.cxx/Debug/6v5t6z6t/arm64-v8a",
+  "command": "/Users/manhvu/Library/Android/sdk/ndk/25.1.8937393/toolchains/llvm/prebuilt/darwin-x86_64/bin/clang --target=aarch64-none-linux-android28 --sysroot=/Users/manhvu/Library/Android/sdk/ndk/25.1.8937393/toolchains/llvm/prebuilt/darwin-x86_64/sysroot -DSTATIC_ERLANG_NIF -Dverifyapp_EXPORTS -I/Volumes/Manh500G1/Dala/dala/android/jni -I/Users/manhvu/.dala/cache/otp-android-73ba6e0f/erts-16.3/include -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security  -fno-limit-debug-info  -fPIC -o CMakeFiles/verifyapp.dir/beam_jni.c.o -c /Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/src/main/jni/beam_jni.c",
+  "file": "/Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/src/main/jni/beam_jni.c"
+},
+{
+  "directory": "/Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/.cxx/Debug/6v5t6z6t/arm64-v8a",
+  "command": "/Users/manhvu/Library/Android/sdk/ndk/25.1.8937393/toolchains/llvm/prebuilt/darwin-x86_64/bin/clang --target=aarch64-none-linux-android28 --sysroot=/Users/manhvu/Library/Android/sdk/ndk/25.1.8937393/toolchains/llvm/prebuilt/darwin-x86_64/sysroot -DSQLITE_THREADSAFE=1 -Dsqlite3_nif_EXPORTS -I/Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/src/main/jni/../../../../../deps/exqlite/c_src -I/Users/manhvu/.dala/cache/otp-android-73ba6e0f/erts-16.3/include -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security  -fno-limit-debug-info  -fPIC -o CMakeFiles/sqlite3_nif.dir/Volumes/Manh500G1/Dala/dala/examples/verify_app/deps/exqlite/c_src/sqlite3_nif.c.o -c /Volumes/Manh500G1/Dala/dala/examples/verify_app/deps/exqlite/c_src/sqlite3_nif.c",
+  "file": "/Volumes/Manh500G1/Dala/dala/examples/verify_app/deps/exqlite/c_src/sqlite3_nif.c"
+},
+{
+  "directory": "/Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/.cxx/Debug/6v5t6z6t/arm64-v8a",
+  "command": "/Users/manhvu/Library/Android/sdk/ndk/25.1.8937393/toolchains/llvm/prebuilt/darwin-x86_64/bin/clang --target=aarch64-none-linux-android28 --sysroot=/Users/manhvu/Library/Android/sdk/ndk/25.1.8937393/toolchains/llvm/prebuilt/darwin-x86_64/sysroot -DSQLITE_THREADSAFE=1 -Dsqlite3_nif_EXPORTS -I/Volumes/Manh500G1/Dala/dala/examples/verify_app/android/app/src/main/jni/../../../../../deps/exqlite/c_src -I/Users/manhvu/.dala/cache/otp-android-73ba6e0f/erts-16.3/include -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security  -fno-limit-debug-info  -fPIC -o CMakeFiles/sqlite3_nif.dir/Volumes/Manh500G1/Dala/dala/examples/verify_app/deps/exqlite/c_src/sqlite3.c.o -c /Volumes/Manh500G1/Dala/dala/examples/verify_app/deps/exqlite/c_src/sqlite3.c",
+  "file": "/Volumes/Manh500G1/Dala/dala/examples/verify_app/deps/exqlite/c_src/sqlite3.c"
+}
+]

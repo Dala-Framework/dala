@@ -351,7 +351,7 @@ defmodule Dala.ML.Gpu.Inference do
   # ── Private: frame conversion ─────────────────────────────────────────────
 
   # Convert an ExCubecl.VideoFrame or binary to a GPU buffer.
-  defp frame_to_buffer(%ExCubecl.VideoFrame{handle: handle, width: w, height: h}) do
+  defp frame_to_buffer(%{__struct__: ExCubecl.VideoFrame, handle: handle, width: w, height: h}) do
     # ExCubecl.VideoFrame.handle is a GPU buffer reference (ResourceArc)
     # Wrap it in a Dala.Gpu.Compute.Buffer struct for use with Compute functions
     shape = {1, h, w, 3}
