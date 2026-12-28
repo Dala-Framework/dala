@@ -33,7 +33,7 @@ defmodule Dala.ScreenExtraCoverageTest do
   end
 
   defmodule ScreenA do
-    use Dala.Screen
+    use Dala.Screen, event_delivery: :legacy
 
     def mount(params, _session, socket) do
       {:ok, socket |> Socket.assign(:name, :a) |> Socket.assign(:params, params)}
@@ -88,7 +88,7 @@ defmodule Dala.ScreenExtraCoverageTest do
   end
 
   defmodule ScreenB do
-    use Dala.Screen
+    use Dala.Screen, event_delivery: :legacy
 
     def mount(params, _session, socket), do: {:ok, Socket.assign(socket, :params, params)}
 
@@ -222,13 +222,13 @@ defmodule Dala.ScreenExtraCoverageTest do
     Process.sleep(10)
     assert GenServer.call(pid, :get_socket).assigns.info_received
 
-    # renders include event targets
-    calls = MockNif.calls()
+    # renders prepare generation-scoped event registrations
+    socket = GenServer.call(pid, :get_socket)
+    assert map_size(Dala.Socket.get_dala(socket, :event_registry, %{})) >= 2
+    assert Dala.Socket.get_dala(socket, :render_id, 0) > 0
 
-    assert Enum.any?(calls, fn
-             {:register_tap, _} -> true
-             _ -> false
-           end)
+    calls = MockNif.calls()
+    assert Enum.any?(calls, fn {name, _} -> name in [:set_root_binary, :apply_patches] end)
   end
 
   test "safe area helpers and direct socket state transitions" do

@@ -80,7 +80,9 @@ defmodule Dala.TestRpcCoverageTest do
     assert [{[0], %{props: %{text: "Hi"}}}] = Test.find(node, "Hi")
 
     assert :ok == Test.tap(node, :tap_tag)
-    assert_receive {:message, {:tap, :tap_tag}}
+    assert_receive {:message, {:dala_event, %Dala.Event.Address{id: :tap_tag}, :tap, nil}}
+    assert :ok == Test.change(node, :email, "a@b")
+    assert_receive {:message, {:dala_event, %Dala.Event.Address{id: :email}, :change, "a@b"}}
 
     assert :ok == Test.back(node)
     assert_receive {:message, {:dala, :back}}

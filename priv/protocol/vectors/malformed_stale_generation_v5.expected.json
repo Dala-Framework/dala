@@ -1,0 +1,6 @@
+{
+  "applied_generation": 7,
+  "base": "patch_ops_base_v5.bin",
+  "error_kind": "stale_generation",
+  "message": "malformed"
+}

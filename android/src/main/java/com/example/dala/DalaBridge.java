@@ -4,6 +4,7 @@ import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothGattDescriptor;
 import android.bluetooth.BluetoothGattCharacteristic;
 import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothManager;
@@ -17,7 +18,6 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
-import android.net.wifi.ScanResult;
 import android.content.BroadcastReceiver;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -35,6 +35,8 @@ import android.nfc.Tag;
 import android.nfc.tech.Ndef;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelUuid;
+import android.os.PowerManager;
 import android.util.Log;
 
 import java.util.ArrayList;
@@ -51,7 +53,12 @@ public class DalaBridge {
     private static final String TAG = "DalaBridge";
 
     private static Context appContext;
+    private static Context context;
     private static BluetoothManager bluetoothManager;
+
+    private static Context getContext() {
+        return context != null ? context : appContext;
+    }
     private static BluetoothAdapter bluetoothAdapter;
     private static BluetoothLeScanner bleScanner;
     private static Handler mainHandler;
@@ -104,6 +111,7 @@ public class DalaBridge {
      */
     public static void init(Context context) {
         appContext = context.getApplicationContext();
+        DalaBridge.context = context;
         bluetoothManager = (BluetoothManager) appContext.getSystemService(Context.BLUETOOTH_SERVICE);
         if (bluetoothManager != null) {
             bluetoothAdapter = bluetoothManager.getAdapter();
@@ -127,26 +135,96 @@ public class DalaBridge {
      * @param data       Binary-encoded UI tree (Dala binary protocol v3)
      * @param transition Navigation transition type (e.g. "none", "push", "pop")
      */
-    public static boolean setRootFromBinary(byte[] data, String transition) {
-        try {
-            DalaBinaryProtocol.Node root = DalaBinaryProtocol.decodeFullTree(data);
-            Log.i(TAG, "setRootFromBinary: decoded v4 tree root=" + root.id
-                    + ", transition=" + transition);
-            // Compose rendering integration is tracked separately.
-            return true;
-        } catch (DalaBinaryProtocol.ProtocolException e) {
-            Log.e(TAG, "setRootFromBinary: " + e.getMessage());
-            return false;
-        }
+    public interface UiListener {
+        void onTreeUpdated(DalaBinaryProtocol.Node tree, String transition);
     }
 
-    /**
-     * Incremental patches are not wired to Compose yet; report failure so the
-     * renderer falls back to a full-tree render.
-     */
+    private static volatile UiListener uiListener;
+    private static volatile DalaUiPipeline uiPipeline;
+
+    public static void setUiListener(UiListener listener) {
+        uiListener = listener;
+    }
+
+    private static DalaUiPipeline ensureUiPipeline() {
+        DalaUiPipeline pipeline = uiPipeline;
+        if (pipeline == null) {
+            synchronized (DalaBridge.class) {
+                pipeline = uiPipeline;
+                if (pipeline == null) {
+                    Handler handler = mainHandler;
+                    if (handler == null) {
+                        handler = new Handler(Looper.getMainLooper());
+                        mainHandler = handler;
+                    }
+                    final Handler dispatchHandler = handler;
+                    pipeline = new DalaUiPipeline(
+                            task -> dispatchHandler.post(task),
+                            (tree, transition) -> {
+                                UiListener listener = uiListener;
+                                if (listener != null) listener.onTreeUpdated(tree, transition);
+                            });
+                    uiPipeline = pipeline;
+                }
+            }
+        }
+        return pipeline;
+    }
+
+    public static boolean setRootFromBinary(byte[] data, String transition) {
+        boolean accepted = ensureUiPipeline().setRootFromBinary(data, transition);
+        if (accepted) {
+            Log.i(TAG, "setRootFromBinary: accepted v5 tree transition=" + transition);
+        } else {
+            Log.e(TAG, "setRootFromBinary: rejected malformed or stale tree");
+        }
+        return accepted;
+    }
+
     public static boolean applyPatches(byte[] data) {
-        Log.w(TAG, "applyPatches: not supported on Android yet (" + data.length + " bytes)");
-        return false;
+        boolean accepted = ensureUiPipeline().applyPatches(data);
+        if (accepted) {
+            Log.i(TAG, "applyPatches: accepted v5 patch frame (" + data.length + " bytes)");
+        } else {
+            Log.w(TAG, "applyPatches: rejected malformed or stale patch frame");
+        }
+        return accepted;
+    }
+
+    public static DalaBinaryProtocol.Node getRetainedTree() {
+        return ensureUiPipeline().retainedTree();
+    }
+
+    // Typed UI event senders (implemented in native/dala_nif/ffi.rs + android.rs JNI).
+    private static native void nativeUiEventVoid(long regId, int kind);
+    private static native void nativeUiEventString(long regId, int kind, String value);
+    private static native void nativeUiEventBool(long regId, int kind, boolean value);
+    private static native void nativeUiEventDouble(long regId, int kind, double value);
+    private static native void nativeUiEventJson(long regId, int kind, String json);
+    private static native void nativeUiComponentEvent(long handle, String event, String payloadJson);
+
+    public static void uiEventVoid(long regId, int kind) {
+        nativeUiEventVoid(regId, kind);
+    }
+
+    public static void uiEventString(long regId, int kind, String value) {
+        nativeUiEventString(regId, kind, value == null ? "" : value);
+    }
+
+    public static void uiEventBool(long regId, int kind, boolean value) {
+        nativeUiEventBool(regId, kind, value);
+    }
+
+    public static void uiEventDouble(long regId, int kind, double value) {
+        nativeUiEventDouble(regId, kind, value);
+    }
+
+    public static void uiEventJson(long regId, int kind, String json) {
+        nativeUiEventJson(regId, kind, json == null ? "{}" : json);
+    }
+
+    public static void uiComponentEvent(long handle, String event, String payloadJson) {
+        nativeUiComponentEvent(handle, event, payloadJson == null ? "{}" : payloadJson);
     }
 
     // ========================================================================

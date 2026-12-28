@@ -5,14 +5,25 @@ use serde_json::{Map as JsonMap, Number as JsonNumber, Value as JsonValue};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-fn header(msg_type: u8, count: u32) -> Vec<u8> {
+fn next_generation() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(10);
+    NEXT.fetch_add(1, Ordering::SeqCst)
+}
+
+fn header_with_generation(msg_type: u8, count: u32, generation: u64) -> Vec<u8> {
     let mut bytes = vec![MAGIC_BYTE_0, MAGIC_BYTE_1];
     bytes.extend_from_slice(&VERSION.to_le_bytes());
     bytes.extend_from_slice(&0u16.to_le_bytes());
     bytes.push(msg_type);
     bytes.push(0);
+    bytes.extend_from_slice(&generation.to_le_bytes());
     bytes.extend_from_slice(&count.to_le_bytes());
     bytes
+}
+
+fn header(msg_type: u8, count: u32) -> Vec<u8> {
+    header_with_generation(msg_type, count, next_generation())
 }
 
 fn empty_props() -> Vec<u8> {
@@ -29,11 +40,21 @@ fn props(entries: &[(u8, Vec<u8>)]) -> Vec<u8> {
     out
 }
 
-fn node_record(
+fn events_section(events: &[(u8, u64)]) -> Vec<u8> {
+    let mut out = (events.len() as u16).to_le_bytes().to_vec();
+    for (kind, reg_id) in events {
+        out.push(*kind);
+        out.extend_from_slice(&reg_id.to_le_bytes());
+    }
+    out
+}
+
+fn node_record_with_events(
     id: u64,
     kind: u8,
     layout_hash: u64,
     props_section: &[u8],
+    events: &[(u8, u64)],
     child_ids: &[u64],
     children: &[Vec<u8>],
 ) -> Vec<u8> {
@@ -42,6 +63,7 @@ fn node_record(
     out.push(kind);
     out.extend_from_slice(&layout_hash.to_le_bytes());
     out.extend_from_slice(props_section);
+    out.extend_from_slice(&events_section(events));
     out.extend_from_slice(&(child_ids.len() as u32).to_le_bytes());
     for child_id in child_ids {
         out.extend_from_slice(&child_id.to_le_bytes());
@@ -52,8 +74,19 @@ fn node_record(
     out
 }
 
+fn node_record(
+    id: u64,
+    kind: u8,
+    layout_hash: u64,
+    props_section: &[u8],
+    child_ids: &[u64],
+    children: &[Vec<u8>],
+) -> Vec<u8> {
+    node_record_with_events(id, kind, layout_hash, props_section, &[], child_ids, children)
+}
+
 fn full_tree(root: &[u8], count: u32) -> Vec<u8> {
-    let mut bytes = header(MSG_TYPE_FULL_TREE, count);
+    let mut bytes = header_with_generation(MSG_TYPE_FULL_TREE, count, 1);
     bytes.extend_from_slice(root);
     bytes
 }
@@ -267,7 +300,6 @@ fn test_full_tree_decodes_all_property_tags() {
         (FIELD_TITLE, b"t".to_vec()),
         (FIELD_COLOR, b"red".to_vec()),
         (FIELD_BACKGROUND, b"blue".to_vec()),
-        (FIELD_ON_TAP, 7u64.to_le_bytes().to_vec()),
         (FIELD_WIDTH, 10.5f32.to_le_bytes().to_vec()),
         (FIELD_HEIGHT, 20.0f32.to_le_bytes().to_vec()),
         (FIELD_PADDING, 2.0f32.to_le_bytes().to_vec()),
@@ -280,9 +312,6 @@ fn test_full_tree_decodes_all_property_tags() {
         (FIELD_ALIGN_ITEMS, vec![ENUM_ALIGN_ITEMS_STRETCH]),
         (FIELD_THICKNESS, 0.5f32.to_le_bytes().to_vec()),
         (FIELD_FIXED_SIZE, 4.0f32.to_le_bytes().to_vec()),
-        (FIELD_ON_CHANGE, 8u64.to_le_bytes().to_vec()),
-        (FIELD_ON_ACTION, 9u64.to_le_bytes().to_vec()),
-        (FIELD_ON_DISMISS, 10u64.to_le_bytes().to_vec()),
         (FIELD_LABEL, b"lbl".to_vec()),
         (FIELD_URL, b"https://x".to_vec()),
         (FIELD_PLACEHOLDER, b"ph".to_vec()),
@@ -307,7 +336,6 @@ fn test_full_tree_decodes_all_property_tags() {
     assert_eq!(p.title.as_deref(), Some("t"));
     assert_eq!(p.color.as_deref(), Some("red"));
     assert_eq!(p.background.as_deref(), Some("blue"));
-    assert_eq!(p.on_tap, Some(7));
     assert_eq!(p.width, Some(10.5));
     assert_eq!(p.height, Some(20.0));
     assert_eq!(p.padding, Some(2.0));
@@ -317,9 +345,6 @@ fn test_full_tree_decodes_all_property_tags() {
     assert_eq!(p.align_items, crate::tree::AlignItems::Stretch);
     assert_eq!(p.thickness, Some(0.5));
     assert_eq!(p.fixed_size, Some(4.0));
-    assert_eq!(p.on_change, Some(8));
-    assert_eq!(p.on_action, Some(9));
-    assert_eq!(p.on_dismiss, Some(10));
     assert_eq!(p.label.as_deref(), Some("lbl"));
     assert_eq!(p.url.as_deref(), Some("https://x"));
     assert_eq!(p.placeholder.as_deref(), Some("ph"));
@@ -453,6 +478,7 @@ fn test_full_tree_errors_and_limits() {
     limit_node.push(NODE_COLUMN);
     limit_node.extend_from_slice(&0u64.to_le_bytes());
     limit_node.extend_from_slice(&empty_props());
+    limit_node.extend_from_slice(&0u16.to_le_bytes());
     limit_node.extend_from_slice(&(MAX_CHILDREN_PER_NODE as u32 + 1).to_le_bytes());
     let limit_bytes = full_tree(&limit_node, 1);
     assert_eq!(
@@ -488,6 +514,7 @@ fn test_layout_hash_matches_canonical_vectors() {
         id: 1,
         kind: NodeKind::Text,
         props: Props::default(),
+        event_bindings: vec![],
         parent: None,
         children: vec![],
         layout: Layout::default(),
@@ -509,6 +536,7 @@ fn test_layout_hash_matches_canonical_vectors() {
             align_items: crate::tree::AlignItems::Stretch,
             ..Props::default()
         },
+        event_bindings: vec![],
         parent: None,
         children: vec![],
         layout: Layout::default(),
@@ -873,13 +901,6 @@ fn props_to_json(props: &Props) -> JsonValue {
             }
         };
     }
-    macro_rules! put_u64 {
-        ($key:expr, $field:ident) => {
-            if let Some(value) = props.$field {
-                map.insert($key.to_string(), JsonValue::Number(value.into()));
-            }
-        };
-    }
     macro_rules! put_bool {
         ($key:expr, $field:ident) => {
             if let Some(value) = props.$field {
@@ -899,7 +920,6 @@ fn props_to_json(props: &Props) -> JsonValue {
     put_str!("title", title);
     put_str!("color", color);
     put_str!("background", background);
-    put_u64!("on_tap", on_tap);
     put_f32!("width", width);
     put_f32!("height", height);
     put_f32!("padding", padding);
@@ -941,9 +961,6 @@ fn props_to_json(props: &Props) -> JsonValue {
     );
     put_f32!("thickness", thickness);
     put_f32!("fixed_size", fixed_size);
-    put_u64!("on_change", on_change);
-    put_u64!("on_action", on_action);
-    put_u64!("on_dismiss", on_dismiss);
     put_str!("label", label);
     put_str!("url", url);
     put_str!("placeholder", placeholder);
@@ -1046,6 +1063,36 @@ fn assert_tree_matches(tree: &Tree, root_id: u64, expected_nodes: &[JsonValue], 
             name,
             id
         );
+
+        let expected_events: Vec<JsonValue> = expected["events"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .map(|e| {
+                        serde_json::json!({
+                            "kind": e["kind"].as_str().unwrap(),
+                            "reg_id": e["reg_id"].as_u64().unwrap(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let actual_events: Vec<JsonValue> = node
+            .event_bindings
+            .iter()
+            .map(|b| {
+                serde_json::json!({
+                    "kind": event_kind_name(b.kind).unwrap(),
+                    "reg_id": b.reg_id,
+                })
+            })
+            .collect();
+        assert_eq!(
+            actual_events, expected_events,
+            "{}: node {} events",
+            name, id
+        );
     }
 }
 
@@ -1076,6 +1123,12 @@ fn test_golden_vectors() {
             "full_tree" => {
                 let tree = decode_full_tree(&bytes)
                     .unwrap_or_else(|e| panic!("{}: decode_tree failed: {}", name, e));
+                assert_eq!(
+                    tree.generation,
+                    expected["generation"].as_u64().unwrap(),
+                    "{}: generation",
+                    name
+                );
                 assert_tree_matches(
                     &tree,
                     expected["root_id"].as_u64().unwrap(),
@@ -1089,6 +1142,12 @@ fn test_golden_vectors() {
                 let mut tree = decode_full_tree(&base_bytes).unwrap();
                 apply_frame(&mut tree, &bytes)
                     .unwrap_or_else(|e| panic!("{}: apply_frame failed: {}", name, e));
+                assert_eq!(
+                    tree.generation,
+                    expected["generation"].as_u64().unwrap(),
+                    "{}: generation",
+                    name
+                );
                 assert_tree_matches(
                     &tree,
                     expected["result_root_id"].as_u64().unwrap(),
@@ -1097,6 +1156,19 @@ fn test_golden_vectors() {
                 );
             }
             "malformed" => {
+                if expected["error_kind"].as_str() == Some("stale_generation") {
+                    let base_path = dir.join(expected["base"].as_str().unwrap());
+                    let base_bytes = std::fs::read(base_path).unwrap();
+                    let base = decode_full_tree(&base_bytes).unwrap();
+                    let error = decode_and_apply(&base, &bytes).unwrap_err();
+                    assert!(
+                        matches!(error, ProtocolError::StaleGeneration { .. }),
+                        "{}: expected stale generation, got {:?}",
+                        name,
+                        error
+                    );
+                    continue;
+                }
                 let error = if name.contains("unknown_opcode") || name.contains("field_mask") {
                     decode_and_apply(&Tree::new(), &bytes).unwrap_err()
                 } else {
@@ -1104,9 +1176,10 @@ fn test_golden_vectors() {
                 };
 
                 match expected["error_kind"].as_str().unwrap_or("protocol_error") {
-                    "unsupported_version" => {
-                        assert!(matches!(error, ProtocolError::UnsupportedVersion(3)))
-                    }
+                    "unsupported_version" => assert!(matches!(
+                        error,
+                        ProtocolError::UnsupportedVersion(4)
+                    )),
                     "unknown_node_kind" => {
                         assert!(matches!(error, ProtocolError::UnknownNodeKind(250)))
                     }
@@ -1154,4 +1227,79 @@ fn test_concurrent_decode_and_apply_is_isolated() {
         tree.nodes.get(&2).unwrap().props.text.as_deref(),
         Some("Old")
     );
+}
+
+
+#[test]
+fn test_event_bindings_and_update_events() {
+    let node = node_record_with_events(
+        1,
+        NODE_BUTTON,
+        0,
+        &empty_props(),
+        &[(EVENT_TAP, 42), (EVENT_LONG_PRESS, 43)],
+        &[],
+        &[],
+    );
+    let tree = decode_full_tree(&full_tree(&node, 1)).unwrap();
+    let bindings = &tree.nodes.get(&1).unwrap().event_bindings;
+    assert_eq!(bindings.len(), 2);
+    assert_eq!(bindings[0].kind, EVENT_TAP);
+    assert_eq!(bindings[0].reg_id, 42);
+    assert_eq!(bindings[1].kind, EVENT_LONG_PRESS);
+    assert_eq!(bindings[1].reg_id, 43);
+
+    let mut update = vec![OP_UPDATE_EVENTS];
+    update.extend_from_slice(&1u64.to_le_bytes());
+    update.extend_from_slice(&events_section(&[(EVENT_CHANGE, 77)]));
+    let frame = frame(&[update]);
+    let updated = decode_and_apply(&tree, &frame).unwrap();
+    let updated_bindings = &updated.nodes.get(&1).unwrap().event_bindings;
+    assert_eq!(updated_bindings.len(), 1);
+    assert_eq!(updated_bindings[0].kind, EVENT_CHANGE);
+    assert_eq!(updated_bindings[0].reg_id, 77);
+}
+
+#[test]
+fn test_malformed_event_bindings_are_rejected() {
+    let bad_kind = vec![OP_UPDATE_EVENTS]
+        .into_iter()
+        .chain(1u64.to_le_bytes())
+        .chain(1u16.to_le_bytes())
+        .chain(vec![250u8])
+        .chain(1u64.to_le_bytes())
+        .collect::<Vec<u8>>();
+    let tree = sample_tree();
+    let err = decode_and_apply(&tree, &frame(&[bad_kind])).unwrap_err();
+    assert_eq!(err, ProtocolError::UnknownEventKind(250));
+
+    let duplicate = vec![OP_UPDATE_EVENTS]
+        .into_iter()
+        .chain(1u64.to_le_bytes())
+        .chain(events_section(&[(EVENT_TAP, 1), (EVENT_TAP, 2)]))
+        .collect::<Vec<u8>>();
+    let err = decode_and_apply(&tree, &frame(&[duplicate])).unwrap_err();
+    assert_eq!(err, ProtocolError::DuplicateEventBinding(EVENT_TAP));
+}
+
+#[test]
+fn test_stale_generation_is_rejected() {
+    let node = node_record(1, NODE_TEXT, 0, &empty_props(), &[], &[]);
+    let full = header_with_generation(MSG_TYPE_FULL_TREE, 1, 5);
+    let mut bytes = full;
+    bytes.extend_from_slice(&node);
+    let tree = decode_full_tree(&bytes).unwrap();
+    assert_eq!(tree.generation, 5);
+
+    let stale = header_with_generation(MSG_TYPE_PATCH_FRAME, 0, 5);
+    assert_eq!(
+        decode_and_apply(&tree, &stale).unwrap_err(),
+        ProtocolError::StaleGeneration {
+            got: 5,
+            current: 5
+        }
+    );
+
+    let newer = header_with_generation(MSG_TYPE_PATCH_FRAME, 0, 6);
+    assert!(decode_and_apply(&tree, &newer).is_ok());
 }

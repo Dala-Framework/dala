@@ -14,6 +14,7 @@ defmodule Dala.Ui.Diff do
       {:replace, id, node}           # Replace entire node
       {:update_props, id, props}     # Update props on existing node (full replacement)
       {:patch_node, id, mask, props}  # Patch only changed fields (field-mask based)
+      {:update_events, id, events}  # Replace event bindings for the node
       {:insert, parent_id, index, node}  # Insert new node
       {:remove, id}                  # Remove node
 
@@ -45,6 +46,7 @@ defmodule Dala.Ui.Diff do
           {:replace, node_id(), Dala.Node.t()}
           | {:update_props, node_id(), map()}
           | {:patch_node, node_id(), non_neg_integer(), map()}
+          | {:update_events, node_id(), [{atom(), non_neg_integer()}]}
           | {:insert, node_id(), non_neg_integer(), Dala.Node.t()}
           | {:remove, node_id()}
 
@@ -95,13 +97,25 @@ defmodule Dala.Ui.Diff do
   # Same node - check for changes
   defp do_diff(%Dala.Node{id: _id, type: type} = old, %Dala.Node{type: type} = new) do
     props_patches = diff_props(old, new)
+    events_patches = diff_events(old, new)
     children_patches = diff_children(old, new)
-    props_patches ++ children_patches
+    props_patches ++ events_patches ++ children_patches
   end
 
   defp do_diff(%Dala.Node{id: id} = _old, %Dala.Node{} = new) do
     # Different type - full replacement
     [{:replace, id, new}]
+  end
+
+  defp diff_events(%Dala.Node{id: id, events: old_events}, %Dala.Node{events: new_events}) do
+    old_events = old_events || []
+    new_events = new_events || []
+
+    if old_events == new_events do
+      []
+    else
+      [{:update_events, id, new_events}]
+    end
   end
 
   # Props diff - use field-mask based patching when few fields changed,

@@ -9,22 +9,30 @@ device. For the underlying design, see [`event_model.md`](event_model.md).
 
 ## TL;DR
 
-All events arrive as messages to `handle_event/3` (for UI events) or `handle_info/2` (for device API results). Two shapes:
+UI events arrive at `handle_event(%Dala.Event.Address{}, event, payload, socket)` by default (canonical contract). Device API results still arrive at `handle_info/2`.
 
 ```elixir
-# UI events (most common) — arrive via handle_event/3:
-:save
-{:change, :email_changed, value}
-{:compose, :ime, %{phase: :committed, text: text}}  # IME composition
+def handle_event(%Dala.Event.Address{widget: :button, id: :save}, :tap, _payload, socket) do
+  {:noreply, socket}
+end
 
-# Canonical envelope (includes screen/component context):
-{:dala_event, %Dala.Event.Address{}, event_atom, payload}
+def handle_event(%Dala.Event.Address{id: :email}, :change, value, socket) do
+  # value is the typed change payload
+  {:noreply, socket}
+end
 ```
 
-Use simple atoms/tuples for taps, text, gestures. Use canonical for advanced routing.
-`Dala.Event.Bridge` converts simple → canonical automatically.
+Legacy `handle_event/3` shapes (`:save`, `{:change, :email, value}`) remain available as an opt-in shim:
 
-## Quick reference
+```elixir
+use Dala.Screen, event_delivery: :legacy
+```
+
+The native wire carries generation-scoped `reg_id` bindings; stale events are dropped before user handlers run. `Dala.Event.Bridge` remains for synthetic legacy messages, and `Dala.Event.Legacy` implements the screen shim.
+
+## Quick reference (opt-in legacy `event_delivery: :legacy` syntax)
+
+The examples in this section show the legacy `handle_event/3` event terms preserved by the shim. Canonical handlers receive `(%Address{}, event, payload, socket)`; the `event` atom and `payload` are the same values shown below.
 
 ### Taps and text input
 

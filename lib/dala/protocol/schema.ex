@@ -2,13 +2,13 @@ defmodule Dala.Protocol.Schema do
   @moduledoc """
   Loads and validates the canonical Dala binary protocol schema.
 
-  The schema at `priv/protocol/v4.json` is the single source of truth for the
+  The schema at `priv/protocol/v5.json` is the single source of truth for the
   wire format. Code generators and tests derive tables from it.
   """
 
   import Bitwise
 
-  @schema_rel_path Path.join(["priv", "protocol", "v4.json"])
+  @schema_rel_path Path.join(["priv", "protocol", "v5.json"])
 
   @type t :: map()
 
@@ -37,6 +37,8 @@ defmodule Dala.Protocol.Schema do
     validate_header!(schema)
     validate_kinds!(schema)
     validate_property_tags!(schema)
+    validate_event_kinds!(schema)
+    validate_event_encoding!(schema)
     validate_limits!(schema)
     schema
   end
@@ -50,7 +52,7 @@ defmodule Dala.Protocol.Schema do
     end
 
     cond do
-      schema["version"] != 4 -> raise "schema version must be 4"
+      schema["version"] != 5 -> raise "schema version must be 5"
       schema["magic"] != [0xDA, 0xA1] -> raise "schema magic must be [218, 161]"
       true -> :ok
     end
@@ -101,11 +103,36 @@ defmodule Dala.Protocol.Schema do
     end)
   end
 
+  defp validate_event_kinds!(schema) do
+    kinds = schema["event_kinds"] || raise "schema missing event_kinds"
+    ids = Enum.map(kinds, & &1["id"])
+    names = Enum.map(kinds, & &1["name"])
+
+    if length(Enum.uniq(ids)) != length(ids), do: raise("duplicate event kind ids")
+    if length(Enum.uniq(names)) != length(names), do: raise("duplicate event kind names")
+
+    sorted = Enum.sort(ids)
+
+    unless Enum.with_index(sorted) |> Enum.all?(fn {id, idx} -> id == idx end) do
+      raise "event kind ids must be contiguous starting at 0"
+    end
+
+    if List.last(sorted) > 255, do: raise("event kind id exceeds u8")
+  end
+
+  defp validate_event_encoding!(schema) do
+    enc = schema["event_encoding"] || raise "schema missing event_encoding"
+
+    unless enc["entry_size_bytes"] == 9 do
+      raise "event_encoding.entry_size_bytes must be 9"
+    end
+  end
+
   defp validate_limits!(schema) do
     limits = schema["limits"] || raise "schema missing limits"
 
     for key <-
-          ~w(max_tree_depth max_node_count max_op_count max_props_per_node max_children_per_node max_string_length) do
+          ~w(max_tree_depth max_node_count max_op_count max_props_per_node max_events_per_node max_children_per_node max_string_length max_events_payload) do
       value = limits[key]
       unless is_integer(value) and value > 0, do: raise("invalid limit #{key}")
     end
@@ -147,6 +174,12 @@ defmodule Dala.Protocol.Schema do
       end)
     end)
   end
+
+  @spec event_kind_ids(t()) :: %{String.t() => non_neg_integer()}
+  def event_kind_ids(schema), do: Map.new(schema["event_kinds"], &{&1["name"], &1["id"]})
+
+  @spec event_kind_names_by_id(t()) :: %{non_neg_integer() => String.t()}
+  def event_kind_names_by_id(schema), do: Map.new(schema["event_kinds"], &{&1["id"], &1["name"]})
 
   @spec opcodes(t()) :: %{String.t() => non_neg_integer()}
   def opcodes(schema), do: schema["opcodes"]

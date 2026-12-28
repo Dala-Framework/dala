@@ -260,8 +260,10 @@ defmodule Dala.DiffTest do
 
       {mask, changed} = Dala.Diff.compute_field_mask(old_props, new_props)
 
-      # All 12 known fields changed: 0x0001 | 0x0002 | 0x0004 | 0x0008 | 0x0010 | 0x0020 | 0x0040 | 0x0080 | 0x0100 | 0x0200 | 0x0400 | 0x0800 = 0x0FFF
-      assert mask == 0x0FFF
+      # Event props moved out of the property tag space in protocol v5, so
+      # on_tap has no field-mask bit; the other 11 layout fields keep bits 0-11
+      # minus the retired tag-5 bit (0x0010): 0x0FFF - 0x0010 = 0x0FEF.
+      assert mask == 0x0FEF
       assert map_size(changed) == 12
     end
 
@@ -524,9 +526,9 @@ defmodule Dala.DiffTest do
       binary = Dala.Renderer.encode_frame([{:remove, "test_id"}])
 
       <<0xDA::8, 0xA1::8, version::little-16, flags::little-16, msg_type::8, reserved::8,
-        op_count::little-32, opcode::8, _rest::binary>> = binary
+        _generation::little-64, op_count::little-32, opcode::8, _rest::binary>> = binary
 
-      assert version == 4
+      assert version == 5
       assert flags == 0
       assert msg_type == 2
       assert reserved == 0
@@ -538,10 +540,10 @@ defmodule Dala.DiffTest do
       node = %Dala.Node{id: "t1", type: :text, props: %{text: "Hello"}, children: []}
       binary = Dala.Renderer.encode_frame([{:insert, "root", 0, node}])
 
-      <<0xDA::8, 0xA1::8, version::little-16, 0::little-16, 2::8, 0::8, op_count::little-32,
-        opcode::8, _rest::binary>> = binary
+      <<0xDA::8, 0xA1::8, version::little-16, 0::little-16, 2::8, 0::8, _generation::little-64,
+        op_count::little-32, opcode::8, _rest::binary>> = binary
 
-      assert version == 4
+      assert version == 5
       assert op_count == 1
       assert opcode == 0x01
 
@@ -554,8 +556,8 @@ defmodule Dala.DiffTest do
     test "encode_frame handles update_props patch" do
       binary = Dala.Renderer.encode_frame([{:update_props, "b1", %{title: "Click"}}])
 
-      <<0xDA::8, 0xA1::8, 4::little-16, 0::little-16, 2::8, 0::8, 1::little-32, 0x03::8,
-        _rest::binary>> = binary
+      <<0xDA::8, 0xA1::8, 5::little-16, 0::little-16, 2::8, 0::8, _generation::little-64,
+        1::little-32, 0x03::8, _rest::binary>> = binary
 
       {:ok, [op]} = Decoder.decode_frame(binary)
       assert op.op == :update
@@ -572,8 +574,8 @@ defmodule Dala.DiffTest do
 
       binary = Dala.Renderer.encode_frame(patches)
 
-      <<0xDA::8, 0xA1::8, 4::little-16, 0::little-16, 2::8, 0::8, op_count::little-32,
-        _rest::binary>> = binary
+      <<0xDA::8, 0xA1::8, 5::little-16, 0::little-16, 2::8, 0::8, _generation::little-64,
+        op_count::little-32, _rest::binary>> = binary
 
       assert op_count == 2
       {:ok, [remove_op, insert_op]} = Decoder.decode_frame(binary)
@@ -604,16 +606,16 @@ defmodule Dala.DiffTest do
     test "encode_frame has no frame markers" do
       binary = Dala.Renderer.encode_frame([{:remove, "test_id"}])
 
-      # 12-byte v4 header, then the first opcode directly
-      <<_header::binary-size(12), first_opcode::8, _rest::binary>> = binary
+      # 20-byte v5 header, then the first opcode directly
+      <<_header::binary-size(20), first_opcode::8, _rest::binary>> = binary
       assert first_opcode == 0x02
     end
 
     test "encode_frame handles patch_node patch with u64 mask" do
       binary = Dala.Renderer.encode_frame([{:patch_node, "root", 0x0001, %{text: "World"}}])
 
-      <<0xDA::8, 0xA1::8, 4::little-16, 0::little-16, 2::8, 0::8, 1::little-32, 0x04::8,
-        id::little-64, mask::little-64, _rest::binary>> = binary
+      <<0xDA::8, 0xA1::8, 5::little-16, 0::little-16, 2::8, 0::8, _generation::little-64,
+        1::little-32, 0x04::8, id::little-64, mask::little-64, _rest::binary>> = binary
 
       assert id == Dala.Node.stable_id("root")
       assert mask == 0x0001
@@ -627,8 +629,8 @@ defmodule Dala.DiffTest do
       node = %Dala.Node{id: "root", type: :button, props: %{text: "Go"}, children: []}
       binary = Dala.Renderer.encode_frame([{:replace, "root", node}])
 
-      <<0xDA::8, 0xA1::8, 4::little-16, 0::little-16, 2::8, 0::8, 1::little-32, 0x09::8,
-        _rest::binary>> = binary
+      <<0xDA::8, 0xA1::8, 5::little-16, 0::little-16, 2::8, 0::8, _generation::little-64,
+        1::little-32, 0x09::8, _rest::binary>> = binary
 
       {:ok, [op]} = Decoder.decode_frame(binary)
       assert op.op == :replace_node
@@ -642,10 +644,10 @@ defmodule Dala.DiffTest do
       assert magic1 == 0xA1
     end
 
-    test "v4 header version field is 4" do
+    test "v5 header version field is 5" do
       binary = Dala.Renderer.encode_frame([{:remove, "x"}])
       <<0xDA::8, 0xA1::8, version::little-16, _rest::binary>> = binary
-      assert version == 4
+      assert version == 5
     end
   end
 
@@ -796,7 +798,7 @@ defmodule Dala.DiffTest do
     test "single remove patch frame contains one opcode" do
       binary = Dala.Renderer.encode_frame([{:remove, "x"}])
 
-      <<_header::binary-size(12), opcode::8, _body::binary>> = binary
+      <<_header::binary-size(20), opcode::8, _body::binary>> = binary
       assert opcode == 0x02
       {:ok, ops} = Decoder.decode_frame(binary)
       assert length(ops) == 1
@@ -811,8 +813,8 @@ defmodule Dala.DiffTest do
 
       binary = Dala.Renderer.encode_frame(patches)
 
-      <<0xDA::8, 0xA1::8, 4::little-16, 0::little-16, 2::8, 0::8, count::little-32,
-        _rest::binary>> = binary
+      <<0xDA::8, 0xA1::8, 5::little-16, 0::little-16, 2::8, 0::8, _generation::little-64,
+        count::little-32, _rest::binary>> = binary
 
       assert count == 2
       {:ok, ops} = Decoder.decode_frame(binary)
@@ -822,10 +824,10 @@ defmodule Dala.DiffTest do
     test "empty patch list produces a valid empty v4 frame" do
       binary = Dala.Renderer.encode_frame([])
 
-      <<0xDA::8, 0xA1::8, version::little-16, 0::little-16, msg_type::8, 0::8, count::little-32>> =
-        binary
+      <<0xDA::8, 0xA1::8, version::little-16, 0::little-16, msg_type::8, 0::8,
+        _generation::little-64, count::little-32>> = binary
 
-      assert version == 4
+      assert version == 5
       assert msg_type == 2
       assert count == 0
       assert {:ok, []} = Decoder.decode_frame(binary)
@@ -834,8 +836,8 @@ defmodule Dala.DiffTest do
     test "patch_node patch is properly encoded in frame" do
       binary = Dala.Renderer.encode_frame([{:patch_node, "root", 0x0001, %{text: "New"}}])
 
-      <<0xDA::8, 0xA1::8, 4::little-16, 0::little-16, 2::8, 0::8, count::little-32, 0x04::8,
-        _rest::binary>> = binary
+      <<0xDA::8, 0xA1::8, 5::little-16, 0::little-16, 2::8, 0::8, _generation::little-64,
+        count::little-32, 0x04::8, _rest::binary>> = binary
 
       assert count == 1
       {:ok, [op]} = Decoder.decode_frame(binary)
@@ -847,28 +849,28 @@ defmodule Dala.DiffTest do
       node = %Dala.Node{id: "t1", type: :text, props: %{text: "Hello"}, children: []}
       binary = Dala.Renderer.encode_frame([{:insert, "root", 0, node}])
 
-      <<_header::binary-size(12), create_opcode::8, _rest::binary>> = binary
+      <<_header::binary-size(20), create_opcode::8, _rest::binary>> = binary
       assert create_opcode == 0x01
     end
 
     test "remove patch starts with REMOVE opcode (0x02)" do
       binary = Dala.Renderer.encode_frame([{:remove, "test_id"}])
 
-      <<_header::binary-size(12), remove_opcode::8, _rest::binary>> = binary
+      <<_header::binary-size(20), remove_opcode::8, _rest::binary>> = binary
       assert remove_opcode == 0x02
     end
 
     test "update_props patch starts with UPDATE opcode (0x03)" do
       binary = Dala.Renderer.encode_frame([{:update_props, "root", %{text: "Updated"}}])
 
-      <<_header::binary-size(12), update_opcode::8, _rest::binary>> = binary
+      <<_header::binary-size(20), update_opcode::8, _rest::binary>> = binary
       assert update_opcode == 0x03
     end
 
     test "patch_node patch starts with PATCH_NODE opcode (0x04)" do
       binary = Dala.Renderer.encode_frame([{:patch_node, "root", 0x0001, %{text: "New"}}])
 
-      <<_header::binary-size(12), patch_opcode::8, _rest::binary>> = binary
+      <<_header::binary-size(20), patch_opcode::8, _rest::binary>> = binary
       assert patch_opcode == 0x04
     end
   end

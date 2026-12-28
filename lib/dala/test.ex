@@ -288,7 +288,29 @@ defmodule Dala.Test do
   """
   @spec tap(node(), atom()) :: :ok
   def tap(node, tag) do
-    :rpc.call(node, Process, :send, [:dala_screen, {:tap, tag}, []])
+    :rpc.call(node, Dala.Screen.Screen, :inject_event, [:dala_screen, :button, tag, :tap, nil])
+    :ok
+  end
+
+  @doc """
+  Send a canonical change event to the current screen for a widget tag.
+
+  Mirrors the native value-change path for text fields, toggles, sliders, and
+  pickers without going through platform accessibility actions.
+
+      Dala.Test.change(node, :email, "user@example.com")
+      Dala.Test.change(node, :volume, 0.75)
+  """
+  @spec change(node(), atom(), term()) :: :ok
+  def change(node, tag, value) do
+    :rpc.call(node, Dala.Screen.Screen, :inject_event, [
+      :dala_screen,
+      :text_field,
+      tag,
+      :change,
+      value
+    ])
+
     :ok
   end
 

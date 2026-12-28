@@ -1,14 +1,8 @@
 defmodule MLApp.HomeScreen do
   @moduledoc """
   Home screen for ML App demonstrating Dala ML capabilities.
-
-  ## Features demonstrated:
-  - Auto-configured EMLX/CoreML backend
-  - ML status and benchmark
-  - Simulated YOLO object detection
-  - Model management
   """
-  use Dala.Screen
+  use Dala.Screen, event_delivery: :legacy
 
   def mount(_params, _session, socket) do
     socket =
@@ -24,53 +18,103 @@ defmodule MLApp.HomeScreen do
 
   def render(assigns) do
     %{
-      type: :column,
-      props: %{padding: 16, spacing: 12},
-      children:
-        [
-          %{type: :text, props: %{text: "Dala ML Demo", text_size: :xl}},
-          %{type: :text, props: %{text: "Backend: #{assigns.backend}"}},
-          %{
-            type: :text,
-            props: %{text: "Platform: #{assigns.ml_status.platform}"}
-          },
-          %{
-            type: :button,
-            props: %{text: "Run Benchmark"},
-            on_tap: {self(), :benchmark}
-          },
-          maybe_benchmark_result(assigns.benchmark),
-          %{
-            type: :button,
-            props: %{text: "Run Detection"},
-            on_tap: {self(), :detect}
-          },
-          %{type: :separator, props: %{}},
-          %{type: :text, props: %{text: "Detections:", text_size: :lg}}
-        ] ++ render_detections(assigns.detections)
+      type: :scroll,
+      props: %{background: :background},
+      children: [
+        %{
+          type: :column,
+          props: %{padding: 20, gap: 16, background: :background},
+          children:
+            [
+              %{
+                type: :column,
+                props: %{gap: 4},
+                children: [
+                  %{type: :text, props: %{text: "ML Demo", text_size: :xl, font_weight: "bold", text_color: :on_surface}},
+                  %{type: :text, props: %{text: "On-device inference with Dala ML", text_size: :sm, text_color: :muted}}
+                ]
+              },
+              %{
+                type: :box,
+                props: %{background: :surface, padding: 16, corner_radius: 18, border_color: :border, border_width: 1},
+                children: [
+                  %{
+                    type: :column,
+                    props: %{gap: 8},
+                    children: [
+                      %{type: :text, props: %{text: "Runtime", text_size: :sm, font_weight: "semibold", text_color: :on_surface}},
+                      %{type: :text, props: %{text: "Backend: #{assigns.backend}", text_size: :sm, text_color: :muted}},
+                      %{type: :text, props: %{text: "Platform: #{assigns.ml_status.platform}", text_size: :sm, text_color: :muted}}
+                    ]
+                  }
+                ]
+              },
+              %{
+                type: :box,
+                props: %{background: :surface, padding: 16, corner_radius: 18, border_color: :border, border_width: 1},
+                children: [
+                  %{
+                    type: :column,
+                    props: %{gap: 10},
+                    children:
+                      [
+                        %{type: :text, props: %{text: "Benchmark", text_size: :sm, font_weight: "semibold", text_color: :on_surface}},
+                        %{
+                          type: :button,
+                          props: %{text: "Run benchmark", on_tap: :benchmark, background: :surface, text_color: :on_surface, border_color: :border, border_width: 1, padding: 14, corner_radius: 12, fill_width: true}
+                        }
+                      ] ++ maybe_benchmark_result(assigns.benchmark)
+                  }
+                ]
+              },
+              %{
+                type: :box,
+                props: %{background: :surface, padding: 16, corner_radius: 18, border_color: :border, border_width: 1},
+                children: [
+                  %{
+                    type: :column,
+                    props: %{gap: 10},
+                    children:
+                      [
+                        %{type: :text, props: %{text: "Detections", text_size: :sm, font_weight: "semibold", text_color: :on_surface}},
+                        %{
+                          type: :button,
+                          props: %{text: "Run detection", on_tap: :detect, background: :primary, text_color: :on_primary, padding: 14, corner_radius: 12, fill_width: true}
+                        }
+                      ] ++ render_detections(assigns.detections)
+                  }
+                ]
+              }
+            ]
+        }
+      ]
     }
   end
 
-  defp maybe_benchmark_result(nil), do: %{}
+  defp maybe_benchmark_result(nil), do: []
 
   defp maybe_benchmark_result(benchmark) do
-    %{
-      type: :text,
-      props: %{
-        text: "Benchmark: #{benchmark.time_ms}ms (#{benchmark.gflops} GFLOPS)"
+    [
+      %{
+        type: :text,
+        props: %{
+          text: "Benchmark: #{benchmark.time_ms}ms (#{benchmark.gflops} GFLOPS)",
+          text_size: :sm,
+          text_color: :muted
+        }
       }
-    }
+    ]
   end
 
   defp render_detections([]) do
-    [%{type: :text, props: %{text: "No detections yet."}}]
+    [%{type: :text, props: %{text: "No detections yet.", text_size: :sm, text_color: :muted}}]
   end
 
   defp render_detections(detections) do
     Enum.map(detections, fn %{label: label, confidence: conf} ->
       %{
         type: :text,
-        props: %{text: "#{label} (#{Float.round(conf * 100, 1)}%)"}
+        props: %{text: "#{label} (#{Float.round(conf * 100, 1)}%)", text_size: :sm, text_color: :on_surface}
       }
     end)
   end

@@ -1,91 +1,64 @@
 defmodule VerifyApp.DiceScreen do
-  @moduledoc "Dice roller — tap to roll, tracks history and running average."
-  use Dala.Spark.Dsl
-
-  @faces %{1 => "⚀", 2 => "⚁", 3 => "⚂", 4 => "⚃", 5 => "⚄", 6 => "⚅"}
-  @history_max 10
+  @moduledoc "DSL dice screen for template verification."
+  use Dala.Spark.Dsl, event_delivery: :legacy
 
   dala do
-    attributes do
-      attribute :face, :string, default: ""
-      attribute :value, :integer, default: 0
-      attribute :history, :list, default: []
-      attribute :total_rolls, :integer, default: 0
-      attribute :total_pips, :integer, default: 0
-      attribute :face_bg, :atom, default: :surface_raised
-      attribute :face_fg, :atom, default: :muted
-      attribute :face_text, :string, default: "？"
-      attribute :roll_label, :string, default: "Roll!"
-      attribute :avg_text, :string, default: "—"
-      attribute :history_text, :string, default: ""
-      attribute :history_count, :string, default: ""
-    end
+    attribute(:value, :integer, default: 1)
+    attribute(:rolls, :integer, default: 0)
 
-    screen name: :dice_roller do
+    screen name: :dice do
       scroll background: :background do
-        column background: :background, padding: :space_md do
-          text "🎲  Dice Roller", text_size: :xl, text_color: :on_primary, background: :primary, padding: :space_md
-          spacer size: 32
-          box background: @face_bg, padding: :space_lg do
-            text "@face_text", text_size: 96.0, text_color: @face_fg, padding: 0
-          end
-          spacer size: 24
-          button "@roll_label", background: :primary, text_color: :on_primary, text_size: :xl, padding: :space_md, on_tap: :roll
-          spacer size: 32
-          divider color: :border
-          spacer size: 16
-          row padding: 0 do
-            column background: :surface_raised, padding: :space_md do
-              text "@total_rolls", text_size: :xl, text_color: :primary, padding: 0
-              text "Rolls", text_size: :sm, text_color: :muted, padding: 0
+        column background: :background, padding: :space_lg, gap: :space_md do
+          row justify_content: :space_between, align_items: :center do
+            column gap: 2 do
+              text("Dice", text_size: :xl, font_weight: "bold", text_color: :on_surface)
+              text("Declarative DSL sample", text_size: :sm, text_color: :muted)
             end
-            spacer size: 16
-            column background: :surface_raised, padding: :space_md do
-              text "@avg_text", text_size: :xl, text_color: :primary, padding: 0
-              text "Average", text_size: :sm, text_color: :muted, padding: 0
+
+            button("Back",
+              on_tap: :back,
+              background: :surface,
+              text_color: :on_surface,
+              padding: :space_sm,
+              corner_radius: 10
+            )
+          end
+
+          box background: :surface,
+              padding: :space_lg,
+              corner_radius: 20,
+              border_color: :border,
+              border_width: 1 do
+            column gap: :space_sm do
+              text("Current roll", text_size: :xs, text_color: :muted)
+
+              text("Value: @value",
+                text_size: :display,
+                font_weight: "bold",
+                text_color: :on_surface
+              )
+
+              text("Rolls: @rolls", text_size: :sm, text_color: :muted)
             end
           end
-          column padding: 0 do
-            text "@history_count", text_size: :sm, text_color: :muted, padding: :space_sm
-            box background: :surface_raised, padding: :space_md do
-              text "@history_text", text_size: 28.0, text_color: :on_surface, padding: 0
-            end
-          end
-          spacer size: 32
-          button "← Back", background: :surface_raised, text_color: :on_surface, text_size: :lg, padding: :space_sm, on_tap: :back
+
+          button("Roll",
+            on_tap: :roll,
+            background: :primary,
+            text_color: :on_primary,
+            padding: :space_md,
+            corner_radius: 12,
+            fill_width: true
+          )
         end
       end
     end
   end
 
   def handle_event(:roll, _params, socket) do
-    value = :rand.uniform(6)
-    face = Map.fetch!(@faces, value)
-    history = [value | socket.assigns.history] |> Enum.take(@history_max)
-    total_rolls = socket.assigns.total_rolls + 1
-    total_pips = socket.assigns.total_pips + value
-    avg = total_pips / total_rolls |> :erlang.float_to_binary(decimals: 2)
-    history_emojis = history |> Enum.map(&Map.fetch!(@faces, &1)) |> Enum.join("  ")
-    history_count = if length(history) > 0, do: "Last #{length(history)} rolls", else: ""
-
     {:noreply,
-     Dala.Socket.assign(socket,
-       value: value,
-       face: face,
-       history: history,
-       total_rolls: total_rolls,
-       total_pips: total_pips,
-       face_bg: :primary,
-       face_fg: :on_primary,
-       face_text: face,
-       roll_label: "Roll again",
-       avg_text: avg,
-       history_text: history_emojis,
-       history_count: history_count
-     )}
+     Dala.Socket.assign(socket, value: Enum.random(1..6), rolls: socket.assigns.rolls + 1)}
   end
 
-  def handle_event(:back, _params, socket) do
-    {:noreply, Dala.Socket.pop_screen(socket)}
-  end
+  def handle_event(:back, _params, socket), do: {:noreply, Dala.Socket.pop_screen(socket)}
 end

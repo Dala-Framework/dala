@@ -16,6 +16,11 @@ defmodule Dala.Renderer do
   def render(tree, platform, nif \\ @default_nif, transition \\ :none),
     do: Renderer.render(tree, platform, nif, transition)
 
+  @spec render(Dala.Node.t() | map(), atom(), term(), atom(), pos_integer()) ::
+          {:ok, :binary_tree} | {:error, term()}
+  def render(tree, platform, nif, transition, generation),
+    do: Renderer.render(tree, platform, nif, transition, generation)
+
   @spec render_fast(Dala.Node.t() | map(), atom(), term(), atom()) ::
           {:ok, :binary_tree} | {:error, term()}
   def render_fast(tree, platform, nif \\ @default_nif, transition \\ :none),
@@ -25,6 +30,18 @@ defmodule Dala.Renderer do
           {:ok, [Dala.Diff.patch()]} | {:error, term()}
   def render_patches(old_tree, new_tree, platform, nif \\ @default_nif, transition \\ :none),
     do: Renderer.render_patches(old_tree, new_tree, platform, nif, transition)
+
+  @spec render_patches(
+          Dala.Node.t() | map() | nil,
+          Dala.Node.t() | map() | nil,
+          atom(),
+          term(),
+          atom(),
+          pos_integer()
+        ) ::
+          {:ok, [Dala.Diff.patch()]} | {:error, term()}
+  def render_patches(old_tree, new_tree, platform, nif, transition, generation),
+    do: Renderer.render_patches(old_tree, new_tree, platform, nif, transition, generation)
 
   defdelegate encode_frame(patches), to: Renderer
   defdelegate colors(), to: Renderer

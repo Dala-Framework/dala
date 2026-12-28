@@ -14,63 +14,46 @@ defmodule DemoApp.FormsScreen do
   end
 
   screen name: :forms do
-    scroll padding: 16 do
-      text("Registration Form", text_size: :xl, font_weight: "bold")
-      text("Fill out the form below", text_size: :sm, text_color: "#666")
-      divider()
+    scroll background: :background do
+      column padding: 20, gap: 16 do
+        column gap: 4 do
+          text("Registration", text_size: :xl, font_weight: "bold", text_color: :on_surface)
+          text("Fill out the form below", text_size: :sm, text_color: :muted)
+        end
 
-      # Username
-      text("Username", font_weight: "bold")
-      text_field(text: @username, placeholder: "Enter username", on_change: :update_username)
+        box padding: 16, background: :surface, corner_radius: 16, border_color: :border, border_width: 1 do
+          column gap: 12 do
+            text("Username", font_weight: "semibold", text_color: :on_surface)
+            text_field(text: @username, placeholder: "Enter username", on_change: :update_username)
 
-      # Password
-      text("Password", font_weight: "bold")
+            text("Password", font_weight: "semibold", text_color: :on_surface)
+            text_field(text: @password, placeholder: "Enter password", secure: true, on_change: :update_password)
 
-      text_field(
-        text: @password,
-        placeholder: "Enter password",
-        secure: true,
-        on_change: :update_password
-      )
+            text("Age: @age", font_weight: "semibold", text_color: :on_surface)
+            slider(value: @age, min_value: 18, max_value: 100, on_change: :update_age)
 
-      # Age slider
-      text("Age: @age", font_weight: "bold")
-      slider(value: @age, min_value: 18, max_value: 100, on_change: :update_age)
+            text("Bio", font_weight: "semibold", text_color: :on_surface)
+            text_field(text: @bio, placeholder: "Tell us about yourself", max_lines: 4, on_change: :update_bio)
 
-      # Bio
-      text("Bio", font_weight: "bold")
+            row spacing: 12, alignment: :center do
+              toggle(value: @agree_terms, on_change: :toggle_terms)
+              text("I agree to the terms and conditions", text_color: :on_surface)
+            end
+          end
+        end
 
-      text_field(
-        text: @bio,
-        placeholder: "Tell us about yourself",
-        max_lines: 4,
-        on_change: :update_bio
-      )
+        if compute(fn assigns -> map_size(assigns[:errors] || %{}) > 0 end) do
+          box padding: 12, background: :surface, corner_radius: 12, border_color: :border, border_width: 1 do
+            text(
+              text: compute(fn assigns -> assigns[:errors] |> Map.values() |> Enum.join(" • ") end),
+              text_color: "#ef4444",
+              text_size: :sm
+            )
+          end
+        end
 
-      divider()
-
-      # Terms agreement
-      row spacing: 12, alignment: :center do
-        toggle(value: @agree_terms, on_change: :toggle_terms)
-        text("I agree to the terms and conditions")
+        button("Submit", on_tap: :submit, background: :primary, text_color: :on_primary, padding: 14, corner_radius: 12, fill_width: true)
       end
-
-      spacer(size: 20)
-
-      # Validation errors (compute/1 resolves against live assigns)
-      if compute(fn assigns -> map_size(assigns[:errors] || %{}) > 0 end) do
-        text(
-          text:
-            compute(fn assigns ->
-              assigns[:errors] |> Map.values() |> Enum.join(" • ")
-            end),
-          text_color: "#ff0000",
-          text_size: :sm
-        )
-      end
-
-      # Submit button
-      button("Submit", on_tap: :submit, background: "#4A90E2", text_color: "#ffffff")
     end
   end
 

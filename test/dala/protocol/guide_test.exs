@@ -10,9 +10,10 @@ defmodule Dala.Protocol.GuideTest do
     guide = File.read!(@guide)
     schema = Schema.load!()
 
-    assert guide =~ "12 bytes"
-    assert guide =~ "version=4"
-    assert guide =~ "Version 4 is the only supported wire format"
+    assert guide =~ "20 bytes"
+    assert guide =~ "version=5"
+    assert guide =~ "Version 5 is the only supported wire format"
+    assert guide =~ "render_gen"
 
     for kind <- schema["node_kinds"] do
       assert guide =~ "| #{kind["id"]} | #{kind["name"]}",
@@ -22,6 +23,11 @@ defmodule Dala.Protocol.GuideTest do
     for tag <- schema["property_tags"], tag["tag"] <= 64 do
       assert guide =~ "| #{tag["tag"]} | #{tag["name"]}",
              "guide missing property tag #{tag["tag"]} #{tag["name"]}"
+    end
+
+    for kind <- schema["event_kinds"] do
+      assert guide =~ "| #{kind["id"]} | #{kind["name"]}",
+             "guide missing event kind #{kind["id"]} #{kind["name"]}"
     end
 
     for tag <- schema["property_tags"], tag["tag"] > 64 do
@@ -43,14 +49,14 @@ defmodule Dala.Protocol.GuideTest do
     assert guide =~ "64-bit field mask"
   end
 
-  test "render engine guide and AGENTS notes describe v4 dispatch and fallback" do
+  test "render engine guide and AGENTS notes describe v5 dispatch and fallback" do
     schema = Schema.load!()
     assert schema["version"] == Protocol.version()
     render_guide = File.read!("guides/render_engine.md")
     agents = File.read!("AGENTS.md")
 
     for doc <- [render_guide, agents] do
-      assert doc =~ "binary protocol v4"
+      assert doc =~ "binary protocol v5" or doc =~ "Binary Protocol v5" or doc =~ "protocol v5"
       assert doc =~ "msg_type"
       assert doc =~ "apply_patches"
       assert doc =~ "fallback"
@@ -60,7 +66,7 @@ defmodule Dala.Protocol.GuideTest do
     end
   end
 
-  test "guide example decodes with the Elixir v4 decoder" do
+  test "guide example decodes with the Elixir v5 decoder" do
     guide = File.read!(@guide)
 
     [_, hex] = Regex.run(~r/\n([0-9a-f]{48,})\n/, guide)
@@ -68,8 +74,10 @@ defmodule Dala.Protocol.GuideTest do
 
     assert {:ok, state} = Decoder.decode_tree(binary)
     assert map_size(state.nodes) == 1
+    assert state.generation == 1
     node = Map.fetch!(state.nodes, state.root_id)
     assert node.kind == :text
     assert node.props == %{text: "Hi"}
+    assert node.events == []
   end
 end

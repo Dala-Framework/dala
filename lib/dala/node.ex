@@ -13,6 +13,8 @@ defmodule Dala.Node do
     * `:type` — Atom indicating the component type (`:text`, `:button`, `:column`, etc.)
     * `:props` — Map of component-specific properties
     * `:children` — List of child `Dala.Node` structs
+    * `:events` — Event handler bindings prepared for the current render as
+      `[{event_kind, reg_id}]` (internal protocol metadata; not user props)
 
   ## Example
 
@@ -27,18 +29,22 @@ defmodule Dala.Node do
       }
   """
 
+  @type event_binding :: {atom(), non_neg_integer()}
+
   @type t :: %__MODULE__{
           id: String.t() | atom(),
           type: atom(),
           props: map(),
-          children: [t()]
+          children: [t()],
+          events: [event_binding()]
         }
 
   defstruct [
     :id,
     :type,
     props: %{},
-    children: []
+    children: [],
+    events: []
   ]
 
   @doc """
@@ -86,7 +92,8 @@ defmodule Dala.Node do
       id: id,
       type: type,
       props: Map.get(map, :props, %{}),
-      children: children
+      children: children,
+      events: Map.get(map, :events, [])
     }
   end
 
@@ -162,7 +169,7 @@ defmodule Dala.Node do
   @doc """
   Compute the canonical layout hash for a node.
 
-  The v4 protocol defines a deterministic 64-bit FNV-1a hash over the node
+  The v5 protocol defines a deterministic 64-bit FNV-1a hash over the node
   kind, layout-relevant props (width, height, padding, flex_grow,
   flex_direction, justify_content, align_items), and child count. The same
   recipe is implemented in Rust and pinned by shared golden vectors.

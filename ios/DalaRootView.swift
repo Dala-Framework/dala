@@ -38,7 +38,7 @@ public final class DalaNativeViewRegistry {
             if let data = try? JSONSerialization.data(withJSONObject: payload),
                 let json = String(data: data, encoding: .utf8)
             {
-                dala_send_component_event(handle, event, json)
+                dala_ui_component_event(UInt64(max(0, handle)), event, json)
             }
         }
         return factory(props, send)

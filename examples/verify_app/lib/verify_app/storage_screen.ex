@@ -1,63 +1,61 @@
 defmodule VerifyApp.StorageScreen do
-  @moduledoc "Storage demo screen."
-  use Dala.Screen
+  @moduledoc "Simple storage verification screen."
+  use Dala.Screen, event_delivery: :legacy
+
+  alias Dala.Ui.Widgets, as: W
+  alias VerifyApp.UI
+
+  @key {:documents, "demo.txt"}
 
   def mount(_params, _session, socket) do
-    {:ok, Dala.Socket.assign(socket, status: "idle", files: [])}
+    value =
+      case Dala.Storage.read_text(@key) do
+        {:ok, text} -> text
+        _ -> "saved value"
+      end
+
+    {:ok, Dala.Socket.assign(socket, saved: value, status: "ready")}
   end
 
   def render(assigns) do
-    status_text = "Status: #{assigns.status}"
-
-    Dala.Ui.Widgets.scroll([background: :background], [
-      Dala.Ui.Widgets.column([background: :background, padding: :space_lg], [
-        Dala.Ui.Widgets.text(text: "Storage", text_size: :lg, text_color: :on_surface, padding: :space_sm),
-        Dala.Ui.Widgets.text(text: status_text, text_size: :sm, text_color: :primary, padding: 4),
-        Dala.Ui.Widgets.spacer(size: 16),
-        Dala.Ui.Widgets.button(text: "Write test file", background: :primary, text_color: :on_primary, padding: :space_md, fill_width: true, on_tap: :write),
-        Dala.Ui.Widgets.spacer(size: 12),
-        Dala.Ui.Widgets.button(text: "List documents", background: :surface, text_color: :on_surface, padding: :space_md, fill_width: true, on_tap: :list),
-        Dala.Ui.Widgets.spacer(size: 12),
-        Dala.Ui.Widgets.button(text: "Delete test file", background: :surface, text_color: :on_surface, padding: :space_md, fill_width: true, on_tap: :delete),
-        Dala.Ui.Widgets.spacer(size: 20),
-        file_list(assigns.files)
+    UI.screen("Storage", "Read and write a small local file.", [
+      UI.card([
+        UI.info("Status", assigns.status, id: "storage-status"),
+        W.box(
+          [
+            background: :background,
+            padding: :space_sm,
+            corner_radius: 12,
+            border_color: :border,
+            border_width: 1
+          ],
+          [
+            W.text(
+              text: "Value: #{assigns.saved}",
+              accessibility_id: "storage-value",
+              text_color: :on_surface
+            )
+          ]
+        ),
+        UI.primary_action("Save", :save, id: "storage-save"),
+        UI.action("Load", :load, id: "storage-load")
       ])
     ])
   end
 
-  def handle_event(:write, _params, socket) do
-    path = Path.join(Dala.Storage.Storage.dir(:documents), "verify_app_test.txt")
-    case Dala.Storage.Storage.write(path, "VerifyApp storage test\n#{DateTime.utc_now()}") do
-      {:ok, _path}    -> {:noreply, Dala.Socket.assign(socket, status: "written: #{Path.basename(path)}")}
-      {:error, posix} -> {:noreply, Dala.Socket.assign(socket, status: "write error: #{posix}")}
+  def handle_event(:save, _params, socket) do
+    case Dala.Storage.write_text(@key, socket.assigns.saved) do
+      :ok -> {:noreply, Dala.Socket.assign(socket, status: "saved")}
+      other -> {:noreply, Dala.Socket.assign(socket, status: inspect(other))}
     end
   end
 
-  def handle_event(:list, _params, socket) do
-    case Dala.Storage.Storage.list(:documents) do
-      {:ok, files}    -> {:noreply, Dala.Socket.assign(socket, files: files, status: "#{length(files)} file(s)")}
-      {:error, posix} -> {:noreply, Dala.Socket.assign(socket, status: "list error: #{posix}")}
+  def handle_event(:load, _params, socket) do
+    case Dala.Storage.read_text(@key) do
+      {:ok, text} -> {:noreply, Dala.Socket.assign(socket, saved: text, status: "loaded")}
+      other -> {:noreply, Dala.Socket.assign(socket, status: inspect(other))}
     end
   end
 
-  def handle_event(:delete, _params, socket) do
-    path = Path.join(Dala.Storage.Storage.dir(:documents), "verify_app_test.txt")
-    case Dala.Storage.Storage.delete(path) do
-      :ok             -> {:noreply, Dala.Socket.assign(socket, status: "deleted")}
-      {:error, posix} -> {:noreply, Dala.Socket.assign(socket, status: "delete error: #{posix}")}
-    end
-  end
-
-  def handle_info(_msg, socket), do: {:noreply, socket}
-
-  defp file_list([]) do
-    Dala.Ui.Widgets.text(text: "No files listed yet", text_size: :sm, text_color: :muted, padding: 4)
-  end
-  defp file_list(files) do
-    Dala.Ui.Widgets.column([padding: 0],
-      Enum.map(files, fn f ->
-        Dala.Ui.Widgets.text(text: Path.basename(f), text_size: :sm, text_color: :on_surface, padding: 4)
-      end)
-    )
-  end
+  def handle_event(:back, _params, socket), do: {:noreply, Dala.Socket.pop_screen(socket)}
 end

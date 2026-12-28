@@ -331,21 +331,21 @@ object DalaBridge {
         return false
     }
 
-    /** Called from Compose onClick — routes tap back to BEAM via C. */
-    @JvmStatic
-    external fun nativeSendTap(handle: Int)
+    /** Typed v5 UI event senders (native implemented in dala_nif android JNI). */
+    @JvmStatic external fun nativeUiEventVoid(regId: Long, kind: Int)
+    @JvmStatic external fun nativeUiEventString(regId: Long, kind: Int, value: String)
+    @JvmStatic external fun nativeUiEventBool(regId: Long, kind: Int, value: Boolean)
+    @JvmStatic external fun nativeUiEventDouble(regId: Long, kind: Int, value: Double)
+    @JvmStatic external fun nativeUiEventJson(regId: Long, kind: Int, json: String)
 
-    /** Called from Compose onChange — routes change value back to BEAM via C. */
-    @JvmStatic
-    external fun nativeSendChangeStr(handle: Int, value: String)
-    @JvmStatic
-    external fun nativeSendChangeBool(handle: Int, value: Boolean)
-    @JvmStatic
-    external fun nativeSendChangeFloat(handle: Int, value: Float)
-
-    @JvmStatic external fun nativeSendFocus(handle: Int)
-    @JvmStatic external fun nativeSendBlur(handle: Int)
-    @JvmStatic external fun nativeSendSubmit(handle: Int)
+    /** Backward-compatible wrappers used by existing render code. */
+    @JvmStatic fun nativeSendTap(handle: Int) = nativeUiEventVoid(handle.toLong(), 0)
+    @JvmStatic fun nativeSendChangeStr(handle: Int, value: String) = nativeUiEventString(handle.toLong(), 1, value)
+    @JvmStatic fun nativeSendChangeBool(handle: Int, value: Boolean) = nativeUiEventBool(handle.toLong(), 1, value)
+    @JvmStatic fun nativeSendChangeFloat(handle: Int, value: Float) = nativeUiEventDouble(handle.toLong(), 1, value.toDouble())
+    @JvmStatic fun nativeSendFocus(handle: Int) = nativeUiEventVoid(handle.toLong(), 2)
+    @JvmStatic fun nativeSendBlur(handle: Int) = nativeUiEventVoid(handle.toLong(), 3)
+    @JvmStatic fun nativeSendSubmit(handle: Int) = nativeUiEventVoid(handle.toLong(), 4)
 
     /** Called from BackHandler in MainActivity when the system back gesture fires. */
     @JvmStatic external fun nativeHandleBack()
@@ -1617,6 +1617,44 @@ private fun decodeDalaProps(c: ByteCursor): Map<String, Any?> {
 
 private data class DecodedDalaNode(val id: Long, val node: DalaNode)
 
+private fun decodeDalaEventBindings(c: ByteCursor): List<Pair<Int, Long>> {
+    val count = c.u16()
+    val out = ArrayList<Pair<Int, Long>>(count)
+    repeat(count) {
+        val kind = c.u8()
+        val regId = c.u64()
+        out.add(kind to regId)
+    }
+    return out
+}
+
+private fun applyEventBindings(props: MutableMap<String, Any?>, bindings: List<Pair<Int, Long>>) {
+    // Map v5 event kinds to legacy prop keys consumed by existing render code.
+    for ((kind, regId) in bindings) {
+        val handle = regId.toInt()
+        when (kind) {
+            0 -> props["on_tap"] = handle          // tap
+            1 -> props["on_change"] = handle       // change
+            2 -> props["on_focus"] = handle
+            3 -> props["on_blur"] = handle
+            4 -> props["on_submit"] = handle
+            5 -> props["on_select"] = handle
+            6 -> props["on_compose"] = handle
+            7 -> props["on_long_press"] = handle
+            8 -> props["on_double_tap"] = handle
+            24 -> props["on_end_reached"] = handle
+            25 -> props["on_action"] = handle
+            26 -> props["on_dismiss"] = handle
+            else -> {
+                // keep tap fallback for unknown tap-like actions
+                if (!props.containsKey("on_tap")) props["on_tap"] = handle
+            }
+        }
+        // preserve regId for typed dispatch
+        props["__event_$kind"] = handle
+    }
+}
+
 private fun decodeDalaNode(
     c: ByteCursor,
     depth: Int,
@@ -1632,7 +1670,9 @@ private fun decodeDalaNode(
 
     if (!seenIds.add(id)) throw DalaProtocolException("duplicate node id $id")
 
-    val props = decodeDalaProps(c)
+    val props = decodeDalaProps(c).toMutableMap()
+    val bindings = decodeDalaEventBindings(c)
+    applyEventBindings(props, bindings)
 
     val childCountLong = c.u32()
     if (childCountLong > DALA_MAX_CHILDREN_PER_NODE) {
@@ -1654,19 +1694,20 @@ private fun decodeDalaNode(
 }
 
 private fun decodeDalaBinary(data: ByteArray): DalaNode {
-    if (data.size < 12) throw DalaProtocolException("truncated binary payload")
+    if (data.size < 20) throw DalaProtocolException("truncated binary payload")
     if (data[0] != 0xDA.toByte() || data[1] != 0xA1.toByte()) {
         throw DalaProtocolException("invalid magic header")
     }
 
     val c = ByteCursor(data, 2)
     val version = c.u16()
-    if (version != 4) throw DalaProtocolException("unsupported protocol version $version")
+    if (version != 5) throw DalaProtocolException("unsupported protocol version $version")
     val flags = c.u16()
     if (flags != 0) throw DalaProtocolException("unsupported protocol flags $flags")
     val msgType = c.u8()
     if (msgType != 1) throw DalaProtocolException("unexpected message type $msgType")
     c.u8() // reserved
+    c.u64() // render generation
     val nodeCount = c.u32()
     if (nodeCount > DALA_MAX_NODE_COUNT) throw DalaProtocolException("limit exceeded: count")
 

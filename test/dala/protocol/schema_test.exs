@@ -6,15 +6,18 @@ defmodule Dala.Protocol.SchemaTest do
   alias Dala.Ui.Component
   alias Dala.Ui.Renderer.Protocol
 
-  test "schema is valid and exposes version 4 protocol basics" do
+  test "schema is valid and exposes version 5 protocol basics" do
     schema = Schema.load!()
 
-    assert schema["version"] == 4
+    assert schema["version"] == 5
     assert schema["magic"] == [0xDA, 0xA1]
-    assert schema["header"]["size_bytes"] == 12
-    assert Protocol.version() == 4
-    assert Protocol.header_size() == 12
+    assert schema["header"]["size_bytes"] == 20
+    assert Protocol.version() == 5
+    assert Protocol.header_size() == 20
     assert Protocol.magic_bin() == <<0xDA, 0xA1>>
+    assert Protocol.event_kind(:tap) == 0
+    assert Protocol.byte_to_event_kind(0) == :tap
+    assert length(Protocol.event_kind_order()) == length(schema["event_kinds"])
   end
 
   test "every component catalog entry has exactly one stable node kind" do

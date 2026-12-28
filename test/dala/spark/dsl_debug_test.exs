@@ -3,7 +3,7 @@ defmodule Dala.Spark.DslDebugTest do
 
   test "check extensions attribute with dala wrapper" do
     defmodule TestCheckExtensions do
-      use Dala.Screen
+      use Dala.Screen, event_delivery: :legacy
 
       IO.puts("=== After use Dala.Screen ===")
       IO.puts("extensions: #{inspect(@extensions)}")
@@ -27,7 +27,7 @@ defmodule Dala.Spark.DslDebugTest do
 
   test "check extensions attribute without dala wrapper" do
     defmodule TestCheckExtensions2 do
-      use Dala.Screen
+      use Dala.Screen, event_delivery: :legacy
 
       IO.puts("=== After use Dala.Screen (no dala) ===")
       IO.puts("extensions: #{inspect(@extensions)}")

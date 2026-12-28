@@ -40,8 +40,11 @@ defmodule Dala.RendererTest do
     def set_root_binary_result(result),
       do: Agent.update(__MODULE__, &%{&1 | set_root_binary_result: result})
 
-    def clear_taps,
-      do: Agent.update(__MODULE__, fn s -> %{s | calls: [{:clear_taps, []} | s.calls]} end)
+    def set_event_dispatcher(pid),
+      do:
+        Agent.update(__MODULE__, fn s ->
+          %{s | calls: [{:set_event_dispatcher, [pid]} | s.calls]}
+        end)
 
     def set_transition(t),
       do: Agent.update(__MODULE__, fn s -> %{s | calls: [{:set_transition, [t]} | s.calls]} end)
@@ -52,18 +55,9 @@ defmodule Dala.RendererTest do
       end)
     end
 
-    def set_taps(t),
-      do: Agent.update(__MODULE__, fn s -> %{s | calls: [{:set_taps, [t]} | s.calls]} end)
-
     def apply_patches(b) do
       Agent.get_and_update(__MODULE__, fn s ->
         {s.apply_patches_result, %{s | calls: [{:apply_patches, [b]} | s.calls]}}
-      end)
-    end
-
-    def register_tap(pid) do
-      Agent.get_and_update(__MODULE__, fn s ->
-        {s.tap_next, %{s | calls: [{:register_tap, [pid]} | s.calls], tap_next: s.tap_next + 1}}
       end)
     end
   end
@@ -90,10 +84,12 @@ defmodule Dala.RendererTest do
   end
 
   describe "render/3" do
-    test "calls clear_taps before rendering" do
+    test "sets the event dispatcher without per-handler tap registration" do
       tree = %{type: :column, props: %{}, children: []}
       Renderer.render(tree, :android, MockNIF)
-      assert Enum.any?(MockNIF.calls(), fn {f, _} -> f == :clear_taps end)
+      calls = MockNIF.calls()
+      assert Enum.any?(calls, fn {f, _} -> f == :set_event_dispatcher end)
+      refute Enum.any?(calls, fn {f, _} -> f in [:clear_taps, :register_tap, :set_taps] end)
     end
 
     test "calls set_root_binary with a binary" do
@@ -115,10 +111,10 @@ defmodule Dala.RendererTest do
   end
 
   describe "render_fast/3" do
-    test "calls clear_taps before rendering" do
+    test "sets the event dispatcher before rendering" do
       tree = %{type: :column, props: %{}, children: []}
       Renderer.render_fast(tree, :android, MockNIF)
-      assert Enum.any?(MockNIF.calls(), fn {f, _} -> f == :clear_taps end)
+      assert Enum.any?(MockNIF.calls(), fn {f, _} -> f == :set_event_dispatcher end)
     end
 
     test "calls set_root_binary with a binary" do
@@ -142,7 +138,7 @@ defmodule Dala.RendererTest do
       assert length(patches) >= 1
     end
 
-    test "sends v4 binary frame for prop-only updates" do
+    test "sends v5 binary frame for prop-only updates" do
       old_tree = %{
         type: :text,
         props: %{text: "Hello", color: "blue", padding: 10.0},
@@ -161,9 +157,9 @@ defmodule Dala.RendererTest do
         Enum.filter(MockNIF.calls(), fn {f, _} -> f == :apply_patches end)
 
       <<0xDA::8, 0xA1::8, version::little-16, 0::little-16, msg_type::8, 0::8,
-        op_count::little-32, _rest::binary>> = binary
+        _generation::little-64, op_count::little-32, _rest::binary>> = binary
 
-      assert version == 4
+      assert version == 5
       assert msg_type == 2
       assert op_count == 1
 
@@ -220,8 +216,8 @@ defmodule Dala.RendererTest do
 
       {:set_root_binary, [binary]} = Enum.find(calls, fn {f, _} -> f == :set_root_binary end)
 
-      <<0xDA::8, 0xA1::8, 4::little-16, 0::little-16, 1::8, 0::8, node_count::little-32,
-        _::binary>> = binary
+      <<0xDA::8, 0xA1::8, 5::little-16, 0::little-16, 1::8, 0::8, _generation::little-64,
+        node_count::little-32, _::binary>> = binary
 
       assert node_count == 2
       assert {:ok, state} = Decoder.decode_tree(binary)
@@ -299,6 +295,33 @@ defmodule Dala.RendererTest do
       assert op.node.kind == :button
     end
 
+    test "emits update_events patch when node event bindings change" do
+      old_tree = %Dala.Node{
+        id: "root",
+        type: :button,
+        props: %{text: "Same"},
+        children: [],
+        events: [{:tap, 1}]
+      }
+
+      new_tree = %Dala.Node{
+        id: "root",
+        type: :button,
+        props: %{text: "Same"},
+        children: [],
+        events: [{:tap, 2}]
+      }
+
+      {:ok, patches} = Renderer.render_patches(old_tree, new_tree, :android, MockNIF)
+      assert patches == [{:update_events, "root", [{:tap, 2}]}]
+
+      [{:apply_patches, [binary]}] =
+        Enum.filter(MockNIF.calls(), fn {f, _} -> f == :apply_patches end)
+
+      {:ok, [op]} = Decoder.decode_frame(binary)
+      assert op == %{op: :update_events, id: Dala.Node.stable_id("root"), events: [{:tap, 2}]}
+    end
+
     test "patch not_supported falls back to full tree render" do
       MockNIF.set_apply_patches_result({:error, :not_supported})
       old_tree = %{type: :text, props: %{text: "Hello"}, children: []}
@@ -335,8 +358,8 @@ defmodule Dala.RendererTest do
     end
   end
 
-  describe "v4 binary encoding in render output" do
-    test "render produces v4 binary tree header" do
+  describe "v5 binary encoding in render output" do
+    test "render produces v5 binary tree header" do
       tree = %{type: :column, props: %{}, children: []}
       Renderer.render(tree, :android, MockNIF)
 
@@ -344,16 +367,16 @@ defmodule Dala.RendererTest do
         Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root_binary end)
 
       <<0xDA::8, 0xA1::8, version::little-16, flags::little-16, msg_type::8, reserved::8,
-        node_count::little-32, _rest::binary>> = binary
+        _generation::little-64, node_count::little-32, _rest::binary>> = binary
 
-      assert version == 4
+      assert version == 5
       assert flags == 0
       assert msg_type == 1
       assert reserved == 0
       assert node_count == 1
     end
 
-    test "render produces v4 binary with children" do
+    test "render produces v5 binary with children" do
       tree = %{
         type: :column,
         props: %{},
@@ -367,13 +390,13 @@ defmodule Dala.RendererTest do
       {:set_root_binary, [binary]} =
         Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root_binary end)
 
-      <<0xDA::8, 0xA1::8, 4::little-16, 0::little-16, 1::8, 0::8, node_count::little-32,
-        _rest::binary>> = binary
+      <<0xDA::8, 0xA1::8, 5::little-16, 0::little-16, 1::8, 0::8, _generation::little-64,
+        node_count::little-32, _rest::binary>> = binary
 
       assert node_count == 2
     end
 
-    test "render_fast produces v4 binary tree header" do
+    test "render_fast produces v5 binary tree header" do
       tree = %{type: :column, props: %{}, children: []}
       Renderer.render_fast(tree, :android, MockNIF)
 
@@ -381,23 +404,23 @@ defmodule Dala.RendererTest do
         Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root_binary end)
 
       <<0xDA::8, 0xA1::8, version::little-16, 0::little-16, msg_type::8, 0::8,
-        node_count::little-32, _::binary>> = binary
+        _generation::little-64, node_count::little-32, _::binary>> = binary
 
-      assert version == 4
+      assert version == 5
       assert msg_type == 1
       assert node_count == 1
     end
   end
 
-  describe "encode helpers (v4)" do
-    test "encode_frame/1 wraps patches with v4 header and exact op count" do
+  describe "encode helpers (v5)" do
+    test "encode_frame/1 wraps patches with v5 header and exact op count" do
       patch = {:remove, "node-1"}
       binary = Renderer.encode_frame([patch])
 
       <<0xDA::8, 0xA1::8, version::little-16, flags::little-16, msg_type::8, reserved::8,
-        op_count::little-32, opcode::8, _rest::binary>> = binary
+        _generation::little-64, op_count::little-32, opcode::8, _rest::binary>> = binary
 
-      assert version == 4
+      assert version == 5
       assert flags == 0
       assert msg_type == 2
       assert reserved == 0
@@ -406,11 +429,13 @@ defmodule Dala.RendererTest do
       refute :binary.last(binary) == 0xFF
     end
 
-    test "empty patch list produces a valid empty v4 frame" do
+    test "empty patch list produces a valid empty v5 frame" do
       binary = Renderer.encode_frame([])
 
-      <<0xDA::8, 0xA1::8, 4::little-16, 0::little-16, 2::8, 0::8, 0::little-32>> = binary
-      assert byte_size(binary) == 12
+      <<0xDA::8, 0xA1::8, 5::little-16, 0::little-16, 2::8, 0::8, _generation::little-64,
+        0::little-32>> = binary
+
+      assert byte_size(binary) == 20
     end
 
     test "encode_set_text/2 encodes opcode, hashed id, and utf8 payload" do
@@ -455,7 +480,7 @@ defmodule Dala.RendererTest do
       node = Dala.Node.from_map(%{type: :text, props: %{text: "Hi"}, children: []}, "n1")
       binary = Renderer.encode_frame([{:update_props, node.id, %{text: "Yo"}}])
 
-      <<_header::binary-size(12), 0x03::8, id::little-64, _rest::binary>> = binary
+      <<_header::binary-size(20), 0x03::8, id::little-64, _rest::binary>> = binary
       assert id == Dala.Node.stable_id(node.id)
 
       {:ok, [op]} = Decoder.decode_frame(binary)
@@ -467,7 +492,7 @@ defmodule Dala.RendererTest do
       node = Dala.Node.from_map(%{type: :text, props: %{text: "Hi"}, children: []}, "child")
       binary = Renderer.encode_frame([{:insert, "root", 0, node}])
 
-      <<_header::binary-size(12), 0x01::8, parent::little-64, index::little-32, id::little-64,
+      <<_header::binary-size(20), 0x01::8, parent::little-64, index::little-32, id::little-64,
         kind::8, _layout_hash::little-64, _rest::binary>> = binary
 
       assert id == Dala.Node.stable_id("child")

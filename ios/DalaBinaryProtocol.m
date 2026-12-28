@@ -1,4 +1,4 @@
-// DalaBinaryProtocol.m — pure Foundation v4 binary protocol implementation.
+// DalaBinaryProtocol.m — pure Foundation v5 binary protocol implementation.
 
 #import "DalaBinaryProtocol.h"
 #import "DalaProtocol.h"
@@ -90,6 +90,7 @@ static NSString * _Nullable read_utf8(const uint8_t *bytes, NSUInteger length,
 struct DalaHeader {
     uint8_t msg_type;
     uint32_t count;
+    uint64_t generation;
 };
 
 static BOOL parse_header(const uint8_t *bytes, NSUInteger length, NSUInteger *i,
@@ -98,6 +99,7 @@ static BOOL parse_header(const uint8_t *bytes, NSUInteger length, NSUInteger *i,
     uint8_t m0, m1, msg_type, reserved;
     uint16_t version, flags;
     uint32_t count;
+    uint64_t generation;
 
     if (!read_u8(bytes, length, i, &m0) || !read_u8(bytes, length, i, &m1)) {
         return fail(error, @"truncated header magic");
@@ -109,6 +111,7 @@ static BOOL parse_header(const uint8_t *bytes, NSUInteger length, NSUInteger *i,
         !read_u16(bytes, length, i, &flags) ||
         !read_u8(bytes, length, i, &msg_type) ||
         !read_u8(bytes, length, i, &reserved) ||
+        !read_u64(bytes, length, i, &generation) ||
         !read_u32(bytes, length, i, &count)) {
         return fail(error, @"truncated header");
     }
@@ -129,6 +132,7 @@ static BOOL parse_header(const uint8_t *bytes, NSUInteger length, NSUInteger *i,
     }
     out->msg_type = msg_type;
     out->count = count;
+    out->generation = generation;
     return YES;
 }
 
@@ -193,12 +197,6 @@ static BOOL decode_props(const uint8_t *bytes, NSUInteger length, NSUInteger *i,
             NSData *data = [NSData dataWithBytes:payload length:len];
             value = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
             if (!value) return fail(error, @"invalid UTF-8 property");
-        } else if (tag == DALA_FIELD_ON_TAP || tag == DALA_FIELD_ON_CHANGE ||
-                   tag == DALA_FIELD_ON_ACTION || tag == DALA_FIELD_ON_DISMISS) {
-            if (len != 8) return fail(error, @"invalid u64 property width");
-            uint64_t v = 0;
-            for (int k = 7; k >= 0; k--) v = (v << 8) | payload[k];
-            value = @(v);
         } else if (tag == DALA_FIELD_WIDTH || tag == DALA_FIELD_HEIGHT ||
                    tag == DALA_FIELD_PADDING || tag == DALA_FIELD_FLEX_GROW ||
                    tag == DALA_FIELD_THICKNESS || tag == DALA_FIELD_FIXED_SIZE) {
@@ -252,6 +250,40 @@ static BOOL decode_props(const uint8_t *bytes, NSUInteger length, NSUInteger *i,
     return YES;
 }
 
+// ── Event bindings decoding ──────────────────────────────────────────
+
+static BOOL decode_event_bindings(const uint8_t *bytes, NSUInteger length, NSUInteger *i,
+                                  NSMutableArray **outEvents,
+                                  NSError * _Nullable * _Nullable error) {
+    uint16_t count;
+    if (!read_u16(bytes, length, i, &count)) {
+        return fail(error, @"truncated event count");
+    }
+    if (count > DALA_MAX_EVENTS_PER_NODE) {
+        return fail(error, @"limit exceeded: event_count");
+    }
+    NSMutableArray *events = [NSMutableArray arrayWithCapacity:count];
+    NSMutableSet<NSNumber *> *seenKinds = [NSMutableSet set];
+    for (uint16_t n = 0; n < count; n++) {
+        uint8_t kind;
+        uint64_t regId;
+        if (!read_u8(bytes, length, i, &kind) ||
+            !read_u64(bytes, length, i, &regId)) {
+            return fail(error, @"truncated event binding");
+        }
+        if (strcmp(DalaEventKindName(kind), "unknown") == 0) {
+            return fail(error, [NSString stringWithFormat:@"unknown event kind %u", kind]);
+        }
+        if ([seenKinds containsObject:@(kind)]) {
+            return fail(error, [NSString stringWithFormat:@"duplicate event binding kind %u", kind]);
+        }
+        [seenKinds addObject:@(kind)];
+        [events addObject:@{@"kind": @(kind), @"reg_id": @(regId)}];
+    }
+    *outEvents = events;
+    return YES;
+}
+
 // ── Node decoding ────────────────────────────────────────────────────
 
 static NSMutableDictionary * _Nullable decode_node(
@@ -286,6 +318,9 @@ static NSMutableDictionary * _Nullable decode_node(
 
     NSMutableDictionary *props = nil;
     if (!decode_props(bytes, length, i, strings, &props, NULL, error)) return nil;
+
+    NSMutableArray *events = nil;
+    if (!decode_event_bindings(bytes, length, i, &events, error)) return nil;
 
     uint32_t childCount;
     if (!read_u32(bytes, length, i, &childCount)) {
@@ -327,6 +362,7 @@ static NSMutableDictionary * _Nullable decode_node(
         @"kind": @(kind),
         @"layout_hash": @(layoutHash),
         @"props": props,
+        @"events": events,
         @"children": children,
     } mutableCopy];
 }
@@ -494,7 +530,7 @@ static BOOL mask_matches(NSArray<NSNumber *> *tags, uint64_t mask,
             fail(error, @"trailing bytes after message");
             return nil;
         }
-        return @{};
+        return @{@"generation": @(header.generation)};
     }
 
     NSMutableSet<NSNumber *> *seenIds = [NSMutableSet set];
@@ -509,6 +545,7 @@ static BOOL mask_matches(NSArray<NSNumber *> *tags, uint64_t mask,
         fail(error, @"trailing bytes after message");
         return nil;
     }
+    root[@"generation"] = @(header.generation);
     return root;
 }
 
@@ -520,6 +557,13 @@ static BOOL mask_matches(NSArray<NSNumber *> *tags, uint64_t mask,
     NSUInteger i = 0;
     struct DalaHeader header;
     if (!parse_header(bytes, length, &i, DALA_MSG_TYPE_PATCH_FRAME, &header, error)) {
+        return nil;
+    }
+
+    uint64_t currentGeneration = [tree[@"generation"] unsignedLongLongValue];
+    if (header.generation <= currentGeneration) {
+        fail(error, [NSString stringWithFormat:@"stale render generation %llu (current %llu)",
+                     header.generation, currentGeneration]);
         return nil;
     }
 
@@ -684,6 +728,22 @@ static BOOL mask_matches(NSArray<NSNumber *> *tags, uint64_t mask,
                 node[@"props"] = merged;
                 break;
             }
+            case DALA_OP_UPDATE_EVENTS: {
+                uint64_t targetId;
+                if (!read_u64(bytes, length, &i, &targetId)) {
+                    fail(error, @"truncated UPDATE_EVENTS");
+                    return nil;
+                }
+                NSMutableArray *events = nil;
+                if (!decode_event_bindings(bytes, length, &i, &events, error)) return nil;
+                NSMutableDictionary *node = find_node(staged, targetId);
+                if (!node) {
+                    fail(error, @"unknown node id");
+                    return nil;
+                }
+                node[@"events"] = events;
+                break;
+            }
             case DALA_OP_EVENT: {
                 uint64_t targetId, timestamp;
                 uint8_t eventType;
@@ -747,6 +807,7 @@ static BOOL mask_matches(NSArray<NSNumber *> *tags, uint64_t mask,
         return nil;
     }
     recompute_layout_hashes(staged);
+    staged[@"generation"] = @(header.generation);
     return staged;
 }
 
@@ -782,6 +843,7 @@ static BOOL mask_matches(NSArray<NSNumber *> *tags, uint64_t mask,
             case DALA_OP_REGISTER_STRING: opName = @"register_string"; break;
             case DALA_OP_SET_TEXT: opName = @"set_text"; break;
             case DALA_OP_SET_STYLE: opName = @"set_style"; break;
+            case DALA_OP_UPDATE_EVENTS: opName = @"update_events"; break;
             case DALA_OP_EVENT: opName = @"event"; break;
             case DALA_OP_REPLACE_NODE: opName = @"replace_node"; break;
             default:
@@ -874,6 +936,17 @@ static BOOL mask_matches(NSArray<NSNumber *> *tags, uint64_t mask,
                 if (!decode_props(bytes, length, &i, strings, &props, &tags, error)) return nil;
                 summary[@"id"] = @(targetId);
                 summary[@"props"] = props;
+                break;
+            }
+            case DALA_OP_UPDATE_EVENTS: {
+                uint64_t targetId;
+                if (!read_u64(bytes, length, &i, &targetId)) {
+                    fail(error, @"truncated UPDATE_EVENTS"); return nil;
+                }
+                NSMutableArray *events = nil;
+                if (!decode_event_bindings(bytes, length, &i, &events, error)) return nil;
+                summary[@"id"] = @(targetId);
+                summary[@"events"] = events;
                 break;
             }
             case DALA_OP_EVENT: {

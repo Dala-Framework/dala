@@ -24,42 +24,50 @@ defmodule Dala.Protocol.Vectors do
     File.mkdir_p!(dir)
 
     deep_wide_tree = deep_wide_tree()
-    deep_wide_bin = Encoder.encode_tree(deep_wide_tree)
+    deep_wide_bin = Encoder.encode_tree(deep_wide_tree, 7)
 
     all_kinds_tree = all_kinds_tree()
     all_props_tree = all_props_tree()
 
     base_tree = patch_base_tree()
-    base_bin = Encoder.encode_tree(base_tree)
+    base_bin = Encoder.encode_tree(base_tree, 7)
     patches = patch_ops()
-    frame_bin = Encoder.encode_frame(patches)
+    frame_bin = Encoder.encode_frame(patches, 8)
+    stale_generation_bin = with_generation(frame_bin, 7)
 
     unknown_tag_bin = unknown_tag_bin()
-    wrong_version_bin = with_version(deep_wide_bin, 3)
+    wrong_version_bin = with_version(deep_wide_bin, 4)
     unknown_kind_bin = malformed_unknown_kind_bin()
     unknown_opcode_bin = malformed_unknown_opcode_bin()
     field_mask_bin = malformed_field_mask_bin()
     truncated_bin = binary_part(deep_wide_bin, 0, div(byte_size(deep_wide_bin), 2))
 
     vectors = [
-      {"full_tree_deep_wide_v4.bin", deep_wide_bin, tree_expectation(deep_wide_tree)},
-      {"full_tree_all_kinds_v4.bin", Encoder.encode_tree(all_kinds_tree),
-       tree_expectation(all_kinds_tree)},
-      {"full_tree_all_props_v4.bin", Encoder.encode_tree(all_props_tree),
-       tree_expectation(all_props_tree)},
-      {"full_tree_unknown_tag_v4.bin", unknown_tag_bin, unknown_tag_expectation()},
-      {"patch_ops_base_v4.bin", base_bin, tree_expectation(base_tree)},
-      {"patch_ops_v4.bin", frame_bin, patch_expectation(patches)},
-      {"malformed_wrong_version_v4.bin", wrong_version_bin,
-       %{"message" => "malformed", "error_kind" => "unsupported_version"}},
-      {"malformed_unknown_kind_v4.bin", unknown_kind_bin,
+      {"full_tree_deep_wide_v5.bin", deep_wide_bin, tree_expectation(deep_wide_tree, 7)},
+      {"full_tree_all_kinds_v5.bin", Encoder.encode_tree(all_kinds_tree, 7),
+       tree_expectation(all_kinds_tree, 7)},
+      {"full_tree_all_props_v5.bin", Encoder.encode_tree(all_props_tree, 7),
+       tree_expectation(all_props_tree, 7)},
+      {"full_tree_unknown_tag_v5.bin", unknown_tag_bin, unknown_tag_expectation()},
+      {"patch_ops_base_v5.bin", base_bin, tree_expectation(base_tree, 7)},
+      {"patch_ops_v5.bin", frame_bin, patch_expectation(patches)},
+      {"malformed_wrong_version_v5.bin", wrong_version_bin,
+       %{"message" => "malformed", "error_kind" => "unsupported_version", "version" => 4}},
+      {"malformed_unknown_kind_v5.bin", unknown_kind_bin,
        %{"message" => "malformed", "error_kind" => "unknown_node_kind"}},
-      {"malformed_unknown_opcode_v4.bin", unknown_opcode_bin,
+      {"malformed_unknown_opcode_v5.bin", unknown_opcode_bin,
        %{"message" => "malformed", "error_kind" => "unknown_opcode"}},
-      {"malformed_field_mask_v4.bin", field_mask_bin,
+      {"malformed_field_mask_v5.bin", field_mask_bin,
        %{"message" => "malformed", "error_kind" => "field_mask_mismatch"}},
-      {"malformed_truncated_v4.bin", truncated_bin,
-       %{"message" => "malformed", "error_kind" => "protocol_error"}}
+      {"malformed_truncated_v5.bin", truncated_bin,
+       %{"message" => "malformed", "error_kind" => "protocol_error"}},
+      {"malformed_stale_generation_v5.bin", stale_generation_bin,
+       %{
+         "message" => "malformed",
+         "error_kind" => "stale_generation",
+         "base" => "patch_ops_base_v5.bin",
+         "applied_generation" => 7
+       }}
     ]
 
     Enum.flat_map(vectors, fn {filename, binary, expected} ->
@@ -122,8 +130,9 @@ defmodule Dala.Protocol.Vectors do
                 %Dala.Node{
                   id: "leaf",
                   type: :button,
-                  props: %{text: "Continue", on_tap: 42, disabled: false},
-                  children: []
+                  props: %{text: "Continue", disabled: false},
+                  children: [],
+                  events: [{:tap, 42}]
                 }
               ]
             },
@@ -169,7 +178,6 @@ defmodule Dala.Protocol.Vectors do
         title: "Title",
         color: "red",
         background: "blue",
-        on_tap: 5,
         width: 10.5,
         height: 20.5,
         padding: 4.0,
@@ -179,9 +187,6 @@ defmodule Dala.Protocol.Vectors do
         align_items: :stretch,
         thickness: 0.5,
         fixed_size: 3.0,
-        on_change: 6,
-        on_action: 7,
-        on_dismiss: 8,
         label: "Label",
         url: "https://example.com",
         placeholder: "Placeholder",
@@ -195,7 +200,8 @@ defmodule Dala.Protocol.Vectors do
         leading_actions: ["delete"],
         trailing_actions: ["more"]
       },
-      children: []
+      children: [],
+      events: all_event_bindings()
     }
 
     %Dala.Node{id: "all-props-root", type: :column, props: %{}, children: [node]}
@@ -216,8 +222,9 @@ defmodule Dala.Protocol.Vectors do
         %Dala.Node{
           id: "btn",
           type: :button,
-          props: %{text: "Tap", on_tap: 5},
-          children: []
+          props: %{text: "Tap"},
+          children: [],
+          events: [{:tap, 5}]
         }
       ]
     }
@@ -251,6 +258,7 @@ defmodule Dala.Protocol.Vectors do
       {:insert, "root", 1, row_node},
       {:replace, "btn", replacement},
       {:remove, "new"},
+      {:update_events, "title", [{:tap, 101}, {:change, 102}]},
       {:event, "title", 1, 99, "payload"}
     ]
   end
@@ -262,11 +270,11 @@ defmodule Dala.Protocol.Vectors do
     text_tag = Protocol.property_to_tag(:text)
 
     IO.iodata_to_binary([
-      <<0xDA, 0xA1, 4::little-16, 0::little-16, 1::8, 0::8, 1::little-32>>,
+      <<0xDA, 0xA1, 5::little-16, 0::little-16, 1::8, 0::8, 7::little-64, 1::little-32>>,
       <<id::little-64, kind_byte::8, layout_hash::little-64, 2::little-16>>,
       <<99, 3::little-16, "abc">>,
       <<text_tag::8, 2::little-16, "Hi">>,
-      <<0::little-32>>
+      <<0::little-16, 0::little-32>>
     ])
   end
 
@@ -274,20 +282,20 @@ defmodule Dala.Protocol.Vectors do
     node =
       %Dala.Node{id: "unknown_tag_node", type: :text, props: %{text: "Hi"}, children: []}
 
-    tree_expectation(node)
+    tree_expectation(node, 7)
   end
 
   defp malformed_unknown_kind_bin do
     id = Dala.Node.stable_id("bad_kind")
 
     IO.iodata_to_binary([
-      <<0xDA, 0xA1, 4::little-16, 0::little-16, 1::8, 0::8, 1::little-32>>,
-      <<id::little-64, 250::8, 0::little-64, 0::little-16, 0::little-32>>
+      <<0xDA, 0xA1, 5::little-16, 0::little-16, 1::8, 0::8, 7::little-64, 1::little-32>>,
+      <<id::little-64, 250::8, 0::little-64, 0::little-16, 0::little-16, 0::little-32>>
     ])
   end
 
   defp malformed_unknown_opcode_bin do
-    <<0xDA, 0xA1, 4::little-16, 0::little-16, 2::8, 0::8, 1::little-32, 0x7F::8>>
+    <<0xDA, 0xA1, 5::little-16, 0::little-16, 2::8, 0::8, 7::little-64, 1::little-32, 0x7F::8>>
   end
 
   defp malformed_field_mask_bin do
@@ -300,7 +308,7 @@ defmodule Dala.Protocol.Vectors do
     props = <<1::little-16, label_tag::8, 3::little-16, "Bad">>
 
     IO.iodata_to_binary([
-      <<0xDA, 0xA1, 4::little-16, 0::little-16, 2::8, 0::8, 1::little-32>>,
+      <<0xDA, 0xA1, 5::little-16, 0::little-16, 2::8, 0::8, 7::little-64, 1::little-32>>,
       <<opcode::8, title_id::little-64, mask::little-64>>,
       props
     ])
@@ -311,11 +319,17 @@ defmodule Dala.Protocol.Vectors do
     <<magic::binary, version::little-16, rest::binary>>
   end
 
-  defp tree_expectation(%Dala.Node{} = root) do
+  defp with_generation(binary, generation) do
+    <<prefix::binary-size(8), _old_generation::little-64, rest::binary>> = binary
+    <<prefix::binary, generation::little-64, rest::binary>>
+  end
+
+  defp tree_expectation(%Dala.Node{} = root, generation \\ 7) do
     nodes = collect_nodes(root, nil) |> Enum.sort_by(& &1["id"])
 
     %{
       "message" => "full_tree",
+      "generation" => generation,
       "root_id" => Dala.Node.stable_id(root.id),
       "nodes" => nodes
     }
@@ -331,11 +345,20 @@ defmodule Dala.Protocol.Vectors do
       "layout_hash" => Dala.Node.compute_layout_hash(node),
       "parent" => parent_id,
       "children" => children_ids,
-      "props" => expected_props(node.props)
+      "props" => expected_props(node.props),
+      "events" => expected_events(node.events)
     }
 
     [current | Enum.flat_map(node.children, &collect_nodes(&1, id))]
   end
+
+  defp expected_events(events) when is_list(events) do
+    Enum.map(events, fn {kind, reg_id} ->
+      %{"kind" => Atom.to_string(kind), "reg_id" => reg_id}
+    end)
+  end
+
+  defp expected_events(_), do: []
 
   defp patch_expectation(_patches) do
     title_id = Dala.Node.stable_id("title")
@@ -374,7 +397,8 @@ defmodule Dala.Protocol.Vectors do
           "layout_hash" => row_layout,
           "parent" => root_id,
           "children" => [new_id],
-          "props" => %{}
+          "props" => %{},
+          "events" => []
         },
         "subtree_ids" => [row_id, new_id] |> Enum.sort()
       },
@@ -387,11 +411,20 @@ defmodule Dala.Protocol.Vectors do
           "layout_hash" => replacement_layout,
           "parent" => nil,
           "children" => [],
-          "props" => %{"disabled" => true}
+          "props" => %{"disabled" => true},
+          "events" => []
         },
         "subtree_ids" => [replacement_id]
       },
       %{"op" => "remove", "id" => new_id},
+      %{
+        "op" => "update_events",
+        "id" => title_id,
+        "events" => [
+          %{"kind" => "tap", "reg_id" => 101},
+          %{"kind" => "change", "reg_id" => 102}
+        ]
+      },
       %{
         "op" => "event",
         "target_id" => title_id,
@@ -410,7 +443,8 @@ defmodule Dala.Protocol.Vectors do
         :text,
         %{text: "Interned", color: "red", label: "Lbl", padding: 12.5},
         [],
-        "root"
+        "root",
+        [{:tap, 101}, {:change, 102}]
       ),
       manual_node("row", :row, %{}, [], "root"),
       manual_node("replacement", :switch, %{disabled: true}, [], "root")
@@ -418,14 +452,15 @@ defmodule Dala.Protocol.Vectors do
 
     %{
       "message" => "patch_frame",
-      "base" => "patch_ops_base_v4.bin",
+      "generation" => 8,
+      "base" => "patch_ops_base_v5.bin",
       "ops" => ops,
       "result_root_id" => root_id,
       "result_nodes" => Enum.sort_by(result_nodes, & &1["id"])
     }
   end
 
-  defp manual_node(id, kind, props, child_ids, parent_id) do
+  defp manual_node(id, kind, props, child_ids, parent_id, events \\ []) do
     children = Enum.map(child_ids, &Dala.Node.stable_id/1)
 
     %{
@@ -434,8 +469,14 @@ defmodule Dala.Protocol.Vectors do
       "layout_hash" => Hash.layout_hash(kind, props, Enum.map(child_ids, fn _ -> nil end)),
       "parent" => parent_id && Dala.Node.stable_id(parent_id),
       "children" => children,
-      "props" => expected_props(props)
+      "props" => expected_props(props),
+      "events" => expected_events(events)
     }
+  end
+
+  defp all_event_bindings do
+    Enum.with_index(Dala.Ui.Renderer.Protocol.event_kind_order(), 100)
+    |> Enum.map(fn {kind, reg_id} -> {kind, reg_id} end)
   end
 
   defp expected_props(props) do

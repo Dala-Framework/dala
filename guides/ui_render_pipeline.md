@@ -6,28 +6,28 @@ Use this guide for an end-to-end implementation walkthrough of the render pipeli
 
 ## Overview
 
-Dala transfers UI trees and incremental updates from Elixir to native platforms (iOS/Android) using **binary protocol v4** (see `priv/protocol/v4.json`).
+Dala transfers UI trees and incremental updates from Elixir to native platforms (iOS/Android) using **binary protocol v5** (see `priv/protocol/v5.json`).
 
 ## Architecture
 
 ```text
-Elixir (Dala.Ui.Renderer)
+Elixir (Dala.Ui.EventRegistry + Dala.Ui.Renderer)
     ↓ 1. Build tree (Dala.Node structs)
-    ↓ 2. Prepare + resolve tokens
-    ↓ 3. Encode v4 binary (encode_tree_with_taps/4 or encode_frame/1)
+    ↓ 2. Prepare event bindings, reg_ids, render generation, tokens
+    ↓ 3. Encode v5 binary (encode_tree/2 or encode_frame/2)
     ↓ 4. Call Dala.Platform.Native with binary
     ↓
 Rust NIF (dala_nif)
     ↓ 5. Receive binary (zero-copy via Rustler Binary<'a>)
-    ↓ 6. Decode/apply transactionally
-    ↓ 7. Pass to ObjC/Java
+    ↓ 6. Decode/apply transactionally with generation checks + RENDER_LOCK
+    ↓ 7. Pass to ObjC/Java without holding the tree lock
     ↓
-Native Bridge (ObjC / Java)
-    ↓ 8. Decode binary data / apply patches
-    ↓ 9. Update UI tree
+Native Bridge (ObjC/Swift / Java/Kotlin Compose)
+    ↓ 8. Decode v5 / apply patches / retain tree + event bindings
+    ↓ 9. Update UI tree on main thread with lossless coalescing
     ↓
 SwiftUI / Jetpack Compose
-    ↓ 10. Render to screen
+    ↓ 10. Render to screen; typed FFI sends {:dala_native_event, reg_id, kind, payload}
 ```
 
 ## Step-by-Step Pipeline
@@ -62,39 +62,36 @@ This produces a tree of `%Dala.Node{}` structs (via `Dala.Node.from_map/2`) with
 
 ### 2. Prepare Phase (`Dala.Ui.Renderer`)
 
-The renderer transforms the tree before binary encoding — token resolution, component defaults, platform blocks, and tap registration.
+The renderer transforms the tree before binary encoding — token resolution, component defaults, platform blocks, and event binding preparation. `Dala.Ui.EventRegistry` allocates monotonic `reg_id`s and resolves event targets/addresses into BEAM state; the wire carries only `event_kind` + `reg_id`.
 
 ### 3. Binary Encoding
 
-The prepared tree is encoded to a compact binary format using `encode_tree/1` or `encode_frame/1`:
+The prepared tree is encoded to a compact binary format using `encode_tree/2` or `encode_frame/2`:
 
 #### Full Tree Encoding
 
 ```elixir
-# In Dala.Ui.Renderer.render/4
+# In Dala.Ui.Renderer.render/5
 node = to_node(tree, "root")
-binary = encode_tree(node)
+binary = encode_tree(node, generation)
 nif.set_root_binary(binary)
 ```
 
-Binary format (version 4, see [binary_protocol.md](binary_protocol.md) for full spec):
+Binary format (version 5, see [binary_protocol.md](binary_protocol.md) for full spec):
 ```
-[2B magic 0xDAA1][u16 version=4][u16 flags][u8 msg_type][u8 reserved][u32 count]...
+[2B magic 0xDAA1][u16 version=5][u16 flags][u8 msg_type][u8 reserved][u64 render_gen][u32 count]...
 ```
 
 #### Incremental Patch Encoding
 
 ```elixir
-# In Dala.Ui.Renderer.render_patches/5
+# In Dala.Ui.Renderer.render_patches/6
 patches = Dala.Diff.diff(old_tree, new_tree)
-binary = encode_frame(patches)
+binary = encode_frame(patches, generation)
 nif.apply_patches(binary)
 ```
 
-Binary format (version 3):
-```
-[2 bytes magic][2 bytes version=3][2 bytes flags][2 bytes patch_count][patch1][patch2]...[patchN]
-```
+Frames use the same 20-byte v5 header with `msg_type = 2` and exact op count; `update_events` (0x0A) carries registration updates.
 
 ### 4. NIF Call (Rust)
 
@@ -235,19 +232,15 @@ def render(tree, platform, nif \\ Dala.Platform.Native, _transition \\ :none) do
 end
 ```
 
-### render_fast/4 (Optimized with Tap Batching)
+### render_fast/4 (Compatibility)
 
 ```elixir
 def render_fast(tree, platform, nif \\ Dala.Platform.Native, transition \\ :none) do
-  nif.clear_taps()
-  nif.set_transition(transition)
-
-  {prepared, taps} = encode_tree_with_taps(node, nif, platform, ctx)
-
-  nif.set_root_binary(prepared)
-  {:ok, :binary_tree}
+  render(tree, platform, nif, transition)
 end
 ```
+
+Event bindings are generation-scoped per node; there is no `clear_taps`/per-handler registration pass.
 
 ### render_patches/5 (Incremental Updates)
 
@@ -289,17 +282,9 @@ if no_assigns_changed? && !navigation_occurred? do
 end
 ```
 
-### Throttling (Native Side)
+### Coalescing (Native Side)
 
-`DalaViewModel` throttles rapid updates (< 16ms) to prevent overwhelming SwiftUI:
-
-```swift
-private let minSetRootInterval: TimeInterval = 0.016  // ~60fps
-
-if elapsed < self.minSetRootInterval && transition == "none" {
-    return  // Skip this update
-}
-```
+Native layers decode/validate frames off-main, reject stale generations, and coalesce pending updates in generation order on the main thread. The final visible UI converges to the latest render instead of dropping updates inside a throttle window (`DalaViewModel` on iOS, `DalaUiPipeline` on Android).
 
 ### Identity vs Content Changes
 

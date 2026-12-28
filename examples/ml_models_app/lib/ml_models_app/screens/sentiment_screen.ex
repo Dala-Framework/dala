@@ -15,14 +15,19 @@ defmodule MlModelsApp.SentimentScreen do
   end
 
   screen name: :sentiment do
-    column padding: 16, gap: 12 do
+    scroll background: :background do
+      column padding: 20, gap: 16 do
       row gap: :space_sm, alignment: :center do
-        button("← Back", on_tap: :go_back)
-        text("Sentiment Analysis", text_size: :xl, font_weight: "bold", fill_width: true)
+        column gap: 4, fill_width: true do
+          text("Sentiment Analysis", text_size: :xl, font_weight: "bold", text_color: :on_surface)
+          text("Classify text with DistilBERT", text_size: :sm, text_color: :muted)
+        end
+        button("Back", on_tap: :go_back, background: :surface, text_color: :on_surface, padding: 10, corner_radius: 10)
       end
 
-      text("Enter text to analyze:", text_size: :sm)
-
+      box padding: 16, background: :surface, corner_radius: 18, border_color: :border, border_width: 1 do
+      column gap: 12 do
+      text("Enter text to analyze", text_size: :sm, font_weight: "semibold", text_color: :on_surface)
       text_field(text: @input_text, placeholder: "Type something...", on_change: :text_changed)
 
       if @loading do
@@ -33,12 +38,15 @@ defmodule MlModelsApp.SentimentScreen do
       end
 
       unless @loading do
-        button("Analyze Sentiment", on_tap: :analyze, fill_width: true)
+        button("Analyze sentiment", on_tap: :analyze, fill_width: true, background: :primary, text_color: :on_primary, padding: 14, corner_radius: 12)
+      end
+      end
       end
 
       if compute(fn assigns -> assigns[:result] != nil end) do
-        divider()
-        text("Result", text_size: :lg, font_weight: "bold")
+        box padding: 16, background: :surface, corner_radius: 18, border_color: :border, border_width: 1 do
+        column gap: 10 do
+        text("Result", text_size: :sm, font_weight: "semibold", text_color: :on_surface)
 
         row gap: :space_sm, alignment: :center do
           text(
@@ -71,29 +79,37 @@ defmodule MlModelsApp.SentimentScreen do
         progress_bar(
           progress: compute(fn assigns -> (assigns[:result] || %{})[:confidence] || 0.0 end)
         )
+        end
+        end
       end
 
       if compute(fn assigns -> assigns[:error] != nil end) do
-        text(text: compute(fn assigns -> "Error: #{assigns[:error]}" end), text_color: "#ff0000")
+        text(text: compute(fn assigns -> "Error: #{assigns[:error]}" end), text_color: "#ef4444")
       end
 
-      divider()
-      text("Try an example:", text_size: :sm)
+      box padding: 16, background: :surface, corner_radius: 18, border_color: :border, border_width: 1 do
+      column gap: 10 do
+      text("Try an example", text_size: :sm, font_weight: "semibold", text_color: :on_surface)
 
       button("I love this product, it's amazing!",
-        on_tap: {:use_example, "I love this product, it's amazing!"},
-        fill_width: true
+        on_tap: {:use_example, "I love this product, it's amazing!"}, fill_width: true, background: :surface, text_color: :on_surface, border_color: :border, border_width: 1, padding: 12, corner_radius: 10
       )
 
       button("This is the worst experience ever.",
-        on_tap: {:use_example, "This is the worst experience ever."},
-        fill_width: true
+        on_tap: {:use_example, "This is the worst experience ever."}, fill_width: true, background: :surface, text_color: :on_surface, border_color: :border, border_width: 1, padding: 12, corner_radius: 10
       )
 
+      end
+      end
+
       if compute(fn assigns -> assigns[:history] != [] end) do
-        divider()
-        text("History", text_size: :lg, font_weight: "bold")
+        box padding: 16, background: :surface, corner_radius: 18, border_color: :border, border_width: 1 do
+        column gap: 10 do
+        text("History", text_size: :sm, font_weight: "semibold", text_color: :on_surface)
         list(:history_list, data: @history)
+        end
+        end
+      end
       end
     end
   end

@@ -36,6 +36,7 @@ set(DALA_BEAM_LIB "${DALA_DIR}/android/jni/rust/target/${RUST_TARGET}/release/li
 execute_process(
     COMMAND ${CMAKE_COMMAND} -E env
         "CARGO_TARGET_${RUST_TARGET_ENV}_LINKER=${RUST_LINKER}"
+        "RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384"
         "${CARGO_EXECUTABLE}" build --manifest-path "${DALA_DIR}/native/dala_nif/Cargo.toml" --target "${RUST_TARGET}" --release --lib
     WORKING_DIRECTORY "${DALA_DIR}"
     RESULT_VARIABLE DALA_NIF_BUILD_RESULT
@@ -47,6 +48,7 @@ endif()
 execute_process(
     COMMAND ${CMAKE_COMMAND} -E env
         "CARGO_TARGET_${RUST_TARGET_ENV}_LINKER=${RUST_LINKER}"
+        "RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384"
         "${CARGO_EXECUTABLE}" build --manifest-path "${DALA_DIR}/android/jni/rust/Cargo.toml" --target "${RUST_TARGET}" --release
     WORKING_DIRECTORY "${DALA_DIR}"
     RESULT_VARIABLE DALA_BEAM_BUILD_RESULT
@@ -57,6 +59,12 @@ endif()
 
 add_library(verifyapp SHARED
     beam_jni.c
+)
+
+# Android 16KB page size compatibility (required for Android 15+ devices).
+target_link_options(verifyapp PRIVATE
+    "-Wl,-z,max-page-size=16384"
+    "-Wl,-z,common-page-size=16384"
 )
 
 target_include_directories(verifyapp PRIVATE

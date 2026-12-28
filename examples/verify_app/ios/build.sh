@@ -180,12 +180,36 @@ if [ -d "$DALA_DIR/ios/rust" ]; then
     RUST_IOS_LIB=$(ls "$DALA_DIR/ios/rust/target/aarch64-apple-ios-sim/release/libdala_beam_ios.a" \
         "$DALA_DIR/ios/rust/target/release/libdala_beam_ios.a" 2>/dev/null | head -1 || true)
 fi
+RUST_NIF_TARGET="aarch64-apple-ios-sim"
+RUST_NIF_CRATE_LOCAL="$DALA_DIR/native/dala_nif/target/$RUST_NIF_TARGET/release/libdala_nif.a"
+RUST_NIF_WORKSPACE="$DALA_DIR/target/$RUST_NIF_TARGET/release/libdala_nif.a"
 RUST_NIF_LIB=""
-if [ -d "$DALA_DIR/native/dala_nif" ]; then
-    echo "=== Building iOS Rust NIF staticlib ==="
-    (cd "$DALA_DIR" && RUSTFLAGS="-C link-arg=-undefined -C link-arg=dynamic_lookup" cargo build --manifest-path native/dala_nif/Cargo.toml --target aarch64-apple-ios-sim --release --lib 2>/dev/null || true)
-    RUST_NIF_LIB=$(ls "$DALA_DIR/target/aarch64-apple-ios-sim/release/libdala_nif.a" 2>/dev/null | head -1 || true)
+
+if [ ! -d "$DALA_DIR/native/dala_nif" ]; then
+    echo "ERROR: Dala NIF crate not found at $DALA_DIR/native/dala_nif" >&2
+    exit 1
 fi
+
+echo "=== Building iOS Rust NIF staticlib ==="
+(cd "$DALA_DIR" && RUSTFLAGS="-C link-arg=-undefined -C link-arg=dynamic_lookup" \
+    cargo build --manifest-path native/dala_nif/Cargo.toml \
+    --target "$RUST_NIF_TARGET" --release --lib)
+
+for candidate in "$RUST_NIF_CRATE_LOCAL" "$RUST_NIF_WORKSPACE"; do
+    if [ -f "$candidate" ]; then
+        RUST_NIF_LIB="$candidate"
+        break
+    fi
+done
+
+if [ -z "$RUST_NIF_LIB" ]; then
+    echo "ERROR: Dala NIF staticlib not found after cargo build." >&2
+    echo "Checked:" >&2
+    echo "  $RUST_NIF_CRATE_LOCAL" >&2
+    echo "  $RUST_NIF_WORKSPACE" >&2
+    exit 1
+fi
+echo "=== Using Dala NIF staticlib: $RUST_NIF_LIB ==="
 
 $CC -fobjc-arc -fmodules $IFLAGS \
     -I "$BUILD_DIR" \

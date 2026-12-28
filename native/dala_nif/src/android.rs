@@ -216,8 +216,46 @@ pub fn set_root_binary(data: &[u8], transition: &str) -> Result<(), String> {
     }
 }
 
-pub fn apply_patches(_data: &[u8]) -> Result<(), String> {
-    Err("apply_patches not supported on android".to_string())
+pub fn apply_patches(data: &[u8]) -> Result<(), String> {
+    unsafe {
+        let mut jni_env = match get_jni_env() {
+            Some(env) => env,
+            None => return Err("android applyPatches: failed to get JNIEnv".to_string()),
+        };
+
+        let class = match get_bridge_class(&mut jni_env) {
+            Some(class) => class,
+            None => return Err("android applyPatches: DalaBridge class not found".to_string()),
+        };
+
+        let byte_array = match jni_env.new_byte_array(data.len() as i32) {
+            Ok(arr) => arr,
+            Err(e) => {
+                return Err(format!(
+                    "android applyPatches: failed to allocate byte array: {:?}",
+                    e
+                ))
+            }
+        };
+        let data_i8: Vec<i8> = data.iter().map(|&b| b as i8).collect();
+        if let Err(e) = jni_env.set_byte_array_region(&byte_array, 0, &data_i8) {
+            return Err(format!("android applyPatches: failed to copy bytes: {:?}", e));
+        }
+
+        let j_byte_array = JObject::from(byte_array);
+        let args = [jni::objects::JValue::Object(&j_byte_array)];
+
+        match jni_env.call_static_method(class, "applyPatches", "([B)Z", &args) {
+            Ok(value) => {
+                if value.z().unwrap_or(false) {
+                    Ok(())
+                } else {
+                    Err("android applyPatches returned false".to_string())
+                }
+            }
+            Err(e) => Err(format!("android applyPatches failed: {:?}", e)),
+        }
+    }
 }
 
 pub fn exit_app() {
@@ -1331,6 +1369,129 @@ pub extern "C" fn Java_com_example_dala_DalaBridge_nativeNFCError(
     };
     eprintln!("[Dala] NFC error: {}", error_str);
     // TODO: Send {:nfc, :error, %{reason}} to Elixir
+}
+
+// ============================================================================
+// UI event senders (JNI → Rust → BEAM canonical event reference)
+// ============================================================================
+
+fn jni_string(env: &mut JNIEnv, value: &jni::objects::JString) -> Option<String> {
+    env.get_string(value).ok().map(|s| s.to_string_lossy().to_string())
+}
+
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "C" fn Java_com_example_dala_DalaBridge_nativeUiEventVoid(
+    _env: JNIEnv,
+    _class: JClass,
+    reg_id: jni::sys::jlong,
+    kind: jni::sys::jint,
+) {
+    let _ = crate::ffi::dispatch_ui_event(
+        reg_id as u64,
+        kind as u8,
+        crate::common::UiEventPayload::Void,
+    );
+}
+
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "C" fn Java_com_example_dala_DalaBridge_nativeUiEventString(
+    mut env: JNIEnv,
+    _class: JClass,
+    reg_id: jni::sys::jlong,
+    kind: jni::sys::jint,
+    value: jni::objects::JString,
+) {
+    let value = match jni_string(&mut env, &value) {
+        Some(v) => v,
+        None => return,
+    };
+    let _ = crate::ffi::dispatch_ui_event(
+        reg_id as u64,
+        kind as u8,
+        crate::common::UiEventPayload::String(value),
+    );
+}
+
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "C" fn Java_com_example_dala_DalaBridge_nativeUiEventBool(
+    _env: JNIEnv,
+    _class: JClass,
+    reg_id: jni::sys::jlong,
+    kind: jni::sys::jint,
+    value: jni::sys::jboolean,
+) {
+    let _ = crate::ffi::dispatch_ui_event(
+        reg_id as u64,
+        kind as u8,
+        crate::common::UiEventPayload::Bool(value != 0),
+    );
+}
+
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "C" fn Java_com_example_dala_DalaBridge_nativeUiEventDouble(
+    _env: JNIEnv,
+    _class: JClass,
+    reg_id: jni::sys::jlong,
+    kind: jni::sys::jint,
+    value: jni::sys::jdouble,
+) {
+    let _ = crate::ffi::dispatch_ui_event(
+        reg_id as u64,
+        kind as u8,
+        crate::common::UiEventPayload::Float(value),
+    );
+}
+
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "C" fn Java_com_example_dala_DalaBridge_nativeUiEventJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    reg_id: jni::sys::jlong,
+    kind: jni::sys::jint,
+    json: jni::objects::JString,
+) {
+    let json = match jni_string(&mut env, &json) {
+        Some(v) => v,
+        None => return,
+    };
+    let payload = crate::common::UiEventPayload::from_json_str(&json);
+    let _ = crate::ffi::dispatch_ui_event(reg_id as u64, kind as u8, payload);
+}
+
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "C" fn Java_com_example_dala_DalaBridge_nativeUiComponentEvent(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jni::sys::jlong,
+    event: jni::objects::JString,
+    payload_json: jni::objects::JString,
+) {
+    let event = match jni_string(&mut env, &event) {
+        Some(v) => v,
+        None => return,
+    };
+    let payload = match jni_string(&mut env, &payload_json) {
+        Some(v) => v,
+        None => return,
+    };
+    if let Some(pid) = crate::common::component_pid(handle as u64) {
+        let owned = rustler::env::OwnedEnv::new();
+        let _ = owned.run(|e| {
+            let msg = (
+                crate::common::atom(e, "component_event"),
+                event.as_str(),
+                payload.as_str(),
+            )
+                .encode(e);
+            e.send(&pid, msg)
+        });
+    }
 }
 
 // ============================================================================

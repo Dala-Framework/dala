@@ -14,7 +14,7 @@ defmodule Dala.Message.InternalTest do
   end
 
   defmodule RenderScreen do
-    use Dala.Screen
+    use Dala.Screen, event_delivery: :legacy
 
     def mount(params, _session, socket) do
       {:ok, Dala.Socket.assign(socket, :parent, params[:parent])}
@@ -29,7 +29,7 @@ defmodule Dala.Message.InternalTest do
   end
 
   defmodule RecordingScreen do
-    use Dala.Screen
+    use Dala.Screen, event_delivery: :legacy
 
     def mount(params, _session, socket) do
       {:ok, Dala.Socket.assign(socket, :parent, params[:parent])}
@@ -44,7 +44,7 @@ defmodule Dala.Message.InternalTest do
   end
 
   defmodule EnvelopeRecordingScreen do
-    use Dala.Screen, message_delivery: :envelope
+    use Dala.Screen, event_delivery: :legacy, message_delivery: :envelope
 
     def mount(params, _session, socket) do
       {:ok, Dala.Socket.assign(socket, :parent, params[:parent])}

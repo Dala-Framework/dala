@@ -26,7 +26,7 @@ defmodule Dala.Protocol.VectorsTest do
   end
 
   test "deep and wide tree vector includes parent and child links" do
-    vector = Enum.find(Vectors.load_all(), &(&1.name == "full_tree_deep_wide_v4.bin"))
+    vector = Enum.find(Vectors.load_all(), &(&1.name == "full_tree_deep_wide_v5.bin"))
     nodes = vector.expected["nodes"]
     root = Enum.find(nodes, &(&1["parent"] == nil))
     assert root["kind"] == "column"
@@ -35,11 +35,11 @@ defmodule Dala.Protocol.VectorsTest do
     leaf = Enum.find(nodes, &(&1["kind"] == "button"))
     assert leaf["parent"] == Dala.Node.stable_id("card")
     assert leaf["props"]["text"] == "Continue"
-    assert leaf["props"]["on_tap"] == 42
+    assert leaf["events"] == [%{"kind" => "tap", "reg_id" => 42}]
   end
 
   test "all 58 catalog kinds are covered by full-tree vectors" do
-    vector = Enum.find(Vectors.load_all(), &(&1.name == "full_tree_all_kinds_v4.bin"))
+    vector = Enum.find(Vectors.load_all(), &(&1.name == "full_tree_all_kinds_v5.bin"))
     kinds = vector.expected["nodes"] |> Enum.map(& &1["kind"]) |> MapSet.new()
 
     for kind <- Protocol.kind_order() do
@@ -49,8 +49,18 @@ defmodule Dala.Protocol.VectorsTest do
     assert MapSet.size(kinds) == length(Protocol.kind_order())
   end
 
+  test "every canonical event kind is covered by the all-props vector" do
+    vector = Enum.find(Vectors.load_all(), &(&1.name == "full_tree_all_props_v5.bin"))
+    node = Enum.find(vector.expected["nodes"], &(&1["kind"] == "dropdown_select"))
+    event_kinds = node["events"] |> Enum.map(& &1["kind"]) |> MapSet.new()
+
+    for kind <- Protocol.event_kind_order() do
+      assert MapSet.member?(event_kinds, Atom.to_string(kind))
+    end
+  end
+
   test "every canonical property tag is covered by the all-props vector" do
-    vector = Enum.find(Vectors.load_all(), &(&1.name == "full_tree_all_props_v4.bin"))
+    vector = Enum.find(Vectors.load_all(), &(&1.name == "full_tree_all_props_v5.bin"))
     node = Enum.find(vector.expected["nodes"], &(&1["kind"] == "dropdown_select"))
     prop_keys = node["props"] |> Map.keys() |> MapSet.new()
 
@@ -67,8 +77,8 @@ defmodule Dala.Protocol.VectorsTest do
     end
   end
 
-  test "patch_ops vector covers every v4 opcode" do
-    vector = Enum.find(Vectors.load_all(), &(&1.name == "patch_ops_v4.bin"))
+  test "patch_ops vector covers every v5 opcode" do
+    vector = Enum.find(Vectors.load_all(), &(&1.name == "patch_ops_v5.bin"))
     ops = vector.expected["ops"] |> Enum.map(& &1["op"]) |> MapSet.new()
 
     expected_ops = Protocol.opcodes() |> Map.keys() |> Enum.map(&Atom.to_string/1)
@@ -94,8 +104,15 @@ defmodule Dala.Protocol.VectorsTest do
            )
   end
 
+  defp assert_error_matches(_name, binary, "stale_generation") do
+    base = Enum.find(Vectors.load_all(), &(&1.name == "patch_ops_base_v5.bin"))
+    {:ok, tree} = Decoder.decode_tree(base.binary)
+    {:ok, _ops, generation} = Decoder.decode_frame_with_generation(binary)
+    assert generation <= tree.generation
+  end
+
   defp assert_error_matches(name, binary, "unsupported_version") do
-    assert {:error, {:protocol_error, {:unsupported_version, 3}}} = decode_malformed(name, binary)
+    assert {:error, {:protocol_error, {:unsupported_version, 4}}} = decode_malformed(name, binary)
   end
 
   defp assert_error_matches(name, binary, "unknown_node_kind") do
@@ -118,7 +135,7 @@ defmodule Dala.Protocol.VectorsTest do
   end
 
   defp decode_malformed(name, binary) do
-    if String.contains?(name, ["unknown_opcode", "field_mask"]) do
+    if String.contains?(name, ["unknown_opcode", "field_mask", "stale_generation"]) do
       Decoder.decode_frame(binary)
     else
       Decoder.decode_tree(binary)
@@ -128,6 +145,7 @@ defmodule Dala.Protocol.VectorsTest do
   defp normalize_tree(state) do
     %{
       "message" => "full_tree",
+      "generation" => state.generation,
       "root_id" => state.root_id,
       "nodes" =>
         state.nodes |> Map.values() |> Enum.map(&normalize_node/1) |> Enum.sort_by(& &1["id"])
@@ -141,7 +159,11 @@ defmodule Dala.Protocol.VectorsTest do
       "layout_hash" => node.layout_hash,
       "parent" => node.parent,
       "children" => node.children,
-      "props" => normalize_props(node.props)
+      "props" => normalize_props(node.props),
+      "events" =>
+        Enum.map(node.events || [], fn {kind, reg_id} ->
+          %{"kind" => to_string(kind), "reg_id" => reg_id}
+        end)
     }
   end
 
@@ -216,6 +238,17 @@ defmodule Dala.Protocol.VectorsTest do
 
   defp normalize_op(%{op: :remove} = op) do
     %{"op" => "remove", "id" => op.id}
+  end
+
+  defp normalize_op(%{op: :update_events} = op) do
+    %{
+      "op" => "update_events",
+      "id" => op.id,
+      "events" =>
+        Enum.map(op.events, fn {kind, reg_id} ->
+          %{"kind" => to_string(kind), "reg_id" => reg_id}
+        end)
+    }
   end
 
   defp normalize_op(%{op: :event} = op) do

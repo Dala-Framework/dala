@@ -7,9 +7,7 @@ defmodule Dala.Test.NativeStub do
   def set_transition(_transition), do: :ok
   def set_root_binary(_binary), do: :ok
   def apply_patches(_binary), do: :ok
-  def set_taps(_taps), do: :ok
-  def register_tap(_pid), do: 1
-  def clear_taps, do: :ok
+  def set_event_dispatcher(_pid), do: :ok
   def exit_app, do: :ok
   def safe_area, do: %{top: 0.0, bottom: 0.0, left: 0.0, right: 0.0}
   def color_scheme, do: :light

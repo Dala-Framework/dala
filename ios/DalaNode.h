@@ -138,6 +138,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) void (^onScrollSettled)(void);
 @property (nonatomic, copy, nullable) void (^onTopReached)(void);
 @property (nonatomic, copy, nullable) void (^onScrolledPast)(void);
+@property (nonatomic, copy, nullable) void (^onEndReached)(void);
 @property (nonatomic) CGFloat scrolledPastThreshold;     // y boundary
 
 // ── Batch 5 Tier 3: native-side scroll-driven UI ──
@@ -273,9 +274,12 @@ NS_ASSUME_NONNULL_BEGIN
 /// Returns nil if the dictionary is malformed.
 + (nullable instancetype)fromDictionary:(nonnull NSDictionary*)dict;
 
-/// Create a DalaNode tree from binary protocol v4 data.
+/// Create a DalaNode tree from binary protocol v5 data.
 /// Returns nil if the data is malformed or unsupported version.
 + (nullable instancetype)fromBinary:(const UInt8 *)bytes length:(NSUInteger)length;
+
+/// Build a DalaNode tree from a decoded v5 protocol tree dictionary.
++ (nullable instancetype)decodeProtocolTreeDictionary:(nonnull NSDictionary *)dict;
 
 /// Decode a v4 full-tree payload. Logs decode errors and returns nil on failure.
 + (nullable instancetype)decodeBinaryData:(nonnull NSData*)data;

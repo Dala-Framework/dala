@@ -1,7 +1,7 @@
 defmodule Dala.Protocol.Generator do
   @moduledoc """
   Generates protocol constants for Elixir, Rust, Objective-C, and Java from
-  `priv/protocol/v4.json`.
+  `priv/protocol/v5.json`.
 
   Generated files are checked in; `stale/1` and `stale_files/1` let tests
   detect drift between the schema and checked-in constants.
@@ -75,6 +75,15 @@ defmodule Dala.Protocol.Generator do
       |> Enum.sort_by(& &1["id"])
       |> Enum.map(&String.to_atom(&1["name"]))
 
+    event_kinds = schema["event_kinds"]
+    event_kind_to_byte = Map.new(event_kinds, &{String.to_atom(&1["name"]), &1["id"]})
+    byte_to_event_kind = Map.new(event_kinds, &{&1["id"], String.to_atom(&1["name"])})
+
+    event_kind_order =
+      event_kinds
+      |> Enum.sort_by(& &1["id"])
+      |> Enum.map(&String.to_atom(&1["name"]))
+
     prop_to_tag = atoms_map(Schema.property_tags(schema))
     tag_to_prop = Map.new(tags, &{&1["tag"], String.to_atom(&1["name"])})
     property_types = Schema.property_types(schema)
@@ -119,6 +128,10 @@ defmodule Dala.Protocol.Generator do
       @kind_order #{literal(kind_order)}
       @kind_to_byte #{literal(kind_to_byte)}
       @byte_to_kind #{literal(byte_to_kind)}
+      @event_kind_order #{literal(event_kind_order)}
+      @event_kind_to_byte #{literal(event_kind_to_byte)}
+      @byte_to_event_kind #{literal(byte_to_event_kind)}
+      @event_binding_size 9
       @property_to_tag #{literal(prop_to_tag)}
       @tag_to_property #{literal(tag_to_prop)}
       @property_types #{literal(property_types)}
@@ -173,6 +186,24 @@ defmodule Dala.Protocol.Generator do
       @spec byte_to_kind_map() :: %{non_neg_integer() => atom()}
       def byte_to_kind_map, do: @byte_to_kind
 
+      @spec event_kind_order() :: [atom()]
+      def event_kind_order, do: @event_kind_order
+
+      @spec event_kind(atom()) :: non_neg_integer() | nil
+      def event_kind(kind), do: Map.get(@event_kind_to_byte, kind)
+
+      @spec event_kind_to_byte_map() :: %{atom() => non_neg_integer()}
+      def event_kind_to_byte_map, do: @event_kind_to_byte
+
+      @spec byte_to_event_kind(non_neg_integer()) :: atom() | nil
+      def byte_to_event_kind(byte), do: Map.get(@byte_to_event_kind, byte)
+
+      @spec byte_to_event_kind_map() :: %{non_neg_integer() => atom()}
+      def byte_to_event_kind_map, do: @byte_to_event_kind
+
+      @spec event_binding_size() :: pos_integer()
+      def event_binding_size, do: @event_binding_size
+
       @spec property_to_tag(atom()) :: non_neg_integer() | nil
       def property_to_tag(prop), do: Map.get(@property_to_tag, prop)
 
@@ -219,6 +250,7 @@ defmodule Dala.Protocol.Generator do
   def rust_source(schema) do
     kinds = schema["node_kinds"]
     tags = schema["property_tags"]
+    event_kinds = schema["event_kinds"]
 
     lines = [
       "// Generated from priv/protocol/v#{schema["version"]}.json by mix dala.protocol.gen.",
@@ -274,6 +306,14 @@ defmodule Dala.Protocol.Generator do
 
     lines =
       lines ++
+        for kind <- event_kinds do
+          "pub const EVENT_#{String.upcase(kind["name"])}: u8 = #{kind["id"]};"
+        end
+
+    lines = lines ++ ["", "pub const EVENT_BINDING_SIZE: usize = 9;", ""]
+
+    lines =
+      lines ++
         for tag <- tags, tag["type"] == "enum8", {name, value} <- tag["values"] do
           "pub const ENUM_#{String.upcase(tag["name"])}_#{String.upcase(name)}: u8 = #{value};"
         end
@@ -293,6 +333,40 @@ defmodule Dala.Protocol.Generator do
       lines ++
         for kind <- Enum.sort_by(kinds, & &1["id"]) do
           "        #{kind["id"]} => Some(\"#{kind["name"]}\"),"
+        end
+
+    lines =
+      lines ++
+        [
+          "        _ => None,",
+          "    }",
+          "}",
+          "",
+          "pub fn event_kind_name(kind: u8) -> Option<&'static str> {",
+          "    match kind {"
+        ]
+
+    lines =
+      lines ++
+        for kind <- Enum.sort_by(event_kinds, & &1["id"]) do
+          "        #{kind["id"]} => Some(\"#{kind["name"]}\"),"
+        end
+
+    lines =
+      lines ++
+        [
+          "        _ => None,",
+          "    }",
+          "}",
+          "",
+          "pub fn event_kind_id(name: &str) -> Option<u8> {",
+          "    match name {"
+        ]
+
+    lines =
+      lines ++
+        for kind <- event_kinds do
+          "        \"#{kind["name"]}\" => Some(#{kind["id"]}),"
         end
 
     lines =
@@ -339,6 +413,7 @@ defmodule Dala.Protocol.Generator do
   def objc_source(schema) do
     kinds = schema["node_kinds"]
     tags = schema["property_tags"]
+    event_kinds = schema["event_kinds"]
 
     lines = [
       "// Generated from priv/protocol/v#{schema["version"]}.json by mix dala.protocol.gen.",
@@ -388,6 +463,14 @@ defmodule Dala.Protocol.Generator do
 
     lines =
       lines ++
+        for kind <- event_kinds do
+          "#define DALA_EVENT_#{String.upcase(kind["name"])} #{kind["id"]}"
+        end
+
+    lines = lines ++ ["", "#define DALA_EVENT_BINDING_SIZE 9", ""]
+
+    lines =
+      lines ++
         for {name, value} <- schema["limits"] do
           "#define DALA_#{String.upcase(String.replace(name, "max_", "MAX_"))} #{value}"
         end
@@ -411,6 +494,23 @@ defmodule Dala.Protocol.Generator do
     lines =
       lines ++
         [
+          "static inline const char *DalaEventKindName(uint8_t eventKind) {",
+          "    switch (eventKind) {"
+        ]
+
+    lines =
+      lines ++
+        Enum.map(event_kinds, fn kind ->
+          "        case #{kind["id"]}: return \"#{kind["name"]}\";"
+        end)
+
+    lines =
+      lines ++
+        [
+          "        default: return \"unknown\";",
+          "    }",
+          "}",
+          "",
           "static inline const char *DalaFieldName(uint8_t tag) {",
           "    switch (tag) {"
         ]
@@ -433,6 +533,7 @@ defmodule Dala.Protocol.Generator do
   def java_source(schema) do
     kinds = Enum.sort_by(schema["node_kinds"], & &1["id"])
     tags = schema["property_tags"]
+    event_kinds = Enum.sort_by(schema["event_kinds"], & &1["id"])
 
     lines = [
       "// Generated from priv/protocol/v#{schema["version"]}.json by mix dala.protocol.gen.",
@@ -483,6 +584,14 @@ defmodule Dala.Protocol.Generator do
 
     lines =
       lines ++
+        for kind <- event_kinds do
+          "    public static final int EVENT_#{String.upcase(kind["name"])} = #{kind["id"]};"
+        end
+
+    lines = lines ++ ["    public static final int EVENT_BINDING_SIZE = 9;", ""]
+
+    lines =
+      lines ++
         for {name, value} <- schema["limits"] do
           "    public static final int #{String.upcase(String.replace(name, "max_", "MAX_"))} = #{value};"
         end
@@ -498,6 +607,23 @@ defmodule Dala.Protocol.Generator do
     lines =
       lines ++
         Enum.map(kinds, fn kind ->
+          "            case #{kind["id"]}: return \"#{kind["name"]}\";"
+        end)
+
+    lines =
+      lines ++
+        [
+          "            default: return null;",
+          "        }",
+          "    }",
+          "",
+          "    public static String eventKindName(int eventKind) {",
+          "        switch (eventKind) {"
+        ]
+
+    lines =
+      lines ++
+        Enum.map(event_kinds, fn kind ->
           "            case #{kind["id"]}: return \"#{kind["name"]}\";"
         end)
 

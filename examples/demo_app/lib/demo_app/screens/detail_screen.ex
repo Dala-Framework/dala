@@ -10,33 +10,36 @@ defmodule DemoApp.DetailScreen do
   end
 
   screen name: :detail do
-    scroll padding: 16 do
-      text("Detail Screen", text_size: :xl, font_weight: "bold")
-      text("This is a pushed screen in the navigation stack.")
-      divider()
+    scroll background: :background do
+      column padding: 20, gap: 16 do
+        row justify_content: :space_between, alignment: :center do
+          column gap: 4 do
+            text("Details", text_size: :xl, font_weight: "bold", text_color: :on_surface)
+            text("A pushed screen in the navigation stack.", text_size: :sm, text_color: :muted)
+          end
+          button("Back", on_tap: :go_back, background: :surface, text_color: :on_surface, padding: 10, corner_radius: 10)
+        end
 
-      # List of items
-      text("Select an item:", text_size: :lg)
-
-      for item <- @items do
-        button(item, on_tap: :select_item)
-      end
-
-      text(
-        text:
-          compute(fn assigns ->
-            case assigns[:selected] do
-              nil -> "Tap an item to select it"
-              item -> "Selected: #{item}"
+        box padding: 16, background: :surface, corner_radius: 16, border_color: :border, border_width: 1 do
+          column gap: 10 do
+            text("Select an item", text_size: :sm, font_weight: "semibold", text_color: :on_surface)
+            for item <- @items do
+              button(item, on_tap: :select_item, background: :background, text_color: :on_surface, border_color: :border, border_width: 1, padding: 12, corner_radius: 10, fill_width: true)
             end
-          end),
-        text_size: :sm,
-        text_color: "#666"
-      )
-
-      spacer(size: 20)
-
-      button("Go Back", on_tap: :go_back)
+            text(
+              text:
+                compute(fn assigns ->
+                  case assigns[:selected] do
+                    nil -> "Tap an item to select it"
+                    item -> "Selected: #{item}"
+                  end
+                end),
+              text_size: :sm,
+              text_color: :muted
+            )
+          end
+        end
+      end
     end
   end
 
@@ -45,6 +48,6 @@ defmodule DemoApp.DetailScreen do
   end
 
   def handle_event(:go_back, _params, socket) do
-    {:noreply, Dala.Screen.pop_screen(socket)}
+    {:noreply, Dala.Socket.pop_screen(socket)}
   end
 end

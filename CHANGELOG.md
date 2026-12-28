@@ -5,6 +5,60 @@ All notable changes to Dala are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.14.0]
+
+### Breaking
+
+- **UI binary protocol v5** — the canonical schema is now `priv/protocol/v5.json`
+  with the 20-byte header
+  `[magic][u16 version=5][u16 flags][u8 msg_type][u8 reserved][u64 render_gen][u32 count]`.
+  Node records carry per-node event bindings (`[u16 event_count][u8 event_kind][u64 reg_id]...`),
+  patch frames add `update_events` (0x0A), and stale/equal render generations are
+  rejected. Protocol v4 payloads are rejected; runtime and native bridges must be
+  rebuilt together (`mix dala.deploy --native`).
+- **Canonical UI event delivery** — native UI events arrive as
+  `{:dala_native_event, reg_id, kind, payload}`, resolve through
+  `Dala.Ui.EventRegistry` to `{:dala_event, %Dala.Event.Address{}, event, payload}`,
+  and call `handle_event/4` by default. Legacy `handle_event/3` shapes require
+  `use Dala.Screen, event_delivery: :legacy`; legacy delivery is never sent alongside
+  canonical events. Event handler props are no longer encoded as property TLV tags.
+- **NIF/FFI event bridge** — `register_tap/1`, `clear_taps/0`, and `set_taps/1` are
+  replaced by `set_event_dispatcher/1`; typed C ABI senders
+  (`dala_ui_event_void/string/bool/double/json`, `dala_ui_component_event`) are owned
+  solely by `native/dala_nif/src/ffi.rs`, and duplicate no-op stubs were removed from
+  `native/dala_beam`.
+
+### Added
+
+- `Dala.Ui.EventRegistry` — generation-scoped, monotonic `reg_id` allocation and
+  address/target resolution with stale-event dropping.
+- `Dala.Event.Legacy` — opt-in legacy screen shim for canonical-to-`handle_event/3`
+  translation (tap/change/list select/focus/blur/submit/select/compose/gestures/scroll).
+- `Dala.Test.change/3` for canonical change events; `Dala.Test.tap/2` now injects
+  canonical events through `Dala.Screen.Screen.inject_event/5`.
+- Android Kotlin + Jetpack Compose library configuration and Compose renderer sources
+  (`DalaComposeRenderer.kt`, `DalaUiState.kt`) with a host-testable coalescing pipeline
+  (`DalaUiPipeline.java`, `DalaComposeModel.java`) and JNI typed event senders.
+- Android patch application (`DalaBinaryProtocol.applyPatches`, `DalaBridge.applyPatches`)
+  with generation checks and transactional retained-tree updates.
+- iOS v5 event binding wiring in `DalaNode.m` using typed senders, and lossless
+  coalescing main-thread update pipeline in `DalaViewModel.swift` (replaces lossy
+  16ms throttle).
+- v5 golden vectors/harnesses across Elixir, Rust, Objective-C, and JVM; iOS
+  ObjC/Swift typecheck script; Android UI pipeline host harness; NIF symbol-ownership
+  checks in `test/dala/nif_bridge_contract_test.exs`.
+
+### Changed
+
+- Rust render/patch NIFs serialize through `RENDER_LOCK`, enforce generation
+  monotonicity, commit transactionally, and never hold the retained-tree lock across
+  native platform calls.
+- `Dala.Ui.NativeView.Server` decodes component payload JSON safely with `Jason.decode/1`
+  (no atom creation), and drops malformed payloads/unknown events safely.
+- Docs updated for protocol v5 and canonical events (`guides/binary_protocol.md`,
+  `render_engine.md`, `ui_render_pipeline.md`, `event_model.md`, `events.md`,
+  `event_audit.md`, `AGENTS.md`).
+
 ## [0.13.0]
 
 ### Breaking
@@ -298,5 +352,10 @@ Maintenance release (see git history).
 - Event system (`Dala.Event.*`), platform APIs (background, linking, settings,
   state), storage/blob/files, WebView interact API, motion sensors, NFC.
 
-[Unreleased]: https://github.com/manhvu/dala/compare/v0.10.1...HEAD
+[Unreleased]: https://github.com/manhvu/dala/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/manhvu/dala/compare/v0.13.0...v0.14.0
+[0.13.0]: https://github.com/manhvu/dala/compare/v0.12.1...v0.13.0
+[0.12.1]: https://github.com/manhvu/dala/compare/v0.12.0...v0.12.1
+[0.12.0]: https://github.com/manhvu/dala/compare/v0.11.0...v0.12.0
+[0.11.0]: https://github.com/manhvu/dala/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/manhvu/dala/compare/v0.10.0...v0.10.1

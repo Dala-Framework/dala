@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Host Objective-C v5 protocol golden-vector + sequencing harness.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="${TMPDIR:-/tmp}/dala_protocol_harness"

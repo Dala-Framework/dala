@@ -4,7 +4,7 @@ defmodule Dala.Screen.MessageDeliveryTest do
   alias Dala.Message
 
   defmodule LegacyScreen do
-    use Dala.Screen
+    use Dala.Screen, event_delivery: :legacy
 
     def mount(params, _session, socket) do
       {:ok, Dala.Socket.assign(socket, :test_parent, params[:parent])}
@@ -19,7 +19,7 @@ defmodule Dala.Screen.MessageDeliveryTest do
   end
 
   defmodule EnvelopeScreen do
-    use Dala.Screen, message_delivery: :envelope
+    use Dala.Screen, event_delivery: :legacy, message_delivery: :envelope
 
     def mount(params, _session, socket) do
       {:ok, Dala.Socket.assign(socket, :test_parent, params[:parent])}

@@ -1,17 +1,17 @@
 defmodule Dala.Ui.Renderer.Protocol do
   @moduledoc """
-  Generated protocol constants for Dala UI binary protocol v4.
+  Generated protocol constants for Dala UI binary protocol v5.
 
-  Source: `priv/protocol/v4.json`.
+  Source: `priv/protocol/v5.json`.
   Regenerate with `mix dala.protocol.gen`. Do not edit by hand.
   """
 
   # credo:disable-for-this-file Credo.Check.Readability.Specs
 
-  @version 4
+  @version 5
   @magic_byte_0 218
   @magic_byte_1 161
-  @header_size 12
+  @header_size 20
   @msg_types %{:full_tree => 1, :patch_frame => 2}
   @opcodes %{
     :create_node => 1,
@@ -22,7 +22,8 @@ defmodule Dala.Ui.Renderer.Protocol do
     :replace_node => 9,
     :set_style => 7,
     :set_text => 6,
-    :update => 3
+    :update => 3,
+    :update_events => 10
   }
   @reserved_opcodes %{:frame_begin => 0, :frame_end => 255}
   @kind_order [
@@ -205,6 +206,94 @@ defmodule Dala.Ui.Renderer.Protocol do
     8 => :card,
     9 => :carousel
   }
+  @event_kind_order [
+    :tap,
+    :change,
+    :focus,
+    :blur,
+    :submit,
+    :select,
+    :compose,
+    :long_press,
+    :double_tap,
+    :swipe,
+    :swipe_left,
+    :swipe_right,
+    :swipe_up,
+    :swipe_down,
+    :scroll,
+    :drag,
+    :pinch,
+    :rotate,
+    :pointer_move,
+    :scroll_began,
+    :scroll_ended,
+    :scroll_settled,
+    :top_reached,
+    :scrolled_past,
+    :end_reached,
+    :action,
+    :dismiss
+  ]
+  @event_kind_to_byte %{
+    :action => 25,
+    :blur => 3,
+    :change => 1,
+    :compose => 6,
+    :dismiss => 26,
+    :double_tap => 8,
+    :drag => 15,
+    :end_reached => 24,
+    :focus => 2,
+    :long_press => 7,
+    :pinch => 16,
+    :pointer_move => 18,
+    :rotate => 17,
+    :scroll => 14,
+    :scroll_began => 19,
+    :scroll_ended => 20,
+    :scroll_settled => 21,
+    :scrolled_past => 23,
+    :select => 5,
+    :submit => 4,
+    :swipe => 9,
+    :swipe_down => 13,
+    :swipe_left => 10,
+    :swipe_right => 11,
+    :swipe_up => 12,
+    :tap => 0,
+    :top_reached => 22
+  }
+  @byte_to_event_kind %{
+    0 => :tap,
+    1 => :change,
+    10 => :swipe_left,
+    11 => :swipe_right,
+    12 => :swipe_up,
+    13 => :swipe_down,
+    14 => :scroll,
+    15 => :drag,
+    16 => :pinch,
+    17 => :rotate,
+    18 => :pointer_move,
+    19 => :scroll_began,
+    2 => :focus,
+    20 => :scroll_ended,
+    21 => :scroll_settled,
+    22 => :top_reached,
+    23 => :scrolled_past,
+    24 => :end_reached,
+    25 => :action,
+    26 => :dismiss,
+    3 => :blur,
+    4 => :submit,
+    5 => :select,
+    6 => :compose,
+    7 => :long_press,
+    8 => :double_tap,
+    9 => :swipe
+  }
+  @event_binding_size 9
   @property_to_tag %{
     :align_items => 12,
     :background => 4,
@@ -220,10 +309,6 @@ defmodule Dala.Ui.Renderer.Protocol do
     :justify_content => 11,
     :label => 18,
     :leading_actions => 28,
-    :on_action => 16,
-    :on_change => 15,
-    :on_dismiss => 17,
-    :on_tap => 5,
     :options => 26,
     :padding => 8,
     :placeholder => 20,
@@ -253,9 +338,6 @@ defmodule Dala.Ui.Renderer.Protocol do
     130 => :color_interned,
     131 => :background_interned,
     14 => :fixed_size,
-    15 => :on_change,
-    16 => :on_action,
-    17 => :on_dismiss,
     18 => :label,
     19 => :url,
     2 => :title,
@@ -271,7 +353,6 @@ defmodule Dala.Ui.Renderer.Protocol do
     29 => :trailing_actions,
     3 => :color,
     4 => :background,
-    5 => :on_tap,
     6 => :width,
     7 => :height,
     8 => :padding,
@@ -288,9 +369,6 @@ defmodule Dala.Ui.Renderer.Protocol do
     130 => "u16",
     131 => "u16",
     14 => "f32",
-    15 => "u64",
-    16 => "u64",
-    17 => "u64",
     18 => "string",
     19 => "string",
     2 => "string",
@@ -306,7 +384,6 @@ defmodule Dala.Ui.Renderer.Protocol do
     29 => "json",
     3 => "string",
     4 => "string",
-    5 => "u64",
     6 => "f32",
     7 => "f32",
     8 => "f32",
@@ -325,10 +402,6 @@ defmodule Dala.Ui.Renderer.Protocol do
     :justify_content => 1024,
     :label => 131_072,
     :leading_actions => 134_217_728,
-    :on_action => 32768,
-    :on_change => 16384,
-    :on_dismiss => 65536,
-    :on_tap => 16,
     :options => 33_554_432,
     :padding => 128,
     :placeholder => 524_288,
@@ -354,6 +427,7 @@ defmodule Dala.Ui.Renderer.Protocol do
   @limits %{
     :max_children_per_node => 100_000,
     :max_events_payload => 65535,
+    :max_events_per_node => 1024,
     :max_node_count => 1_000_000,
     :max_op_count => 1_000_000,
     :max_props_per_node => 1024,
@@ -422,6 +496,24 @@ defmodule Dala.Ui.Renderer.Protocol do
 
   @spec byte_to_kind_map() :: %{non_neg_integer() => atom()}
   def byte_to_kind_map, do: @byte_to_kind
+
+  @spec event_kind_order() :: [atom()]
+  def event_kind_order, do: @event_kind_order
+
+  @spec event_kind(atom()) :: non_neg_integer() | nil
+  def event_kind(kind), do: Map.get(@event_kind_to_byte, kind)
+
+  @spec event_kind_to_byte_map() :: %{atom() => non_neg_integer()}
+  def event_kind_to_byte_map, do: @event_kind_to_byte
+
+  @spec byte_to_event_kind(non_neg_integer()) :: atom() | nil
+  def byte_to_event_kind(byte), do: Map.get(@byte_to_event_kind, byte)
+
+  @spec byte_to_event_kind_map() :: %{non_neg_integer() => atom()}
+  def byte_to_event_kind_map, do: @byte_to_event_kind
+
+  @spec event_binding_size() :: pos_integer()
+  def event_binding_size, do: @event_binding_size
 
   @spec property_to_tag(atom()) :: non_neg_integer() | nil
   def property_to_tag(prop), do: Map.get(@property_to_tag, prop)

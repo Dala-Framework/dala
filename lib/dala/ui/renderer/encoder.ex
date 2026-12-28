@@ -10,49 +10,49 @@ defmodule Dala.Ui.Renderer.Encoder do
     selected_page: :index
   }
 
-  @event_keys [:on_tap, :on_change, :on_action, :on_dismiss]
-
-  @event_key_aliases %{
-    on_toggle: :on_change,
-    on_select: :on_change,
-    on_page_change: :on_change,
-    on_tab_select: :on_change,
-    on_press: :on_tap,
-    on_long_press: :on_tap,
-    on_double_tap: :on_tap,
-    on_refresh: :on_tap,
-    on_submit: :on_tap,
-    on_remove: :on_tap,
-    on_leading: :on_tap
-  }
-
-  @spec encode_tree(Dala.Node.t()) :: binary()
-  def encode_tree(%Dala.Node{} = node) do
+  @spec encode_tree(Dala.Node.t(), non_neg_integer()) :: binary()
+  def encode_tree(%Dala.Node{} = node, generation \\ 1)
+      when is_integer(generation) and generation >= 0 do
     {binary, node_count} = encode_node_record(node)
 
     IO.iodata_to_binary([
-      header(:full_tree, node_count),
+      header(:full_tree, generation, node_count),
       binary
     ])
   end
 
+  @doc """
+  Compatibility wrapper. Event bindings are prepared by `Dala.Ui.EventRegistry`
+  and no longer register per-handler NIF handles while encoding.
+  """
   @spec encode_tree_with_taps(Dala.Node.t(), module(), atom(), map()) :: {binary(), list()}
-  def encode_tree_with_taps(%Dala.Node{} = node, nif, platform, ctx) do
-    {binary, node_count, taps} = encode_node_record_with_taps(node, nif, platform, ctx)
-
-    {IO.iodata_to_binary([
-       header(:full_tree, node_count),
-       binary
-     ]), taps}
+  @spec encode_tree_with_taps(
+          Dala.Node.t(),
+          module(),
+          atom(),
+          map(),
+          non_neg_integer()
+        ) :: {binary(), list()}
+  def encode_tree_with_taps(%Dala.Node{} = node, _nif, _platform, _ctx, generation \\ 1) do
+    {encode_tree(node, generation), collect_reg_ids(node)}
   end
 
-  @spec encode_frame([Dala.Diff.patch()]) :: binary()
-  def encode_frame(patches) when is_list(patches) do
+  @spec encode_frame([Dala.Ui.Diff.patch()], non_neg_integer()) :: binary()
+  def encode_frame(patches, generation \\ 1)
+      when is_list(patches) and is_integer(generation) and generation >= 0 do
     ops = Enum.map(patches, &encode_patch/1)
 
     IO.iodata_to_binary([
-      header(:patch_frame, length(patches)),
+      header(:patch_frame, generation, length(patches)),
       ops
+    ])
+  end
+
+  @spec encode_update_events(String.t() | atom(), list()) :: binary()
+  def encode_update_events(id, events) when is_list(events) do
+    IO.iodata_to_binary([
+      <<Protocol.opcode(:update_events)::8, hash_id(id)::little-64>>,
+      encode_event_bindings(events)
     ])
   end
 
@@ -107,12 +107,19 @@ defmodule Dala.Ui.Renderer.Encoder do
   @spec hash_id(String.t() | atom()) :: non_neg_integer()
   def hash_id(id), do: Dala.Node.stable_id(id)
 
-  defp header(msg_type, count) do
+  defp header(msg_type, generation, count) do
     <<Protocol.magic_byte_0()::8, Protocol.magic_byte_1()::8, Protocol.version()::little-16,
-      0::little-16, Protocol.msg_type(msg_type)::8, 0::8, count::little-32>>
+      0::little-16, Protocol.msg_type(msg_type)::8, 0::8, generation::little-64,
+      count::little-32>>
   end
 
-  defp encode_node_record(%Dala.Node{id: id, type: type, props: props, children: children}) do
+  defp encode_node_record(%Dala.Node{
+         id: id,
+         type: type,
+         props: props,
+         children: children,
+         events: events
+       }) do
     node_id = hash_id(id)
     layout_hash = compute_layout_hash_of(type, props, children)
 
@@ -125,6 +132,7 @@ defmodule Dala.Ui.Renderer.Encoder do
     record = [
       <<node_id::little-64, kind_to_byte(type)::8, layout_hash::little-64>>,
       encode_props(props),
+      encode_event_bindings(events || []),
       <<length(children)::little-32>>,
       Enum.reverse(child_ids),
       Enum.reverse(child_binaries)
@@ -133,34 +141,36 @@ defmodule Dala.Ui.Renderer.Encoder do
     {record, child_total_count + 1}
   end
 
-  defp encode_node_record_with_taps(
-         %Dala.Node{id: id, type: type, props: props, children: children},
-         nif,
-         platform,
-         ctx
-       ) do
-    node_id = hash_id(id)
-    layout_hash = compute_layout_hash_of(type, props, children)
-    {encoded_props, own_taps} = encode_props_with_taps(props, nif, platform, ctx)
+  defp encode_event_bindings(events) when is_list(events) do
+    entries =
+      events
+      |> Enum.map(fn
+        {kind, reg_id} when is_atom(kind) and is_integer(reg_id) and reg_id >= 0 ->
+          case Protocol.event_kind(kind) do
+            nil -> nil
+            byte -> <<byte::8, reg_id::little-64>>
+          end
 
-    {child_binaries, child_ids, all_taps, child_total_count} =
-      Enum.reduce(children, {[], [], own_taps, 0}, fn child, {bins, ids, taps, count} ->
-        {bin, sub_count, child_taps} =
-          encode_node_record_with_taps(child, nif, platform, ctx)
+        {kind, reg_id} when is_integer(kind) and is_integer(reg_id) and reg_id >= 0 ->
+          <<kind::8, reg_id::little-64>>
 
-        {[bin | bins], [<<hash_id(child.id)::little-64>> | ids], taps ++ child_taps,
-         count + sub_count}
+        _ ->
+          nil
       end)
+      |> Enum.reject(&is_nil/1)
 
-    record = [
-      <<node_id::little-64, kind_to_byte(type)::8, layout_hash::little-64>>,
-      encoded_props,
-      <<length(children)::little-32>>,
-      Enum.reverse(child_ids),
-      Enum.reverse(child_binaries)
-    ]
+    [<<length(entries)::little-16>>, entries]
+  end
 
-    {record, child_total_count + 1, all_taps}
+  defp collect_reg_ids(%Dala.Node{events: events, children: children}) do
+    own =
+      Enum.map(events || [], fn
+        {_kind, reg_id} when is_integer(reg_id) -> reg_id
+        _ -> nil
+      end)
+      |> Enum.reject(&is_nil/1)
+
+    own ++ Enum.flat_map(children, &collect_reg_ids/1)
   end
 
   defp compute_layout_hash_of(type, props, children) do
@@ -178,49 +188,6 @@ defmodule Dala.Ui.Renderer.Encoder do
     fields = Enum.map(entries, fn {tag, payload} -> encode_tlv(tag, payload) end)
 
     [<<length(entries)::little-16>>, fields]
-  end
-
-  defp encode_props_with_taps(props, nif, _platform, _ctx) when is_map(props) do
-    {entries, taps} =
-      props
-      |> Map.to_list()
-      |> Enum.sort_by(fn {key, _value} -> to_string(key) end)
-      |> Enum.reduce({[], []}, fn {key, value}, {entries, taps} ->
-        case event_handle(key, value, nif) do
-          {:ok, handle} when is_integer(handle) ->
-            canonical = Map.get(@event_key_aliases, key, key)
-            tag = Protocol.property_to_tag(canonical)
-            entry = {tag, <<handle::little-64>>}
-            {[entry | entries], [handle | taps]}
-
-          :none ->
-            case encode_single_prop(key, value) do
-              nil -> {entries, taps}
-              entry -> {[entry | entries], taps}
-            end
-        end
-      end)
-
-    fields =
-      entries
-      |> Enum.reverse()
-      |> Enum.map(fn {tag, payload} -> encode_tlv(tag, payload) end)
-
-    {[<<length(entries)::little-16>>, fields], Enum.reverse(taps)}
-  end
-
-  defp event_handle(key, value, nif) do
-    canonical = Map.get(@event_key_aliases, key, key)
-
-    if canonical in @event_keys do
-      case value do
-        {pid, tag} when is_pid(pid) -> {:ok, nif.register_tap({pid, tag})}
-        pid when is_pid(pid) -> {:ok, nif.register_tap(pid)}
-        _ -> :none
-      end
-    else
-      :none
-    end
   end
 
   defp encode_single_prop(key, value) do
@@ -312,6 +279,10 @@ defmodule Dala.Ui.Renderer.Encoder do
       <<Protocol.opcode(:update)::8, hash_id(id)::little-64>>,
       encode_props(props)
     ]
+  end
+
+  defp encode_patch({:update_events, id, events}) do
+    encode_update_events(id, events)
   end
 
   defp encode_patch({:replace, id, %Dala.Node{} = node}) do

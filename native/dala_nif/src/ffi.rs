@@ -2,7 +2,10 @@
 // to deliver UI and device events back into the running BEAM node.
 
 use crate::callbacks;
-use crate::common::{atom, component_pid, dispatch_tap_handle, register_component_internal, register_tap_target};
+use crate::common::{
+    atom, component_pid, event_dispatcher, register_component_internal, UiEventPayload,
+};
+use crate::protocol_generated::event_kind_name;
 use rustler::env::OwnedEnv;
 use rustler::types::LocalPid;
 use rustler::{Encoder, Env, Term};
@@ -16,7 +19,6 @@ fn c_string(ptr: *const c_char) -> String {
     unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned()
 }
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
 fn json_to_term<'a>(env: Env<'a>, value: &serde_json::Value) -> Term<'a> {
     match value {
         serde_json::Value::Null => atom(env, "nil"),
@@ -44,7 +46,7 @@ fn json_to_term<'a>(env: Env<'a>, value: &serde_json::Value) -> Term<'a> {
     }
 }
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[allow(dead_code)]
 fn parse_json_term<'a>(env: Env<'a>, json: &str) -> Term<'a> {
     match serde_json::from_str::<serde_json::Value>(json) {
         Ok(value) => json_to_term(env, &value),
@@ -87,92 +89,83 @@ where
     }
 }
 
-fn dispatch_event<F>(handle: c_int, build: F)
-where
-    F: for<'a> FnOnce(Env<'a>, Term<'a>) -> Term<'a>,
-{
-    dispatch_tap_handle(handle, build);
+fn encode_ui_event_payload<'a>(env: Env<'a>, payload: &UiEventPayload) -> Term<'a> {
+    match payload {
+        UiEventPayload::Void => atom(env, "nil"),
+        UiEventPayload::String(value) => value.as_str().encode(env),
+        UiEventPayload::Bool(value) => value.encode(env),
+        UiEventPayload::Float(value) => value.encode(env),
+        UiEventPayload::Json(value) => json_to_term(env, value),
+    }
+}
+
+/// Deliver a canonical native UI event reference to the registered dispatcher
+/// (the active screen process). Returns false when dropped (unknown kind or no
+/// dispatcher), true when the message was handed to the BEAM.
+pub fn dispatch_ui_event(reg_id: u64, kind: u8, payload: UiEventPayload) -> bool {
+    if event_kind_name(kind).is_none() {
+        return false;
+    }
+
+    let pid = match event_dispatcher() {
+        Some(pid) => pid,
+        None => return false,
+    };
+
+    let mut env = OwnedEnv::new();
+    env.send_and_clear(&pid, |env| {
+        (
+            atom(env, "dala_native_event"),
+            reg_id,
+            kind,
+            encode_ui_event_payload(env, &payload),
+        )
+            .encode(env)
+    })
+    .is_ok()
 }
 
 // ── Registration helpers used by the NIF layer ────────────────────────────────
 
 #[allow(dead_code)]
-pub fn register_event_target<'a>(env: Env<'a>, target: Term<'a>) -> Result<i32, rustler::Error> {
-    let (pid, tag) = match rustler::types::tuple::get_tuple(target) {
-        Ok(elems) if elems.len() == 2 => {
-            let pid: LocalPid = elems[0].decode()?;
-            (pid, elems[1])
-        }
-        _ => {
-            let pid: LocalPid = target.decode()?;
-            (pid, atom(env, "tap"))
-        }
-    };
-    let owned = OwnedEnv::new();
-    let saved = owned.save(tag);
-    Ok(register_tap_target(pid, owned, saved))
-}
-
-#[allow(dead_code)]
-pub fn register_component_target(pid_term: Term) -> Result<i32, rustler::Error> {
+pub fn register_component_target(pid_term: Term) -> Result<u64, rustler::Error> {
     let pid: LocalPid = pid_term.decode()?;
     Ok(register_component_internal(Some(pid)))
 }
 
-// ── UI event senders ──────────────────────────────────────────────────────────
+// ── UI event senders (single authoritative C ABI) ─────────────────────────────
 
 #[no_mangle]
-pub extern "C" fn dala_send_tap(handle: c_int) {
-    dispatch_event(handle, |env, tag| {
-        (atom(env, "tap"), tag).encode(env)
-    });
+pub extern "C" fn dala_ui_event_void(reg_id: u64, kind: u8) {
+    let _ = dispatch_ui_event(reg_id, kind, UiEventPayload::Void);
 }
 
 #[no_mangle]
-pub extern "C" fn dala_send_change_str(handle: c_int, value: *const c_char) {
+pub extern "C" fn dala_ui_event_string(reg_id: u64, kind: u8, value: *const c_char) {
     let value = c_string(value);
-    dispatch_event(handle, move |env, tag| {
-        (atom(env, "change"), tag, value.as_str()).encode(env)
-    });
+    let _ = dispatch_ui_event(reg_id, kind, UiEventPayload::String(value));
 }
 
 #[no_mangle]
-pub extern "C" fn dala_send_change_bool(handle: c_int, value: c_int) {
-    dispatch_event(handle, move |env, tag| {
-        (atom(env, "change"), tag, value != 0).encode(env)
-    });
+pub extern "C" fn dala_ui_event_bool(reg_id: u64, kind: u8, value: c_int) {
+    let _ = dispatch_ui_event(reg_id, kind, UiEventPayload::Bool(value != 0));
 }
 
 #[no_mangle]
-pub extern "C" fn dala_send_change_float(handle: c_int, value: f64) {
-    dispatch_event(handle, move |env, tag| {
-        (atom(env, "change"), tag, value).encode(env)
-    });
+pub extern "C" fn dala_ui_event_double(reg_id: u64, kind: u8, value: f64) {
+    let _ = dispatch_ui_event(reg_id, kind, UiEventPayload::Float(value));
 }
 
 #[no_mangle]
-pub extern "C" fn dala_send_focus(handle: c_int) {
-    dispatch_event(handle, |env, tag| (atom(env, "focus"), tag).encode(env));
+pub extern "C" fn dala_ui_event_json(reg_id: u64, kind: u8, json: *const c_char) {
+    let json = c_string(json);
+    let payload = UiEventPayload::from_json_str(&json);
+    let _ = dispatch_ui_event(reg_id, kind, payload);
 }
 
 #[no_mangle]
-pub extern "C" fn dala_send_blur(handle: c_int) {
-    dispatch_event(handle, |env, tag| (atom(env, "blur"), tag).encode(env));
-}
-
-#[no_mangle]
-pub extern "C" fn dala_send_submit(handle: c_int) {
-    dispatch_event(handle, |env, tag| (atom(env, "submit"), tag).encode(env));
-}
-
-#[no_mangle]
-pub extern "C" fn dala_send_select(handle: c_int) {
-    dispatch_event(handle, |env, tag| (atom(env, "select"), tag).encode(env));
-}
-
-#[no_mangle]
-pub extern "C" fn dala_send_component_event(
-    handle: c_int,
+pub extern "C" fn dala_ui_component_event(
+    handle: u64,
     event: *const c_char,
     payload_json: *const c_char,
 ) {
@@ -501,5 +494,56 @@ pub extern "C" fn dala_ui_cache_class(env: *mut std::ffi::c_void, bridge_class: 
     if !name.is_empty() {
         crate::android::set_bridge_class(&name);
         crate::android::cache_bridge_class(env, &name);
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::clear_event_dispatcher_internal;
+    use crate::protocol_generated::{EVENT_CHANGE, EVENT_TAP};
+
+    #[test]
+    fn invalid_event_kinds_and_missing_dispatcher_drop_safely() {
+        clear_event_dispatcher_internal();
+        assert!(!dispatch_ui_event(1, EVENT_TAP, UiEventPayload::Void));
+        assert!(!dispatch_ui_event(1, 250, UiEventPayload::Void));
+        assert!(!dispatch_ui_event(1, EVENT_CHANGE, UiEventPayload::String("x".into())));
+    }
+
+    #[test]
+    fn typed_senders_and_component_events_are_safe_without_registration() {
+        clear_event_dispatcher_internal();
+        dala_ui_event_void(1, EVENT_TAP);
+        dala_ui_event_string(1, EVENT_CHANGE, b"hello\0".as_ptr() as *const c_char);
+        dala_ui_event_bool(1, EVENT_CHANGE, 1);
+        dala_ui_event_double(1, EVENT_CHANGE, 1.5);
+        dala_ui_event_json(1, EVENT_TAP, b"{not json\0".as_ptr() as *const c_char);
+        dala_ui_component_event(9999, b"event\0".as_ptr() as *const c_char, b"{}\0".as_ptr() as *const c_char);
+    }
+
+    #[test]
+    fn concurrent_dispatch_drops_safely_without_panics() {
+        use std::sync::Arc;
+        clear_event_dispatcher_internal();
+        let payload = Arc::new(());
+        let handles: Vec<_> = (0..8)
+            .map(|i| {
+                let _keep = Arc::clone(&payload);
+                std::thread::spawn(move || {
+                    for n in 0..200u64 {
+                        let _ = dispatch_ui_event(
+                            i * 1000 + n,
+                            EVENT_TAP,
+                            UiEventPayload::Void,
+                        );
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            assert!(handle.join().is_ok());
+        }
     }
 }

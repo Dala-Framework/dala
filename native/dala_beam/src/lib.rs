@@ -1,7 +1,9 @@
 // lib.rs - Dala BEAM launcher and JNI bridge initialization in Rust
 // Converted from dala_beam.c
 
+#[cfg(target_os = "android")]
 mod driver_tab_android;
+#[cfg(target_os = "ios")]
 mod driver_tab_ios;
 mod header;
 
@@ -55,13 +57,19 @@ extern "C" {
     pub fn dala_nif_nif_init() -> *mut c_void;
 }
 
-// External BEAM entry point
+// External BEAM entry point (provided by ERTS on device builds).
+#[cfg(any(target_os = "android", target_os = "ios"))]
 extern "C" {
     /// ERTS entry point - starts the BEAM VM
     /// argc: number of arguments
     /// argv: array of C string pointers
     pub fn erl_start(argc: c_int, argv: *mut *mut c_char);
 }
+
+// Host-only link stub so `cargo build --workspace` works on macOS/Linux dev hosts.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[no_mangle]
+pub extern "C" fn erl_start(_argc: c_int, _argv: *mut *mut c_char) {}
 
 // ── JNI utility functions ──────────────────────────────────────────────────
 

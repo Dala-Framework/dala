@@ -403,7 +403,7 @@ defmodule Dala.PluginTest do
     test "from_json/1 decodes JSON manifest" do
       json = ~s({
         "schema_version": "1.0.0",
-        "protocol_version": 4,
+        "protocol_version": 5,
         "native_api_version": "2.0.0",
         "components": {
           "video": {
@@ -423,7 +423,7 @@ defmodule Dala.PluginTest do
     test "register_from_manifest/1 registers components from manifest" do
       manifest = %{
         "schema_version" => "1.0.0",
-        "protocol_version" => 4,
+        "protocol_version" => 5,
         "native_api_version" => "2.0.0",
         "components" => %{
           "custom_video" => %{"ios" => "CustomVideoView"}

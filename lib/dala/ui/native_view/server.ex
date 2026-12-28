@@ -117,11 +117,34 @@ defmodule Dala.Ui.NativeView.Server do
   end
 
   defp component_event(module, event, payload, socket) do
-    case module.handle_event(event, payload, socket) do
-      {:noreply, ns} -> ns
-      {:reply, _response, ns} -> ns
+    try do
+      case module.handle_event(event, payload, socket) do
+        {:noreply, ns} -> ns
+        {:reply, _response, ns} -> ns
+      end
+    rescue
+      error in [RuntimeError, FunctionClauseError] ->
+        message = Exception.message(error)
+
+        if is_struct(error, FunctionClauseError) or
+             String.starts_with?(message, "unhandled component event") do
+          Logger.warning("Dala.Ui.NativeView.Server: dropping unknown native event: #{message}")
+          socket
+        else
+          reraise error, __STACKTRACE__
+        end
     end
   end
+
+  defp decode_component_payload(payload_json) when is_binary(payload_json) do
+    case Jason.decode(payload_json) do
+      {:ok, payload} when is_map(payload) -> {:ok, payload}
+      {:ok, other} -> {:ok, %{"value" => other}}
+      {:error, _} -> :error
+    end
+  end
+
+  defp decode_component_payload(_), do: :error
 
   defp handle_info_message(module, message, socket) do
     if plugin_component?(module) do
@@ -174,13 +197,17 @@ defmodule Dala.Ui.NativeView.Server do
         {:component_event, event, payload_json},
         %{module: module, screen_pid: screen_pid, id: id} = state
       ) do
-    payload =
-      case :json.decode(payload_json) do
-        map when is_map(map) -> map
-        _ -> %{}
-      end
+    case decode_component_payload(payload_json) do
+      {:ok, payload} ->
+        handle_component_event(module, event, payload, screen_pid, id, state)
 
-    handle_component_event(module, event, payload, screen_pid, id, state)
+      :error ->
+        Logger.warning(
+          "Dala.Ui.NativeView.Server: dropping malformed component event payload for #{inspect(id)}"
+        )
+
+        {:noreply, state}
+    end
   end
 
   def handle_info(

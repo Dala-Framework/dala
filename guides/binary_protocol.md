@@ -1,4 +1,4 @@
-# Binary Protocol — Dala UI Render Pipeline (v4)
+# Binary Protocol — Dala UI Render Pipeline (v5)
 
 Use this guide as the wire-format specification for Dala's render pipeline.
 
@@ -8,7 +8,7 @@ Use this guide as the wire-format specification for Dala's render pipeline.
 
 Dala's render pipeline serializes UI trees and incremental patches into a compact binary wire format and sends them from the Elixir BEAM to the Rust NIF and native SwiftUI/Compose bridges.
 
-The canonical definition is **`priv/protocol/v4.json`**. Constants and tables for Elixir, Rust, Objective-C, and Java are generated from it with:
+The canonical definition is **`priv/protocol/v5.json`**. Constants and tables for Elixir, Rust, Objective-C, and Java are generated from it with:
 
 ```bash
 mix dala.protocol.gen
@@ -23,26 +23,27 @@ Generated files (checked in, verified by `test/dala/protocol/generator_test.exs`
 
 Shared golden vectors live in `priv/protocol/vectors/` and are exercised by Elixir, Rust, Objective-C, and host-JVM Java harnesses.
 
-> **Version 4 is the only supported wire format.** v3 payloads are rejected with an explicit unsupported-version error. Runtime and native bridges must be rebuilt together.
+> **Version 5 is the only supported wire format.** v4 payloads are rejected with an explicit unsupported-version error. Runtime and native bridges must be rebuilt together (`mix dala.deploy --native`).
 
 ---
 
-## Header (12 bytes, little-endian)
+## Header (20 bytes, little-endian)
 
 ```
-[2 bytes magic 0xDA 0xA1][u16 version=4][u16 flags=0][u8 msg_type][u8 reserved=0][u32 count]
+[2 bytes magic 0xDA 0xA1][u16 version=5][u16 flags=0][u8 msg_type][u8 reserved=0][u64 render_gen][u32 count]
 ```
 
 | Field | Size | Description |
 |-------|------|-------------|
 | magic | 2 bytes | `0xDA, 0xA1` |
-| version | 2 bytes | Always `4` |
+| version | 2 bytes | Always `5` |
 | flags | 2 bytes | Reserved; must be `0` |
 | msg_type | 1 byte | `1` = full tree, `2` = patch frame |
 | reserved | 1 byte | Must be `0` |
+| render_gen | 8 bytes | Monotonically increasing render generation (must be greater than the retained tree's generation) |
 | count | 4 bytes | `node_count` for full trees, `op_count` for patch frames |
 
-Decoders reject invalid magic, version ≠ 4, non-zero flags, wrong message type, count above limits, truncated input, and trailing bytes.
+Decoders reject invalid magic, version ≠ 5, non-zero flags, wrong message type, stale or equal render generations, count above limits, truncated input, and trailing bytes. A frame with `render_gen <= retained_generation` is rejected without changing retained state.
 
 ---
 
@@ -53,9 +54,18 @@ A full-tree payload contains the header followed by one preorder node record. `c
 ### Node Record
 
 ```
-[u64 id][u8 kind][u64 layout_hash][u16 prop_count][props...]
+[u64 id][u8 kind][u64 layout_hash][u16 prop_count][props TLV...]
+[u16 event_count][event_binding × event_count]
 [u32 child_count][u64 child_id × child_count][child node records...]
 ```
+
+Each event binding is a fixed 9-byte entry:
+
+```
+[u8 event_kind][u64 reg_id]
+```
+
+Event handler props (`on_tap`, `on_change`, `on_action`, `on_dismiss`) no longer live in the property TLV space; every handler is represented by a binding entry. `reg_id` is a globally monotonic, never-reused registration id allocated by Elixir's `Dala.Ui.EventRegistry`. Address and target resolution stay in BEAM state; the wire carries only `event_kind` and `reg_id`.
 
 Records are emitted preorder: a parent record is followed by its declared child IDs and then the child node records recursively. Decoders verify every child record's ID matches the declared child-ID array and that `count` equals the actual number of nodes.
 
@@ -104,7 +114,6 @@ Unknown tags are skipped using `byte_len` without losing stream alignment. Known
 | 2 | title | UTF-8 string |
 | 3 | color | UTF-8 string |
 | 4 | background | UTF-8 string |
-| 5 | on_tap | u64 handle (8 bytes LE) |
 | 6 | width | f32 (4 bytes LE) |
 | 7 | height | f32 (4 bytes LE) |
 | 8 | padding | f32 (4 bytes LE) |
@@ -114,9 +123,6 @@ Unknown tags are skipped using `byte_len` without losing stream alignment. Known
 | 12 | align_items | u8 enum: 0 start, 1 center, 2 end, 3 stretch |
 | 13 | thickness | f32 (4 bytes LE) |
 | 14 | fixed_size | f32 (4 bytes LE) |
-| 15 | on_change | u64 handle (8 bytes LE) |
-| 16 | on_action | u64 handle (8 bytes LE) |
-| 17 | on_dismiss | u64 handle (8 bytes LE) |
 | 18 | label | UTF-8 string |
 | 19 | url | UTF-8 string |
 | 20 | placeholder | UTF-8 string |
@@ -135,6 +141,42 @@ Unknown tags are skipped using `byte_len` without losing stream alignment. Known
 | 131 | background_interned | u16 string_id (resolves to tag 4) |
 
 Interned string references resolve against strings registered earlier in the same patch frame via `REGISTER_STRING`; unknown IDs are an error. The Elixir encoder emits inline strings; the decoder supports both forms.
+
+### Event Kinds
+
+Event kind IDs are stable and append-only (u8). They are generated from `event_kinds` in `priv/protocol/v5.json`.
+
+| ID | Kind |
+|----|------|
+| 0 | tap |
+| 1 | change |
+| 2 | focus |
+| 3 | blur |
+| 4 | submit |
+| 5 | select |
+| 6 | compose |
+| 7 | long_press |
+| 8 | double_tap |
+| 9 | swipe |
+| 10 | swipe_left |
+| 11 | swipe_right |
+| 12 | swipe_up |
+| 13 | swipe_down |
+| 14 | scroll |
+| 15 | drag |
+| 16 | pinch |
+| 17 | rotate |
+| 18 | pointer_move |
+| 19 | scroll_began |
+| 20 | scroll_ended |
+| 21 | scroll_settled |
+| 22 | top_reached |
+| 23 | scrolled_past |
+| 24 | end_reached |
+| 25 | action |
+| 26 | dismiss |
+
+Node event bindings must use unique event kinds per node and valid kind IDs; unknown kinds or duplicates are rejected.
 
 ---
 
@@ -156,11 +198,14 @@ A patch frame carries exactly `op_count` opcodes after the header. There are **n
 | 0x07 | set_style | `[u64 id][u16 prop_count][props TLV...]` (merge present props) |
 | 0x08 | event | `[u64 target_id][u8 event_type][u64 timestamp][u16 payload_len][payload]` |
 | 0x09 | replace_node | `[u64 old_id][node_record with subtree]` (replace in place) |
+| 0x0A | update_events | `[u64 id][u16 event_count][event_bindings...]` (replace node's event bindings) |
 | 0xFF | reserved | rejected |
 
 - `create_node` inserts the complete decoded subtree at `index` under an existing parent.
 - `replace_node` replaces the existing node at its parent/index position (or the root) and removes the old subtree.
 - `update` replaces a node's full prop set; `set_style` merges provided props; `set_text` sets tag 1.
+- `update_events` replaces a node's event bindings; `create_node`/`replace_node` carry bindings in their node records; `remove` drops the subtree's bindings.
+- The full tree and every patch frame carry `render_gen`; each applied frame must advance the generation, and render/patch application is serialized and transactional.
 - `patch_node` uses a **64-bit field mask**: bit `tag - 1` corresponds to canonical property tag `tag` (1–64). The set of tags actually present in the payload must match the mask exactly; mismatch is an error.
 - Frames are applied transactionally: a frame that fails validation or native application leaves the previously retained tree untouched.
 
@@ -206,6 +251,7 @@ Golden values: `:text` with no layout props and no children → `774965984105376
 | max_node_count | 1000000 |
 | max_op_count | 1000000 |
 | max_props_per_node | 1024 |
+| max_events_per_node | 1024 |
 | max_children_per_node | 100000 |
 | max_string_length | 65535 |
 | max_event_payload | 65535 |
@@ -218,25 +264,27 @@ Golden values: `:text` with no layout props and no children → `774965984105376
 - Node/child/property counts and string lengths are validated against limits before allocation.
 - Child IDs must match child records; duplicate node IDs are rejected.
 - Full-tree decoding retains every node; `node_count` must match the decoded count and no trailing bytes are allowed.
-- Protocol NIFs (`set_root_binary/1`, `apply_patches/1`) return `:ok` on success or `{:error, reason}` on failure; protocol errors never crash the VM.
+- Each full-tree or patch payload carries a monotonic `render_gen`; stale frames are rejected without mutating retained state.
+- Protocol NIFs (`set_root_binary/1`, `apply_patches/1`) use a serialized transactional render lock and return `:ok` on success or `{:error, reason}` on failure; protocol errors never crash the VM.
+- Native-to-BEAM UI events are delivered as `{:dala_native_event, reg_id, event_kind, payload}` and resolved against the current screen's event registry (`Dala.Ui.EventRegistry`) into canonical `{:dala_event, %Address{}, event, payload}` envelopes.
 
 ### Example
 
-Binary example for a `:text` node (`id: "example"`, `props: %{text: "Hi"}`), hex-encoded:
+Binary example for a `:text` node (`id: "example"`, `props: %{text: "Hi"}`, `render_gen = 1`), hex-encoded:
 
 ```
-daa1040000000100010000007fcc5e98e058d8502e9ba21ee490528c6b0100010200486900000000
+daa10500000001000100000000000000010000007fcc5e98e058d8502e9ba21ee490528c6b01000102004869000000000000
 ```
 
-Decoding with `Dala.Ui.Renderer.Decoder.decode_tree/1` yields the single text node with props `%{text: "Hi"}`.
+Decoding with `Dala.Ui.Renderer.Decoder.decode_tree/1` yields the single text node with props `%{text: "Hi"}`, `events: []`, and `generation: 1`.
 
 ---
 
 ## Implementation References
 
-- Schema: `priv/protocol/v4.json`
+- Schema: `priv/protocol/v5.json`
 - Elixir encoder/decoder: `lib/dala/ui/renderer/encoder.ex`, `lib/dala/ui/renderer/decoder.ex`, `lib/dala/ui/renderer/protocol.ex`
 - Rust decoder/applier: `native/dala_nif/src/protocol.rs`, `native/dala_nif/src/tree.rs`, `native/dala_nif/src/protocol_generated.rs`
 - iOS decoder/patch applier: `ios/DalaBinaryProtocol.{h,m}`, `ios/DalaNode.m`, `ios/DalaViewModel.swift`
-- Android decoder: `android/src/main/java/com/example/dala/DalaBinaryProtocol.java` (wired into `DalaBridge.setRootFromBinary`; Compose rendering integration remains separate)
+- Android decoder/applier + Compose renderer: `android/src/main/java/com/example/dala/DalaBinaryProtocol.java`, `DalaComposeRenderer.kt` (see implementation)
 - Golden vectors and harnesses: `priv/protocol/vectors/`, `ios/tests/run_protocol_harness.sh`, `android/tests/run_protocol_harness.sh`

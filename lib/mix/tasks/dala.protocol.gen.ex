@@ -1,9 +1,9 @@
 defmodule Mix.Tasks.Dala.Protocol.Gen do
-  @shortdoc "Generate protocol constants from priv/protocol/v4.json"
+  @shortdoc "Generate protocol constants from priv/protocol/v5.json"
 
   @moduledoc """
   Generates Elixir, Rust, Objective-C, and Java protocol constants from the
-  canonical schema at `priv/protocol/v4.json`.
+  canonical schema at `priv/protocol/v5.json`.
 
   ## Usage
 

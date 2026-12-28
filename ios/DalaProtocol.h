@@ -1,13 +1,13 @@
-// Generated from priv/protocol/v4.json by mix dala.protocol.gen.
+// Generated from priv/protocol/v5.json by mix dala.protocol.gen.
 // Do not edit by hand.
 #ifndef DALA_PROTOCOL_H
 #define DALA_PROTOCOL_H
 #include <stdint.h>
 
-#define DALA_PROTOCOL_VERSION 4
+#define DALA_PROTOCOL_VERSION 5
 #define DALA_PROTOCOL_MAGIC_0 0xDA
 #define DALA_PROTOCOL_MAGIC_1 0xA1
-#define DALA_PROTOCOL_HEADER_SIZE 12
+#define DALA_PROTOCOL_HEADER_SIZE 20
 
 #define DALA_MSG_TYPE_FULL_TREE 1
 #define DALA_MSG_TYPE_PATCH_FRAME 2
@@ -21,6 +21,7 @@
 #define DALA_OP_SET_STYLE 0x07
 #define DALA_OP_SET_TEXT 0x06
 #define DALA_OP_UPDATE 0x03
+#define DALA_OP_UPDATE_EVENTS 0x0A
 
 #define DALA_KIND_ACTIVITY_INDICATOR 0
 #define DALA_KIND_APP_BAR 1
@@ -85,7 +86,6 @@
 #define DALA_FIELD_TITLE 2
 #define DALA_FIELD_COLOR 3
 #define DALA_FIELD_BACKGROUND 4
-#define DALA_FIELD_ON_TAP 5
 #define DALA_FIELD_WIDTH 6
 #define DALA_FIELD_HEIGHT 7
 #define DALA_FIELD_PADDING 8
@@ -95,9 +95,6 @@
 #define DALA_FIELD_ALIGN_ITEMS 12
 #define DALA_FIELD_THICKNESS 13
 #define DALA_FIELD_FIXED_SIZE 14
-#define DALA_FIELD_ON_CHANGE 15
-#define DALA_FIELD_ON_ACTION 16
-#define DALA_FIELD_ON_DISMISS 17
 #define DALA_FIELD_LABEL 18
 #define DALA_FIELD_URL 19
 #define DALA_FIELD_PLACEHOLDER 20
@@ -115,8 +112,39 @@
 #define DALA_FIELD_COLOR_INTERNED 130
 #define DALA_FIELD_BACKGROUND_INTERNED 131
 
+#define DALA_EVENT_TAP 0
+#define DALA_EVENT_CHANGE 1
+#define DALA_EVENT_FOCUS 2
+#define DALA_EVENT_BLUR 3
+#define DALA_EVENT_SUBMIT 4
+#define DALA_EVENT_SELECT 5
+#define DALA_EVENT_COMPOSE 6
+#define DALA_EVENT_LONG_PRESS 7
+#define DALA_EVENT_DOUBLE_TAP 8
+#define DALA_EVENT_SWIPE 9
+#define DALA_EVENT_SWIPE_LEFT 10
+#define DALA_EVENT_SWIPE_RIGHT 11
+#define DALA_EVENT_SWIPE_UP 12
+#define DALA_EVENT_SWIPE_DOWN 13
+#define DALA_EVENT_SCROLL 14
+#define DALA_EVENT_DRAG 15
+#define DALA_EVENT_PINCH 16
+#define DALA_EVENT_ROTATE 17
+#define DALA_EVENT_POINTER_MOVE 18
+#define DALA_EVENT_SCROLL_BEGAN 19
+#define DALA_EVENT_SCROLL_ENDED 20
+#define DALA_EVENT_SCROLL_SETTLED 21
+#define DALA_EVENT_TOP_REACHED 22
+#define DALA_EVENT_SCROLLED_PAST 23
+#define DALA_EVENT_END_REACHED 24
+#define DALA_EVENT_ACTION 25
+#define DALA_EVENT_DISMISS 26
+
+#define DALA_EVENT_BINDING_SIZE 9
+
 #define DALA_MAX_CHILDREN_PER_NODE 100000
 #define DALA_MAX_EVENTS_PAYLOAD 65535
+#define DALA_MAX_EVENTS_PER_NODE 1024
 #define DALA_MAX_NODE_COUNT 1000000
 #define DALA_MAX_OP_COUNT 1000000
 #define DALA_MAX_PROPS_PER_NODE 1024
@@ -187,13 +215,45 @@ static inline const char *DalaNodeKindName(uint8_t kind) {
     }
 }
 
+static inline const char *DalaEventKindName(uint8_t eventKind) {
+    switch (eventKind) {
+        case 0: return "tap";
+        case 1: return "change";
+        case 2: return "focus";
+        case 3: return "blur";
+        case 4: return "submit";
+        case 5: return "select";
+        case 6: return "compose";
+        case 7: return "long_press";
+        case 8: return "double_tap";
+        case 9: return "swipe";
+        case 10: return "swipe_left";
+        case 11: return "swipe_right";
+        case 12: return "swipe_up";
+        case 13: return "swipe_down";
+        case 14: return "scroll";
+        case 15: return "drag";
+        case 16: return "pinch";
+        case 17: return "rotate";
+        case 18: return "pointer_move";
+        case 19: return "scroll_began";
+        case 20: return "scroll_ended";
+        case 21: return "scroll_settled";
+        case 22: return "top_reached";
+        case 23: return "scrolled_past";
+        case 24: return "end_reached";
+        case 25: return "action";
+        case 26: return "dismiss";
+        default: return "unknown";
+    }
+}
+
 static inline const char *DalaFieldName(uint8_t tag) {
     switch (tag) {
         case 1: return "text";
         case 2: return "title";
         case 3: return "color";
         case 4: return "background";
-        case 5: return "on_tap";
         case 6: return "width";
         case 7: return "height";
         case 8: return "padding";
@@ -203,9 +263,6 @@ static inline const char *DalaFieldName(uint8_t tag) {
         case 12: return "align_items";
         case 13: return "thickness";
         case 14: return "fixed_size";
-        case 15: return "on_change";
-        case 16: return "on_action";
-        case 17: return "on_dismiss";
         case 18: return "label";
         case 19: return "url";
         case 20: return "placeholder";

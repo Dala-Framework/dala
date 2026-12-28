@@ -35,7 +35,15 @@ fn main() {
         "macos" => {
             // macOS (for testing): Link against ONNX Runtime
             let lib_path = std::path::Path::new("../onnxruntime-macos/lib");
-            if lib_path.exists() {
+            let has_lib = lib_path.exists()
+                && std::fs::read_dir(lib_path)
+                    .map(|entries| {
+                        entries.filter_map(|e| e.ok()).any(|e| {
+                            e.file_name().to_string_lossy().starts_with("libonnxruntime")
+                        })
+                    })
+                    .unwrap_or(false);
+            if has_lib {
                 println!("cargo:rustc-link-search=native={}", lib_path.display());
                 println!("cargo:rustc-link-lib=onnxruntime");
             } else {

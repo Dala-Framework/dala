@@ -8,6 +8,7 @@ use jni::JNIEnv;
 use crate::ios;
 #[cfg(target_os = "android")]
 use crate::android;
+use rustler::types::LocalPid;
 use rustler::{Encoder, Env, Term};
 use std::sync::Mutex;
 
@@ -33,51 +34,41 @@ lazy_static::lazy_static! {
     static ref TRANSITION: Mutex<String> = Mutex::new("none".to_string());
 }
 
-// Tap handle registry. Each registered event target keeps the destination pid
-// and the original Elixir tag term in a dedicated OwnedEnv so native callbacks
-// running off the BEAM scheduler threads can deliver messages back to Elixir.
-use rustler::env::{OwnedEnv, SavedTerm};
-use rustler::types::LocalPid;
+// UI event transport state. Rust stores only the current dispatcher pid; event
+// addresses and target mappings live in BEAM state (`Dala.Ui.EventRegistry`).
+// No BEAM terms or environments are retained across NIF calls.
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-pub struct TapHandle {
-    pub active: bool,
-    pub pid: Option<LocalPid>,
-    pub env: Option<OwnedEnv>,
-    pub tag: Option<SavedTerm>,
-}
+static EVENT_DISPATCHER: Mutex<Option<LocalPid>> = Mutex::new(None);
+static NEXT_COMPONENT_HANDLE: AtomicU64 = AtomicU64::new(1);
 
-impl Default for TapHandle {
-    fn default() -> Self {
-        Self {
-            active: false,
-            pid: None,
-            env: None,
-            tag: None,
-        }
-    }
-}
-
-lazy_static::lazy_static! {
-    static ref TAP_HANDLES: Mutex<Vec<Option<TapHandle>>> = Mutex::new(Vec::new());
-}
-
-// Component handle registry
 pub struct ComponentHandle {
-    pub active: bool,
     pub pid: Option<LocalPid>,
 }
 
-impl Default for ComponentHandle {
-    fn default() -> Self {
-        Self {
-            active: false,
-            pid: None,
-        }
-    }
+lazy_static::lazy_static! {
+    static ref COMPONENT_HANDLES: Mutex<HashMap<u64, ComponentHandle>> = Mutex::new(HashMap::new());
 }
 
-lazy_static::lazy_static! {
-    static ref COMPONENT_HANDLES: Mutex<Vec<ComponentHandle>> = Mutex::new(Vec::new());
+/// Payload carried by a native UI event crossing into the BEAM.
+#[derive(Debug, Clone, PartialEq)]
+pub enum UiEventPayload {
+    Void,
+    String(String),
+    Bool(bool),
+    Float(f64),
+    Json(serde_json::Value),
+}
+
+impl UiEventPayload {
+    /// Parse a JSON payload; malformed input becomes an empty object.
+    pub fn from_json_str(json: &str) -> Self {
+        match serde_json::from_str::<serde_json::Value>(json) {
+            Ok(value) => UiEventPayload::Json(value),
+            Err(_) => UiEventPayload::Json(serde_json::Value::Object(Default::default())),
+        }
+    }
 }
 
 // ============================================================================
@@ -138,87 +129,48 @@ pub fn platform_apply_patches(data: &[u8]) -> Result<(), String> {
 }
 
 // ============================================================================
-// Public functions — tap registry
+// Public functions — UI event dispatcher
 // ============================================================================
 
-pub fn register_tap_internal() -> i32 {
-    let mut handles = TAP_HANDLES.lock().unwrap();
-    let handle = handles.len() as i32;
-    handles.push(Some(TapHandle::default()));
-    handle
-}
-
-pub fn register_tap_target(pid: LocalPid, env: OwnedEnv, tag: SavedTerm) -> i32 {
-    let mut handles = TAP_HANDLES.lock().unwrap();
-    let handle = handles.len() as i32;
-    handles.push(Some(TapHandle {
-        active: true,
-        pid: Some(pid),
-        env: Some(env),
-        tag: Some(tag),
-    }));
-    handle
-}
-
-pub fn clear_taps_internal() {
-    let mut handles = TAP_HANDLES.lock().unwrap();
-    handles.clear();
-}
-
-pub fn dispatch_tap_handle<F>(handle: i32, build: F)
-where
-    F: for<'a> FnOnce(Env<'a>, Term<'a>) -> Term<'a>,
-{
-    if handle < 0 {
-        return;
+pub fn set_event_dispatcher_internal(pid: LocalPid) {
+    if let Ok(mut guard) = EVENT_DISPATCHER.lock() {
+        *guard = Some(pid);
     }
-    let handles = TAP_HANDLES.lock().unwrap();
-    let Some(Some(entry)) = handles.get(handle as usize) else {
-        return;
-    };
-    let (Some(pid), Some(env), Some(saved)) = (&entry.pid, &entry.env, &entry.tag) else {
-        return;
-    };
-    env.run(|e| {
-        let tag = saved.load(e);
-        let msg = build(e, tag);
-        let _ = e.send(pid, msg);
-    });
+}
+
+pub fn clear_event_dispatcher_internal() {
+    if let Ok(mut guard) = EVENT_DISPATCHER.lock() {
+        *guard = None;
+    }
+}
+
+pub fn event_dispatcher() -> Option<LocalPid> {
+    EVENT_DISPATCHER.lock().ok().and_then(|guard| *guard)
 }
 
 // ============================================================================
 // Public functions — component registry
 // ============================================================================
 
-pub fn register_component_internal(pid: Option<LocalPid>) -> i32 {
-    let mut handles = COMPONENT_HANDLES.lock().unwrap();
-    let handle = handles.len() as i32;
-    handles.push(ComponentHandle {
-        active: true,
-        pid,
-    });
+pub fn register_component_internal(pid: Option<LocalPid>) -> u64 {
+    let handle = NEXT_COMPONENT_HANDLE.fetch_add(1, Ordering::SeqCst);
+    if let Ok(mut handles) = COMPONENT_HANDLES.lock() {
+        handles.insert(handle, ComponentHandle { pid });
+    }
     handle
 }
 
-pub fn deregister_component_internal(handle: i32) {
-    let mut handles = COMPONENT_HANDLES.lock().unwrap();
-    if handle >= 0 {
-        if let Some(entry) = handles.get_mut(handle as usize) {
-            entry.active = false;
-            entry.pid = None;
-        }
+pub fn deregister_component_internal(handle: u64) {
+    if let Ok(mut handles) = COMPONENT_HANDLES.lock() {
+        handles.remove(&handle);
     }
 }
 
-pub fn component_pid(handle: i32) -> Option<LocalPid> {
-    if handle < 0 {
-        return None;
-    }
-    let handles = COMPONENT_HANDLES.lock().unwrap();
-    handles
-        .get(handle as usize)
-        .filter(|h| h.active)
-        .and_then(|h| h.pid)
+pub fn component_pid(handle: u64) -> Option<LocalPid> {
+    COMPONENT_HANDLES
+        .lock()
+        .ok()
+        .and_then(|handles| handles.get(&handle).and_then(|h| h.pid))
 }
 
 // ============================================================================
@@ -1090,25 +1042,42 @@ mod tests {
     }
 
     #[test]
-    fn test_tap_registry() {
-        clear_taps_internal();
-
-        let h1 = register_tap_internal();
-        assert!(h1 >= 0);
-
-        let h2 = register_tap_internal();
-        assert!(h2 >= 0);
-        assert_ne!(h1, h2);
-
-        clear_taps_internal();
+    fn test_event_dispatcher_set_and_clear() {
+        clear_event_dispatcher_internal();
+        assert!(event_dispatcher().is_none());
+        clear_event_dispatcher_internal();
+        assert!(event_dispatcher().is_none());
     }
 
     #[test]
-    fn test_component_registry() {
+    fn test_component_registry_handles_are_monotonic_and_never_reused() {
         let h1 = register_component_internal(None);
-        assert!(h1 >= 0);
+        let h2 = register_component_internal(None);
+        assert!(h1 >= 1);
+        assert!(h2 > h1);
 
         deregister_component_internal(h1);
+        assert!(component_pid(h1).is_none());
+
+        let h3 = register_component_internal(None);
+        assert!(h3 > h2);
+        deregister_component_internal(h2);
+        deregister_component_internal(h3);
+    }
+
+    #[test]
+    fn test_ui_event_payload_json_parsing() {
+        let parsed = UiEventPayload::from_json_str("{\"x\":1,\"ok\":true}");
+        assert_eq!(
+            parsed,
+            UiEventPayload::Json(serde_json::json!({"x": 1, "ok": true}))
+        );
+
+        let malformed = UiEventPayload::from_json_str("{not json");
+        assert_eq!(
+            malformed,
+            UiEventPayload::Json(serde_json::Value::Object(Default::default()))
+        );
     }
 
     #[test]

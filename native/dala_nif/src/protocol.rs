@@ -1,11 +1,12 @@
-// Binary protocol v4 decoder and transactional applier for Dala UI updates.
+// Binary protocol v5 decoder and transactional applier for Dala UI updates.
 //
-// Generated constants and tables live in protocol_generated.rs (from priv/protocol/v4.json).
-// Header: [0xDA][0xA1][u16 version=4][u16 flags][u8 msg_type][u8 reserved][u32 count]
+// Generated constants and tables live in protocol_generated.rs (from priv/protocol/v5.json).
+// Header: [0xDA][0xA1][u16 version=5][u16 flags][u8 msg_type][u8 reserved][u64 render_gen][u32 count]
 
 use crate::protocol_generated::*;
 use crate::tree::{
-    AlignItems, FlexDirection, JustifyContent, Layout, Node, NodeId, NodeKind, Patch, Props, Tree,
+    AlignItems, EventBinding, FlexDirection, JustifyContent, Layout, Node, NodeId, NodeKind, Patch,
+    Props, Tree,
 };
 use std::collections::HashMap;
 use std::fmt;
@@ -35,6 +36,9 @@ pub enum ProtocolError {
     NodeCountMismatch { declared: u32, actual: usize },
     FieldMaskMismatch { mask: u64, expected: u64 },
     TrailingBytes(usize),
+    UnknownEventKind(u8),
+    DuplicateEventBinding(u8),
+    StaleGeneration { got: u64, current: u64 },
     TreeOperation(String),
 }
 
@@ -112,6 +116,15 @@ impl fmt::Display for ProtocolError {
                 mask, expected
             ),
             ProtocolError::TrailingBytes(n) => write!(f, "{} trailing bytes after message", n),
+            ProtocolError::UnknownEventKind(kind) => write!(f, "unknown event kind {}", kind),
+            ProtocolError::DuplicateEventBinding(kind) => {
+                write!(f, "duplicate event binding kind {}", kind)
+            }
+            ProtocolError::StaleGeneration { got, current } => write!(
+                f,
+                "stale render generation {} (current {})",
+                got, current
+            ),
             ProtocolError::TreeOperation(message) => {
                 write!(f, "tree operation failed: {}", message)
             }
@@ -198,7 +211,7 @@ struct DecodedProps {
     tags: Vec<u8>,
 }
 
-fn parse_header(reader: &mut Reader, expected_type: u8) -> Result<u32, ProtocolError> {
+fn parse_header(reader: &mut Reader, expected_type: u8) -> Result<(u32, u64), ProtocolError> {
     let m0 = reader.read_u8()?;
     let m1 = reader.read_u8()?;
     if m0 != MAGIC_BYTE_0 || m1 != MAGIC_BYTE_1 {
@@ -227,6 +240,7 @@ fn parse_header(reader: &mut Reader, expected_type: u8) -> Result<u32, ProtocolE
     }
 
     let _reserved = reader.read_u8()?;
+    let generation = reader.read_u64()?;
     let count = reader.read_u32()?;
 
     let limit = if expected_type == MSG_TYPE_FULL_TREE {
@@ -245,19 +259,21 @@ fn parse_header(reader: &mut Reader, expected_type: u8) -> Result<u32, ProtocolE
         ));
     }
 
-    Ok(count)
+    Ok((count, generation))
 }
 
-/// Decode a full-tree v4 payload into a complete retained tree.
+/// Decode a full-tree v5 payload into a complete retained tree.
 pub fn decode_full_tree(bytes: &[u8]) -> Result<Tree, ProtocolError> {
     let mut reader = Reader::new(bytes);
-    let count = parse_header(&mut reader, MSG_TYPE_FULL_TREE)?;
+    let (count, generation) = parse_header(&mut reader, MSG_TYPE_FULL_TREE)?;
 
     if count == 0 {
         if !reader.is_empty() {
             return Err(ProtocolError::TrailingBytes(reader.remaining()));
         }
-        return Ok(Tree::new());
+        let mut tree = Tree::new();
+        tree.generation = generation;
+        return Ok(tree);
     }
 
     let empty_strings = HashMap::new();
@@ -274,14 +290,25 @@ pub fn decode_full_tree(bytes: &[u8]) -> Result<Tree, ProtocolError> {
         return Err(ProtocolError::TrailingBytes(reader.remaining()));
     }
 
-    Ok(Tree::from_nodes(Some(decoded.root.id), decoded.nodes))
+    Ok(Tree::from_nodes(
+        Some(decoded.root.id),
+        decoded.nodes,
+        generation,
+    ))
 }
 
-/// Decode a v4 patch frame against `tree` and return the resulting staged tree.
+/// Decode a v5 patch frame against `tree` and return the resulting staged tree.
 /// On any error the input tree is left untouched.
 pub fn decode_and_apply(tree: &Tree, bytes: &[u8]) -> Result<Tree, ProtocolError> {
     let mut reader = Reader::new(bytes);
-    let op_count = parse_header(&mut reader, MSG_TYPE_PATCH_FRAME)?;
+    let (op_count, generation) = parse_header(&mut reader, MSG_TYPE_PATCH_FRAME)?;
+
+    if generation <= tree.generation {
+        return Err(ProtocolError::StaleGeneration {
+            got: generation,
+            current: tree.generation,
+        });
+    }
 
     let mut staged = tree.clone();
     let mut strings: HashMap<u16, String> = HashMap::new();
@@ -295,6 +322,7 @@ pub fn decode_and_apply(tree: &Tree, bytes: &[u8]) -> Result<Tree, ProtocolError
         return Err(ProtocolError::TrailingBytes(reader.remaining()));
     }
 
+    staged.generation = generation;
     staged.recompute_layout();
     for node in staged.nodes.values_mut() {
         let new_hash = node.compute_layout_hash();
@@ -399,6 +427,12 @@ fn apply_op(
             let merged = merge_props(&node.props, &decoded.props, &decoded.tags);
             tree.apply_patch(Patch::UpdateProps { id, props: merged });
         }
+        OP_UPDATE_EVENTS => {
+            let id = reader.read_u64()?;
+            let bindings = decode_event_bindings(reader)?;
+            let node = tree.nodes.get_mut(&id).ok_or(ProtocolError::UnknownNode(id))?;
+            node.event_bindings = bindings;
+        }
         OP_EVENT => {
             let _target_id = reader.read_u64()?;
             let _event_type = reader.read_u8()?;
@@ -442,6 +476,7 @@ fn decode_node_record(
     let kind = NodeKind::from_u8(kind_byte).ok_or(ProtocolError::UnknownNodeKind(kind_byte))?;
     let layout_hash = reader.read_u64()?;
     let decoded_props = decode_props(reader, strings)?;
+    let event_bindings = decode_event_bindings(reader)?;
 
     let child_count = reader.read_u32()? as usize;
     if child_count > MAX_CHILDREN_PER_NODE {
@@ -488,6 +523,7 @@ fn decode_node_record(
         id,
         kind,
         props: decoded_props.props,
+        event_bindings,
         parent,
         children: child_ids,
         layout: Layout::default(),
@@ -518,6 +554,27 @@ macro_rules! set_direct {
         $props.$field = $value;
         $tags.push($tag);
     }};
+}
+
+fn decode_event_bindings(reader: &mut Reader) -> Result<Vec<EventBinding>, ProtocolError> {
+    let count = reader.read_u16()? as usize;
+    if count > MAX_EVENTS_PER_NODE {
+        return Err(ProtocolError::LimitExceeded("event_count"));
+    }
+
+    let mut bindings: Vec<EventBinding> = Vec::with_capacity(count);
+    for _ in 0..count {
+        let kind = reader.read_u8()?;
+        if event_kind_name(kind).is_none() {
+            return Err(ProtocolError::UnknownEventKind(kind));
+        }
+        if bindings.iter().any(|b| b.kind == kind) {
+            return Err(ProtocolError::DuplicateEventBinding(kind));
+        }
+        let reg_id = reader.read_u64()?;
+        bindings.push(EventBinding { kind, reg_id });
+    }
+    Ok(bindings)
 }
 
 fn decode_props(
@@ -556,10 +613,6 @@ fn decode_props(
             FIELD_BACKGROUND => {
                 let value = parse_prop_string(payload)?;
                 set_field!(props, tags, FIELD_BACKGROUND, background, value);
-            }
-            FIELD_ON_TAP => {
-                ensure_len(tag, payload, 8)?;
-                set_field!(props, tags, FIELD_ON_TAP, on_tap, parse_u64(payload));
             }
             FIELD_WIDTH => {
                 ensure_len(tag, payload, 4)?;
@@ -620,24 +673,6 @@ fn decode_props(
                     FIELD_FIXED_SIZE,
                     fixed_size,
                     parse_f32(payload)
-                );
-            }
-            FIELD_ON_CHANGE => {
-                ensure_len(tag, payload, 8)?;
-                set_field!(props, tags, FIELD_ON_CHANGE, on_change, parse_u64(payload));
-            }
-            FIELD_ON_ACTION => {
-                ensure_len(tag, payload, 8)?;
-                set_field!(props, tags, FIELD_ON_ACTION, on_action, parse_u64(payload));
-            }
-            FIELD_ON_DISMISS => {
-                ensure_len(tag, payload, 8)?;
-                set_field!(
-                    props,
-                    tags,
-                    FIELD_ON_DISMISS,
-                    on_dismiss,
-                    parse_u64(payload)
                 );
             }
             FIELD_LABEL => {
@@ -722,7 +757,6 @@ fn merge_props(base: &Props, patch: &Props, tags: &[u8]) -> Props {
             FIELD_TITLE => merged.title = patch.title.clone(),
             FIELD_COLOR => merged.color = patch.color.clone(),
             FIELD_BACKGROUND => merged.background = patch.background.clone(),
-            FIELD_ON_TAP => merged.on_tap = patch.on_tap,
             FIELD_WIDTH => merged.width = patch.width,
             FIELD_HEIGHT => merged.height = patch.height,
             FIELD_PADDING => merged.padding = patch.padding,
@@ -732,9 +766,6 @@ fn merge_props(base: &Props, patch: &Props, tags: &[u8]) -> Props {
             FIELD_ALIGN_ITEMS => merged.align_items = patch.align_items,
             FIELD_THICKNESS => merged.thickness = patch.thickness,
             FIELD_FIXED_SIZE => merged.fixed_size = patch.fixed_size,
-            FIELD_ON_CHANGE => merged.on_change = patch.on_change,
-            FIELD_ON_ACTION => merged.on_action = patch.on_action,
-            FIELD_ON_DISMISS => merged.on_dismiss = patch.on_dismiss,
             FIELD_LABEL => merged.label = patch.label.clone(),
             FIELD_URL => merged.url = patch.url.clone(),
             FIELD_PLACEHOLDER => merged.placeholder = patch.placeholder.clone(),
@@ -814,6 +845,7 @@ fn parse_i32(payload: &[u8]) -> i32 {
     i32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]])
 }
 
+#[allow(dead_code)]
 fn parse_u64(payload: &[u8]) -> u64 {
     u64::from_le_bytes([
         payload[0], payload[1], payload[2], payload[3], payload[4], payload[5], payload[6],

@@ -75,6 +75,10 @@ static BOOL compareTree(NSDictionary *tree, NSDictionary *expected, NSString *na
         NSLog(@"[%@] root id mismatch: %@ vs %@", name, tree[@"id"], expectedRoot);
         return NO;
     }
+    if (expected[@"generation"] && ![tree[@"generation"] isEqual:expected[@"generation"]]) {
+        NSLog(@"[%@] generation mismatch: %@ vs %@", name, tree[@"generation"], expected[@"generation"]);
+        return NO;
+    }
 
     NSMutableDictionary<NSNumber *, NSDictionary *> *byId = [NSMutableDictionary dictionary];
     NSMutableDictionary<NSNumber *, id> *parents = [NSMutableDictionary dictionary];
@@ -127,6 +131,19 @@ static BOOL compareTree(NSDictionary *tree, NSDictionary *expected, NSString *na
             return NO;
         }
 
+        NSMutableArray *actualEvents = [NSMutableArray array];
+        for (NSDictionary *event in actualNode[@"events"]) {
+            [actualEvents addObject:@{
+                @"kind": [NSString stringWithUTF8String:DalaEventKindName([event[@"kind"] unsignedCharValue])],
+                @"reg_id": event[@"reg_id"],
+            }];
+        }
+        NSArray *expectedEvents = expectedNode[@"events"] ?: @[];
+        if (!jsonEqual(actualEvents, expectedEvents)) {
+            NSLog(@"[%@] node %@ events mismatch: %@ vs %@", name, nodeID, actualEvents, expectedEvents);
+            return NO;
+        }
+
         NSDictionary<NSNumber *, id> *actualProps = actualNode[@"props"];
         NSDictionary *expectedProps = expectedNode[@"props"];
         if ([actualProps count] != [expectedProps count]) {
@@ -147,6 +164,19 @@ static BOOL compareTree(NSDictionary *tree, NSDictionary *expected, NSString *na
         }
     }
     return YES;
+}
+
+static NSData *makeEmptyPatchFrame(uint64_t generation) {
+    uint8_t bytes[20] = {0};
+    bytes[0] = 0xDA;
+    bytes[1] = 0xA1;
+    bytes[2] = 5; // version u16 LE
+    bytes[3] = 0;
+    bytes[6] = 2; // msg_type patch_frame
+    for (int k = 0; k < 8; k++) {
+        bytes[8 + k] = (uint8_t)((generation >> (8 * k)) & 0xFF);
+    }
+    return [NSData dataWithBytes:bytes length:sizeof(bytes)];
 }
 
 int main(int argc, const char *argv[]) {
@@ -228,6 +258,7 @@ int main(int argc, const char *argv[]) {
                 NSDictionary *resultExpected = @{
                     @"root_id": expected[@"result_root_id"],
                     @"nodes": expected[@"result_nodes"],
+                    @"generation": expected[@"generation"] ?: @0,
                 };
                 if (!compareTree(result, resultExpected, filename)) return 1;
 
@@ -253,7 +284,17 @@ int main(int argc, const char *argv[]) {
                 ok = YES;
             } else if ([message isEqualToString:@"malformed"]) {
                 NSError *err = nil;
-                if ([filename containsString:@"unknown_opcode"] ||
+                if ([filename containsString:@"stale_generation"]) {
+                    NSString *baseName = expected[@"base"];
+                    NSData *baseData =
+                        [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:baseName]];
+                    NSError *baseErr = nil;
+                    NSDictionary *base = [DalaBinaryProtocol decodeFullTree:baseData error:&baseErr];
+                    NSDictionary *result = base
+                        ? [DalaBinaryProtocol applyPatches:data toTree:base error:&err]
+                        : nil;
+                    ok = (base != nil && result == nil && err != nil);
+                } else if ([filename containsString:@"unknown_opcode"] ||
                     [filename containsString:@"field_mask"]) {
                     NSDictionary *result =
                         [DalaBinaryProtocol applyPatches:data toTree:@{} error:&err];
@@ -274,7 +315,42 @@ int main(int argc, const char *argv[]) {
             if (ok) passed++;
         }
 
-        printf("objc protocol harness: %lu/%lu vectors passed\n",
+        // Rapid-update convergence / generation ordering / transactional failure.
+        NSData *baseData = [NSData dataWithContentsOfFile:
+            [dir stringByAppendingPathComponent:@"patch_ops_base_v5.bin"]];
+        NSData *patchData = [NSData dataWithContentsOfFile:
+            [dir stringByAppendingPathComponent:@"patch_ops_v5.bin"]];
+        NSError *seqErr = nil;
+        NSDictionary *seqBase = [DalaBinaryProtocol decodeFullTree:baseData error:&seqErr];
+        NSDictionary *seqPatched = [DalaBinaryProtocol applyPatches:patchData
+                                                              toTree:seqBase
+                                                               error:&seqErr];
+        if (!seqPatched) { NSLog(@"sequence base apply failed: %@", seqErr); return 1; }
+        NSDictionary *seqNext = [DalaBinaryProtocol applyPatches:makeEmptyPatchFrame(9)
+                                                           toTree:seqPatched
+                                                            error:&seqErr];
+        if (!seqNext || ![seqNext[@"generation"] isEqual:@9]) {
+            NSLog(@"sequence rapid update failed: %@", seqErr);
+            return 1;
+        }
+        NSDictionary *seqStale = [DalaBinaryProtocol applyPatches:makeEmptyPatchFrame(8)
+                                                            toTree:seqNext
+                                                             error:&seqErr];
+        if (seqStale || !seqErr) {
+            NSLog(@"sequence stale generation was accepted");
+            return 1;
+        }
+        NSData *truncated = [patchData subdataWithRange:NSMakeRange(0, patchData.length / 2)];
+        seqErr = nil;
+        NSDictionary *seqFailed = [DalaBinaryProtocol applyPatches:truncated
+                                                             toTree:seqNext
+                                                              error:&seqErr];
+        if (seqFailed || !seqErr || ![seqNext[@"generation"] isEqual:@9]) {
+            NSLog(@"sequence failed patch corrupted state");
+            return 1;
+        }
+
+        printf("objc protocol harness: %lu/%lu vectors passed; sequence checks passed\n",
                (unsigned long)passed, (unsigned long)binFiles.count);
         return 0;
     }

@@ -1,4 +1,5 @@
 defmodule Dala.Screen.Screen do
+  require Logger
   @compile {:nowarn_undefined, [:Nx]}
   @moduledoc """
   Screen behaviour and Spark DSL entry point.
@@ -36,10 +37,16 @@ defmodule Dala.Screen.Screen do
   # The __using__ macro now just needs to call `use Dala.Screen`
   defmacro __using__(opts) do
     delivery = Keyword.get(opts, :message_delivery, :legacy)
+    event_delivery = Keyword.get(opts, :event_delivery, :canonical)
 
     unless delivery in [:legacy, :envelope] do
       raise ArgumentError,
             "invalid :message_delivery option #{inspect(delivery)}; expected :legacy or :envelope"
+    end
+
+    unless event_delivery in [:canonical, :legacy] do
+      raise ArgumentError,
+            "invalid :event_delivery option #{inspect(event_delivery)}; expected :canonical or :legacy"
     end
 
     quote do
@@ -50,6 +57,9 @@ defmodule Dala.Screen.Screen do
 
       @doc false
       def __dala_message_delivery__, do: unquote(delivery)
+
+      @doc false
+      def __dala_event_delivery__, do: unquote(event_delivery)
 
       # Default handle_info implementation
       def handle_info(message, socket) do
@@ -70,7 +80,12 @@ defmodule Dala.Screen.Screen do
                 "Add a handle_event/3 clause to handle it."
       end
 
-      defoverridable handle_info: 2, terminate: 2, handle_event: 3
+      def handle_event(%Dala.Event.Address{} = address, event, _payload, _socket) do
+        raise "unhandled event #{inspect(event)} for #{Dala.Event.Address.to_string(address)} in #{inspect(__MODULE__)}. " <>
+                "Add a handle_event/4 clause or opt into `use Dala.Screen, event_delivery: :legacy`."
+      end
+
+      defoverridable handle_info: 2, terminate: 2, handle_event: 3, handle_event: 4
     end
   end
 
@@ -168,6 +183,64 @@ defmodule Dala.Screen.Screen do
   @spec dispatch(pid(), String.t(), map()) :: :ok
   def dispatch(pid, event, params) do
     GenServer.call(pid, {:event, event, params})
+  end
+
+  @doc """
+  Inject a canonical UI event into a running screen process.
+
+  Used by `Dala.Test` helpers to simulate native interactions through the same
+  canonical envelope path used in production. Resolves the active screen when
+  `identifier` is `:dala_screen`/an atom, a pid, or a screen id via the manager.
+  """
+  @spec inject_event(pid() | atom(), atom(), term(), atom(), term()) :: :ok
+  def inject_event(identifier, widget, id, event, payload \\ nil) do
+    pid = resolve_screen_pid(identifier)
+
+    if is_pid(pid) and Process.alive?(pid) do
+      screen = resolve_screen_module(pid, identifier)
+      render_id = resolve_screen_render_id(pid)
+
+      address =
+        Dala.Event.Address.new(screen: screen, widget: widget, id: id, render_id: render_id)
+
+      send(pid, {:dala_event, address, event, payload})
+    end
+
+    :ok
+  end
+
+  defp resolve_screen_pid(pid) when is_pid(pid), do: pid
+
+  defp resolve_screen_pid(identifier) when is_atom(identifier) do
+    Process.whereis(identifier) ||
+      case Dala.Screen.Manager.dispatch(identifier, :__ping__) do
+        :ok -> nil
+        _ -> nil
+      end
+  end
+
+  defp resolve_screen_pid(_), do: Process.whereis(:dala_screen)
+
+  defp resolve_screen_module(pid, fallback) do
+    try do
+      GenServer.call(pid, :get_current_module)
+    catch
+      _, _ -> fallback
+    end
+  end
+
+  defp resolve_screen_render_id(pid) do
+    try do
+      socket = GenServer.call(pid, :get_socket)
+
+      case socket do
+        %Dala.Socket{} -> Dala.Socket.get_dala(socket, :render_id, 1)
+        %{__dala__: %{render_id: id}} -> id
+        _ -> 1
+      end
+    catch
+      _, _ -> 1
+    end
   end
 
   @doc """
@@ -399,60 +472,92 @@ defmodule Dala.Screen.Screen do
     end
   end
 
-  # List row selected — intercept before the user's handle_info and convert to
-  # a plain {:select, id, index} message so screens don't need to know about
-  # the internal {:tap, {:list, ...}} tag format.
+  # Canonical native event reference delivered by the Rust bridge.
   def handle_info(
-        {:tap, {:list, id, :select, index}},
+        {:dala_native_event, reg_id, kind_byte, payload},
+        {module, socket, nav_history, render_mode, screen_id} = state
+      ) do
+    registry = Dala.Socket.get_dala(socket, :event_registry, %{})
+
+    case Dala.Ui.EventRegistry.resolve(registry, reg_id) do
+      {:ok, %{address: address, target_pid: target_pid, kind: registered_kind}} ->
+        kind = Dala.Ui.Renderer.Protocol.byte_to_event_kind(kind_byte)
+
+        cond do
+          is_nil(kind) ->
+            Logger.debug(fn ->
+              "[Dala.Screen] dropping native event with unknown kind #{inspect(kind_byte)}"
+            end)
+
+            {:noreply, state}
+
+          kind != registered_kind ->
+            Logger.debug(fn ->
+              "[Dala.Screen] dropping mismatched native event #{inspect(kind)} for #{inspect(registered_kind)}"
+            end)
+
+            {:noreply, state}
+
+          target_pid == self() ->
+            deliver_canonical_event(
+              module,
+              socket,
+              address,
+              kind,
+              payload,
+              nav_history,
+              render_mode,
+              screen_id
+            )
+
+          true ->
+            Dala.Event.dispatch(target_pid, address, kind, payload)
+            {:noreply, state}
+        end
+
+      :error ->
+        Logger.debug(fn ->
+          "[Dala.Screen] dropping stale native event reg_id=#{inspect(reg_id)}"
+        end)
+
+        {:noreply, state}
+    end
+  end
+
+  # Canonical event envelope delivered directly (e.g. external dispatch or tests).
+  def handle_info(
+        {:dala_event, %Dala.Event.Address{} = address, event, payload},
         {module, socket, nav_history, render_mode, screen_id}
       ) do
-    {:noreply, new_socket} = module.handle_info({:select, id, index}, socket)
-
-    {module, new_socket, nav_history, transition} =
-      apply_nav_action(module, new_socket, nav_history)
-
-    new_socket =
-      if render_mode == :render do
-        do_render(module, new_socket, transition)
-      else
-        new_socket
-      end
-
-    {:noreply, {module, new_socket, nav_history, render_mode, screen_id}}
-  end
-
-  # Legacy UI events delivered by the native bridge (tap/change/focus/...).
-  def handle_info({:tap, tag}, {module, socket, nav_history, render_mode, screen_id}) do
-    dispatch_ui_event(tag, %{}, module, socket, nav_history, render_mode, screen_id)
-  end
-
-  def handle_info({:change, tag, value}, {module, socket, nav_history, render_mode, screen_id}) do
-    dispatch_ui_event(
-      {:change, tag, value},
-      %{"value" => value},
+    deliver_canonical_event(
       module,
       socket,
+      address,
+      event,
+      payload,
       nav_history,
       render_mode,
       screen_id
     )
   end
 
-  def handle_info({:focus, tag}, {module, socket, nav_history, render_mode, screen_id}) do
-    dispatch_ui_event(tag, %{}, module, socket, nav_history, render_mode, screen_id)
+  # Legacy synthetic UI event shapes (tests/tools). Native delivery is canonical.
+  def handle_info({:tap, {:list, id, :select, index}}, state) do
+    handle_legacy_ui_event({:tap, {:list, id, :select, index}}, state)
   end
 
-  def handle_info({:blur, tag}, {module, socket, nav_history, render_mode, screen_id}) do
-    dispatch_ui_event(tag, %{}, module, socket, nav_history, render_mode, screen_id)
-  end
+  def handle_info({:tap, tag}, state), do: handle_legacy_ui_event({:tap, tag}, state)
 
-  def handle_info({:submit, tag}, {module, socket, nav_history, render_mode, screen_id}) do
-    dispatch_ui_event(tag, %{}, module, socket, nav_history, render_mode, screen_id)
-  end
+  def handle_info({:change, tag, value}, state),
+    do: handle_legacy_ui_event({:change, tag, value}, state)
 
-  def handle_info({:select, tag}, {module, socket, nav_history, render_mode, screen_id}) do
-    dispatch_ui_event(tag, %{}, module, socket, nav_history, render_mode, screen_id)
-  end
+  def handle_info({:focus, tag}, state), do: handle_legacy_ui_event({:focus, tag}, state)
+
+  def handle_info({:blur, tag}, state), do: handle_legacy_ui_event({:blur, tag}, state)
+
+  def handle_info({:submit, tag}, state), do: handle_legacy_ui_event({:submit, tag}, state)
+
+  def handle_info({:select, tag}, state), do: handle_legacy_ui_event({:select, tag}, state)
 
   # A component's state changed — re-render so the native view gets fresh props.
   def handle_info(
@@ -655,13 +760,73 @@ defmodule Dala.Screen.Screen do
     Dala.Socket.put_dala(socket, :nav_action, nil)
   end
 
-  defp dispatch_ui_event(event, params, module, socket, nav_history, render_mode, screen_id) do
-    case module.handle_event(event, params, socket) do
+  defp handle_legacy_ui_event(message, {module, socket, nav_history, render_mode, screen_id}) do
+    render_id = Dala.Socket.get_dala(socket, :render_id, 1)
+
+    case Dala.Event.Bridge.legacy_to_canonical(message, module, render_id: render_id) do
+      {:ok, {:dala_event, address, event, payload}} ->
+        deliver_canonical_event(
+          module,
+          socket,
+          address,
+          event,
+          payload,
+          nav_history,
+          render_mode,
+          screen_id
+        )
+
+      :passthrough ->
+        payload = inbound_payload(module, message)
+        {:noreply, new_socket} = module.handle_info(payload, socket)
+        handle_info_result(module, new_socket, nav_history, render_mode, screen_id)
+    end
+  end
+
+  defp deliver_canonical_event(
+         module,
+         socket,
+         %Dala.Event.Address{} = address,
+         event,
+         payload,
+         nav_history,
+         render_mode,
+         screen_id
+       ) do
+    result =
+      case event_delivery(module) do
+        :legacy ->
+          case Dala.Event.Legacy.translate(address, event, payload) do
+            {:handle_event, legacy_event, params} ->
+              module.handle_event(legacy_event, params, socket)
+
+            {:handle_info, message} ->
+              module.handle_info(message, socket)
+          end
+
+        _canonical ->
+          if function_exported?(module, :handle_event, 4) do
+            module.handle_event(address, event, payload, socket)
+          else
+            raise "screen #{inspect(module)} must implement handle_event/4 " <>
+                    "or opt into `use Dala.Screen, event_delivery: :legacy`"
+          end
+      end
+
+    case result do
       {:noreply, new_socket} ->
         finish_ui_event(module, new_socket, nav_history, render_mode, screen_id)
 
       {:reply, _response, new_socket} ->
         finish_ui_event(module, new_socket, nav_history, render_mode, screen_id)
+    end
+  end
+
+  defp event_delivery(module) do
+    if function_exported?(module, :__dala_event_delivery__, 0) do
+      module.__dala_event_delivery__()
+    else
+      :canonical
     end
   end
 
@@ -678,66 +843,6 @@ defmodule Dala.Screen.Screen do
 
     {:noreply, {new_module, new_socket, new_history, render_mode, screen_id}}
   end
-
-  # Attach the screen pid to atom event tags before encoding so the renderer
-  # can register native tap/change handles and route them back here.
-  defp attach_event_targets(tree, pid) when is_list(tree),
-    do: Enum.map(tree, &attach_event_targets(&1, pid))
-
-  defp attach_event_targets(%Dala.Node{} = node, pid) do
-    %{
-      node
-      | props: attach_event_props(node.props, pid),
-        children: Enum.map(node.children, &attach_event_targets(&1, pid))
-    }
-  end
-
-  defp attach_event_targets(%{type: _} = node, pid) do
-    props = node |> Map.get(:props, %{}) |> attach_event_props(pid)
-    children = node |> Map.get(:children, []) |> Enum.map(&attach_event_targets(&1, pid))
-    node |> Map.put(:props, props) |> Map.put(:children, children)
-  end
-
-  defp attach_event_targets(other, _pid), do: other
-
-  @event_key_aliases %{
-    on_toggle: :on_change,
-    on_select: :on_change,
-    on_page_change: :on_change,
-    on_tab_select: :on_change,
-    on_press: :on_tap,
-    on_long_press: :on_tap,
-    on_double_tap: :on_tap,
-    on_refresh: :on_tap,
-    on_submit: :on_tap,
-    on_remove: :on_tap,
-    on_leading: :on_tap,
-    on_action_press: :on_action
-  }
-
-  defp attach_event_props(props, pid) when is_map(props) do
-    props
-    |> Enum.reduce(%{}, fn {k, v}, acc ->
-      canonical = Map.get(@event_key_aliases, k, k)
-
-      cond do
-        canonical in [:on_tap, :on_change, :on_action, :on_dismiss] and is_atom(v) and
-          not is_nil(v) and
-            not Map.has_key?(acc, canonical) ->
-          Map.put(acc, canonical, {pid, v})
-
-        canonical != k and Map.has_key?(acc, canonical) ->
-          # canonical handler already present; keep alias key untouched only
-          # if it does not collide with an existing slot.
-          Map.put_new(acc, k, v)
-
-        true ->
-          Map.put_new(acc, k, v)
-      end
-    end)
-  end
-
-  defp attach_event_props(props, _pid), do: props
 
   # ── Render pipeline ───────────────────────────────────────────────────────
 
@@ -764,13 +869,25 @@ defmodule Dala.Screen.Screen do
     platform = socket.__dala__.platform
     list_renderers = Map.get(socket.__dala__, :list_renderers, %{})
 
-    {tree, active_component_keys} =
+    {raw_tree, active_component_keys} =
       module.render(socket.assigns)
       |> Dala.Ui.List.expand(list_renderers, self(), socket.assigns)
       |> Dala.Ui.NativeView.expand(self(), platform)
-      |> then(fn {tree, keys} -> {attach_event_targets(tree, self()), keys} end)
 
     Dala.Ui.NativeView.Registry.reconcile(self(), active_component_keys)
+
+    generation = Dala.Ui.EventRegistry.next_generation()
+
+    scope = %{
+      screen_pid: self(),
+      screen_module: module,
+      screen: module,
+      component_chain: [],
+      component_path: []
+    }
+
+    {tree, registry, generation} =
+      Dala.Ui.EventRegistry.prepare_tree(raw_tree, scope, generation)
 
     old_tree = Dala.Socket.get_dala(socket, :last_tree)
     nif = Map.get(socket.__dala__, :nif, Dala.Platform.Native)
@@ -781,13 +898,16 @@ defmodule Dala.Screen.Screen do
         tree,
         platform,
         nif,
-        transition
+        transition,
+        generation
       )
 
     new_node = Dala.Node.from_map(tree, "root")
 
     socket
     |> Dala.Socket.put_dala(:last_tree, new_node)
+    |> Dala.Socket.put_dala(:event_registry, registry)
+    |> Dala.Socket.put_dala(:render_id, generation)
     |> Dala.Socket.clear_changed()
     |> Dala.Socket.put_root_view(:rendered)
   end

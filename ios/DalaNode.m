@@ -3,6 +3,7 @@
 #import "DalaNode.h"
 #import "DalaBinaryProtocol.h"
 #import "DalaProtocol.h"
+#import "DalaUIBridge.h"
 #import <math.h>
 
 @implementation DalaNode
@@ -398,7 +399,7 @@ return typeNum ? (DalaNodeType)typeNum.integerValue : DalaNodeTypeColumn;
     node.nativeViewProps = props;
 }
 
-/// Create a DalaNode tree from binary protocol v4 data.
+/// Create a DalaNode tree from binary protocol v5 data.
 + (nullable instancetype)fromBinary:(const UInt8 *)bytes length:(NSUInteger)length {
     NSData *data = [NSData dataWithBytes:bytes length:length];
     return [self decodeBinaryData:data];
@@ -447,12 +448,171 @@ return typeNum ? (DalaNodeType)typeNum.integerValue : DalaNodeTypeColumn;
     node.nodeId = [NSString stringWithFormat:@"%llu", node.stableId];
     node.nodeType = [self nodeTypeFromByte:[dict[@"kind"] unsignedCharValue]];
     [self applyProtocolProps:dict[@"props"] toNode:node];
+    [self applyProtocolEvents:dict[@"events"] toNode:node];
 
     for (NSDictionary *childDict in dict[@"children"]) {
         DalaNode *child = [self nodeFromProtocolNode:childDict];
         if (child) [node.children addObject:child];
     }
     return node;
+}
+
++ (nullable instancetype)decodeProtocolTreeDictionary:(NSDictionary *)dict {
+    return [self nodeFromProtocolNode:dict];
+}
+
+static void dala_send_json_event(uint64_t regId, uint8_t kind, NSDictionary *payload) {
+    NSError *jsonError = nil;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:payload options:0 error:&jsonError];
+    if (!data) {
+        dala_ui_event_json(regId, kind, "{}");
+        return;
+    }
+    NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    dala_ui_event_json(regId, kind, json.UTF8String ?: "{}");
+}
+
++ (void)applyProtocolEvents:(NSArray *)events toNode:(DalaNode *)node {
+    if (![events isKindOfClass:[NSArray class]]) return;
+
+    for (NSDictionary *binding in events) {
+        if (![binding isKindOfClass:[NSDictionary class]]) continue;
+        uint8_t kind = [binding[@"kind"] unsignedCharValue];
+        uint64_t regId = [binding[@"reg_id"] unsignedLongLongValue];
+
+        switch (kind) {
+            case DALA_EVENT_TAP:
+                node.onTap = ^{ dala_ui_event_void(regId, DALA_EVENT_TAP); };
+                break;
+            case DALA_EVENT_CHANGE:
+                node.onChangeStr = ^(NSString *v) {
+                    dala_ui_event_string(regId, DALA_EVENT_CHANGE, v.UTF8String ?: "");
+                };
+                node.onChangeFloat = ^(double v) {
+                    dala_ui_event_double(regId, DALA_EVENT_CHANGE, v);
+                };
+                node.onChangeBool = ^(BOOL v) {
+                    dala_ui_event_bool(regId, DALA_EVENT_CHANGE, v ? 1 : 0);
+                };
+                break;
+            case DALA_EVENT_FOCUS:
+                node.onFocus = ^{ dala_ui_event_void(regId, DALA_EVENT_FOCUS); };
+                break;
+            case DALA_EVENT_BLUR:
+                node.onBlur = ^{ dala_ui_event_void(regId, DALA_EVENT_BLUR); };
+                break;
+            case DALA_EVENT_SUBMIT:
+                node.onSubmit = ^{ dala_ui_event_void(regId, DALA_EVENT_SUBMIT); };
+                break;
+            case DALA_EVENT_SELECT:
+                node.onSelect = ^{ dala_ui_event_void(regId, DALA_EVENT_SELECT); };
+                node.onChangeStr = ^(NSString *v) {
+                    dala_ui_event_string(regId, DALA_EVENT_SELECT, v.UTF8String ?: "");
+                };
+                node.onTabSelect = ^(NSString *v) {
+                    dala_ui_event_string(regId, DALA_EVENT_SELECT, v.UTF8String ?: "");
+                };
+                break;
+            case DALA_EVENT_COMPOSE:
+                node.onCompose = ^(NSString *text, NSString *phase) {
+                    dala_send_json_event(regId, DALA_EVENT_COMPOSE, @{
+                        @"text": text ?: @"",
+                        @"phase": phase ?: @"updating",
+                    });
+                };
+                break;
+            case DALA_EVENT_LONG_PRESS:
+                node.onLongPress = ^{ dala_ui_event_void(regId, DALA_EVENT_LONG_PRESS); };
+                break;
+            case DALA_EVENT_DOUBLE_TAP:
+                node.onDoubleTap = ^{ dala_ui_event_void(regId, DALA_EVENT_DOUBLE_TAP); };
+                break;
+            case DALA_EVENT_SWIPE:
+                node.onSwipe = ^(NSString *direction) {
+                    dala_send_json_event(regId, DALA_EVENT_SWIPE, @{
+                        @"direction": direction ?: @"",
+                    });
+                };
+                break;
+            case DALA_EVENT_SWIPE_LEFT:
+                node.onSwipeLeft = ^{ dala_ui_event_void(regId, DALA_EVENT_SWIPE_LEFT); };
+                break;
+            case DALA_EVENT_SWIPE_RIGHT:
+                node.onSwipeRight = ^{ dala_ui_event_void(regId, DALA_EVENT_SWIPE_RIGHT); };
+                break;
+            case DALA_EVENT_SWIPE_UP:
+                node.onSwipeUp = ^{ dala_ui_event_void(regId, DALA_EVENT_SWIPE_UP); };
+                break;
+            case DALA_EVENT_SWIPE_DOWN:
+                node.onSwipeDown = ^{ dala_ui_event_void(regId, DALA_EVENT_SWIPE_DOWN); };
+                break;
+            case DALA_EVENT_SCROLL:
+                node.onScroll = ^(CGFloat dx, CGFloat dy, CGFloat x, CGFloat y,
+                                  CGFloat vx, CGFloat vy, NSString *phase) {
+                    dala_send_json_event(regId, DALA_EVENT_SCROLL, @{
+                        @"x": @(x), @"y": @(y), @"dx": @(dx), @"dy": @(dy),
+                        @"velocity_x": @(vx), @"velocity_y": @(vy),
+                        @"phase": phase ?: @"dragging",
+                    });
+                };
+                break;
+            case DALA_EVENT_DRAG:
+                node.onDrag = ^(CGFloat dx, CGFloat dy, CGFloat x, CGFloat y, NSString *phase) {
+                    dala_send_json_event(regId, DALA_EVENT_DRAG, @{
+                        @"x": @(x), @"y": @(y), @"dx": @(dx), @"dy": @(dy),
+                        @"phase": phase ?: @"dragging",
+                    });
+                };
+                break;
+            case DALA_EVENT_PINCH:
+                node.onPinch = ^(CGFloat scale, CGFloat velocity, NSString *phase) {
+                    dala_send_json_event(regId, DALA_EVENT_PINCH, @{
+                        @"scale": @(scale), @"velocity": @(velocity),
+                        @"phase": phase ?: @"dragging",
+                    });
+                };
+                break;
+            case DALA_EVENT_ROTATE:
+                node.onRotate = ^(CGFloat degrees, CGFloat velocity, NSString *phase) {
+                    dala_send_json_event(regId, DALA_EVENT_ROTATE, @{
+                        @"degrees": @(degrees), @"velocity": @(velocity),
+                        @"phase": phase ?: @"dragging",
+                    });
+                };
+                break;
+            case DALA_EVENT_POINTER_MOVE:
+                node.onPointerMove = ^(CGFloat x, CGFloat y) {
+                    dala_send_json_event(regId, DALA_EVENT_POINTER_MOVE, @{
+                        @"x": @(x), @"y": @(y),
+                    });
+                };
+                break;
+            case DALA_EVENT_SCROLL_BEGAN:
+                node.onScrollBegan = ^{ dala_ui_event_void(regId, DALA_EVENT_SCROLL_BEGAN); };
+                break;
+            case DALA_EVENT_SCROLL_ENDED:
+                node.onScrollEnded = ^{ dala_ui_event_void(regId, DALA_EVENT_SCROLL_ENDED); };
+                break;
+            case DALA_EVENT_SCROLL_SETTLED:
+                node.onScrollSettled = ^{ dala_ui_event_void(regId, DALA_EVENT_SCROLL_SETTLED); };
+                break;
+            case DALA_EVENT_TOP_REACHED:
+                node.onTopReached = ^{ dala_ui_event_void(regId, DALA_EVENT_TOP_REACHED); };
+                break;
+            case DALA_EVENT_SCROLLED_PAST:
+                node.onScrolledPast = ^{ dala_ui_event_void(regId, DALA_EVENT_SCROLLED_PAST); };
+                break;
+            case DALA_EVENT_END_REACHED:
+                node.onEndReached = ^{ dala_ui_event_void(regId, DALA_EVENT_END_REACHED); };
+                break;
+            case DALA_EVENT_ACTION:
+            case DALA_EVENT_DISMISS:
+                node.onTap = ^{ dala_ui_event_void(regId, kind); };
+                break;
+            default:
+                break;
+        }
+    }
 }
 
 + (void)applyProtocolProps:(NSDictionary<NSNumber *, id> *)props toNode:(DalaNode *)node {
@@ -471,11 +631,6 @@ return typeNum ? (DalaNodeType)typeNum.integerValue : DalaNodeTypeColumn;
             case DALA_FIELD_BACKGROUND:
                 if ([value isKindOfClass:[NSString class]]) node.backgroundColor = [self colorFromHex:value];
                 break;
-            case DALA_FIELD_ON_TAP: {
-                int h = (int)[value unsignedLongLongValue];
-                node.onTap = ^{ extern void dala_send_tap(int handle); dala_send_tap(h); };
-                break;
-            }
             case DALA_FIELD_WIDTH:
                 if ([value isKindOfClass:[NSNumber class]]) node.fixedWidth = [value doubleValue];
                 break;
@@ -497,28 +652,6 @@ return typeNum ? (DalaNodeType)typeNum.integerValue : DalaNodeTypeColumn;
             case DALA_FIELD_FIXED_SIZE:
                 if ([value isKindOfClass:[NSNumber class]]) node.fixedSize = [value doubleValue];
                 break;
-            case DALA_FIELD_ON_CHANGE:
-            case DALA_FIELD_ON_ACTION: {
-                int h = (int)[value unsignedLongLongValue];
-                node.onChangeStr = ^(NSString *v) {
-                    extern void dala_send_change_str(int handle, const char *value);
-                    dala_send_change_str(h, v.UTF8String ?: "");
-                };
-                node.onChangeFloat = ^(double v) {
-                    extern void dala_send_change_float(int handle, double value);
-                    dala_send_change_float(h, v);
-                };
-                node.onChangeBool = ^(BOOL v) {
-                    extern void dala_send_change_bool(int handle, int value);
-                    dala_send_change_bool(h, v ? 1 : 0);
-                };
-                break;
-            }
-            case DALA_FIELD_ON_DISMISS: {
-                int h = (int)[value unsignedLongLongValue];
-                node.onTap = ^{ extern void dala_send_tap(int handle); dala_send_tap(h); };
-                break;
-            }
             case DALA_FIELD_URL:
                 if ([value isKindOfClass:[NSString class]]) node.webViewUrl = value;
                 break;

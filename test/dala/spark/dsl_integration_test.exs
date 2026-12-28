@@ -4,7 +4,7 @@ defmodule Dala.Spark.DslIntegrationTest do
   describe "Spark DSL with all UI components" do
     test "screen with layout containers and children" do
       defmodule TestAllComponentsScreen do
-        use Dala.Screen
+        use Dala.Screen, event_delivery: :legacy
 
         screen name: :test_screen do
           column padding: :space_md, gap: :space_sm do
@@ -42,7 +42,7 @@ defmodule Dala.Spark.DslIntegrationTest do
 
     test "simple DSL screen with minimal components" do
       defmodule TestSimpleDslScreen do
-        use Dala.Screen
+        use Dala.Screen, event_delivery: :legacy
 
         screen name: :simple do
           text("Hello")
@@ -64,7 +64,7 @@ defmodule Dala.Spark.DslIntegrationTest do
 
     test "screen with attributes and @ref syntax" do
       defmodule TestRefScreen do
-        use Dala.Screen
+        use Dala.Screen, event_delivery: :legacy
 
         screen name: :ref_test do
           column gap: :space_sm do
@@ -119,7 +119,7 @@ defmodule Dala.Spark.DslIntegrationTest do
 
     test "all leaf components compile" do
       defmodule TestLeafComponentsScreen do
-        use Dala.Screen
+        use Dala.Screen, event_delivery: :legacy
 
         screen name: :leaves do
           column gap: :space_sm do
@@ -153,7 +153,7 @@ defmodule Dala.Spark.DslIntegrationTest do
 
     test "nested containers compile" do
       defmodule TestNestedScreen do
-        use Dala.Screen
+        use Dala.Screen, event_delivery: :legacy
 
         screen name: :nested do
           column padding: :space_md do
@@ -189,7 +189,7 @@ defmodule Dala.Spark.DslIntegrationTest do
 
     test "screen with if conditional compiles" do
       defmodule TestConditionalScreen do
-        use Dala.Screen
+        use Dala.Screen, event_delivery: :legacy
 
         screen name: :conditional do
           column gap: :space_sm do
@@ -222,7 +222,7 @@ defmodule Dala.Spark.DslIntegrationTest do
 
     test "screen with unless conditional compiles" do
       defmodule TestUnlessScreen do
-        use Dala.Screen
+        use Dala.Screen, event_delivery: :legacy
 
         screen name: :unless_test do
           column gap: :space_sm do
@@ -250,7 +250,7 @@ defmodule Dala.Spark.DslIntegrationTest do
 
     test "screen with text variant compiles" do
       defmodule TestVariantScreen do
-        use Dala.Screen
+        use Dala.Screen, event_delivery: :legacy
 
         screen name: :variant_test do
           column gap: :space_sm do
@@ -278,7 +278,7 @@ defmodule Dala.Spark.DslIntegrationTest do
 
     test "screen with new components compiles" do
       defmodule TestNewComponentsScreen do
-        use Dala.Screen
+        use Dala.Screen, event_delivery: :legacy
 
         screen name: :new_components do
           column gap: :space_sm do
@@ -319,7 +319,7 @@ defmodule Dala.Spark.DslIntegrationTest do
   describe "DSL verification" do
     test "verify returns no warnings for correct screen" do
       defmodule TestCorrectScreen do
-        use Dala.Screen
+        use Dala.Screen, event_delivery: :legacy
 
         screen name: :correct do
           column padding: :space_md do

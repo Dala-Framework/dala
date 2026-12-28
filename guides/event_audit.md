@@ -1,11 +1,10 @@
-# Event System Audit (Batch 2)
+# Event System Audit
 
 Use this guide as a status/audit snapshot of event prop support and native mappings.
 
-**Scope:** audit/status reference (may lag implementation details). For usage see [events.md](events.md); for routing contract see [event_model.md](event_model.md).
+**Scope:** audit/status reference. For usage see [events.md](events.md); for routing contract see [event_model.md](event_model.md).
 
-Snapshot of the event-emission surface as of Batch 1 completion. Pairs with
-`event_model.md` (the design) — this is "what's there now and how it maps."
+Protocol v5 status: event handlers are encoded as per-node event bindings (`[u8 event_kind][u64 reg_id]`), registered through `Dala.Ui.EventRegistry`, and delivered as canonical `{:dala_event, %Address{}, event, payload}` to `handle_event/4`. Legacy `handle_event/3` shapes require `use Dala.Screen, event_delivery: :legacy`.
 
 ## Event props recognised by the renderer
 
@@ -61,45 +60,23 @@ registrations. Each is opt-in per widget; absence means no event delivery.
 
 ## Bridge to canonical envelope
 
-Today, screens receive legacy shapes (`{:tap, tag}`, `{:change, tag, value}`).
-`Dala.Event.Bridge` converts these to the canonical
-`{:dala_event, %Address{}, event, payload}` envelope on demand. Screens can
-opt in incrementally:
+Native emitters now send `{:dala_native_event, reg_id, event_kind, payload}` to the screen through typed FFI senders (`dala_ui_event_*`). The screen resolves `reg_id` against its current `Dala.Ui.EventRegistry` and dispatches the canonical `{:dala_event, %Address{}, event, payload}` envelope (dropping stale/missing ids). Screens use `handle_event/4` by default; legacy `handle_event/3` shapes are opt-in via `use Dala.Screen, event_delivery: :legacy` and are translated by `Dala.Event.Legacy` with single delivery. `Dala.Event.Bridge` remains for synthetic legacy tuples in tests/tools.
 
-```elixir
-def handle_info(msg, socket) do
-  case Dala.Event.Bridge.legacy_to_canonical(msg, __MODULE__) do
-    {:ok, envelope} -> handle_canonical(envelope, socket)
-    :passthrough    -> # not a recognised legacy shape — handle directly
-  end
-end
-```
-
-When all native emitters are migrated to the canonical envelope, this bridge
-can be removed.
-
-## Pending native work
+## Native wiring (v5)
 
 ### iOS
 
-- ✅ NIF entry points (`dala_send_long_press`, `dala_send_double_tap`,
-  `dala_send_swipe_*`)
-- ✅ DalaNode property declarations (`onLongPress`, `onDoubleTap`,
-  `onSwipe`, `onSwipeLeft`, `onSwipeRight`, `onSwipeUp`, `onSwipeDown`)
-- ✅ Prop deserialiser wires them up
-- ✅ SwiftUI `.dalaGestures()` modifier applies them
-- ⏳ Verify on physical device — gesture conflicts with scroll need real-world
-  testing
+- ✅ Typed FFI senders (`dala_ui_event_void/string/bool/double/json`)
+- ✅ `DalaNode` decodes per-node `events` bindings and wires SwiftUI/UIKit callbacks
+- ✅ `DalaViewModel` applies full trees/patches with generation checks and lossless main-thread coalescing
+- ✅ Gesture/scroll/composition bindings encoded in protocol v5
 
 ### Android
 
-- ✅ C sender functions (`dala_send_long_press` etc.)
-- ✅ Header export in `dala_beam.h`
-- ⏳ JNI stubs in `beam_jni.c` (need entries calling the C functions)
-- ⏳ Kotlin `dalaBridge` JNI declarations
-- ⏳ Compose `Modifier` setup — `pointerInput { detectTapGestures(...) }` for
-  long-press/double-tap, `detectDragGestures` for swipes, gated per-node by
-  the corresponding handle being non-null
+- ✅ `DalaBinaryProtocol.java` decodes v5 trees and applies v5 patches (incl. `update_events`)
+- ✅ Compose renderer under `android/src/main/java/com/example/dala/` renders retained trees and coalesces updates
+- ✅ JNI/typed sender wiring for tap/change/focus/submit/select/compose/gesture/scroll events
+- ⏳ Verify on emulator/device (see device verification checklist)
 
 ## Migration path for `Dala.List`
 

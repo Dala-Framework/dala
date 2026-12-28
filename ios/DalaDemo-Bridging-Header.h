@@ -13,10 +13,8 @@ void dala_deliver_webview_message(const char* json_utf8);
 void dala_deliver_webview_blocked(const char* url_utf8);
 void dala_deliver_webview_eval_result(const char* json_utf8);
 
-// Called from DalaNativeViewRegistry.send closure when a native view fires an event.
-// Implemented in dala_nif.m; looks up the component pid by handle and delivers
-// {:component_event, event, payload_json} to it.
-void dala_send_component_event(int handle, const char* event, const char* payload_json);
+#import "DalaUIBridge.h"
+#import "DalaBinaryProtocol.h"
 
 // Called from DalaRootView.swift's .onChange(of: colorScheme) modifier when
 // the OS appearance toggles (light/dark). Dispatches to Dala.Device.Device subscribers.

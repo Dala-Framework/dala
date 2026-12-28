@@ -13,8 +13,8 @@ fn register_component<'a>(env: Env<'a>, pid: Term<'a>) -> NifResult<Term<'a>> {
 
 #[rustler::nif(schedule = "DirtyCpu")]
 fn deregister_component<'a>(env: Env<'a>, _handle: Term<'a>) -> NifResult<Term<'a>> {
-    let _h: i64 = _handle.decode()?;
-    deregister_component_internal(_h as i32);
+    let h: i64 = _handle.decode()?;
+    deregister_component_internal(h as u64);
     ok(env)
 }
 

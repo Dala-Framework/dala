@@ -1,5 +1,6 @@
 // DalaViewModel.swift — Shared state store between BEAM NIFs and SwiftUI.
-// NIFs call setRoot() from any thread; the @Published triggers SwiftUI re-render on main.
+// Decode/validation runs on the calling (BEAM dirty scheduler) thread; accepted
+// frames are applied on the main thread through a lossless, coalescing pipeline.
 
 import Combine
 import SwiftUI
@@ -8,65 +9,46 @@ import SwiftUI
     @objc public static let shared = DalaViewModel()
 
     @Published public var root: DalaNode? = nil
-    /// Increments on every setRoot call; views use onChange(of: rootVersion) to
-    /// trigger withAnimation rather than watching root directly (root identity
-    /// may change even for same-screen re-renders).
     @Published public var rootVersion: Int = 0
-    /// Increments ONLY when a navigation transition is requested.
-    /// DalaRootView uses this (not rootVersion) as the view identity (.id(navVersion))
-    /// so the whole view is only torn down and rebuilt on screen pushes/pops,
-    /// not on every state-update re-render (e.g., typing in a text field).
     @Published public var navVersion: Int = 0
-    /// Transition type for the *next* root change. Read by DalaRootView before
-    /// calling withAnimation; not @Published to avoid spurious recompositions.
     public var transition: String = "none"
-    /// Current startup phase message shown while BEAM is initialising.
     @Published public var startupPhase: String = "Starting…"
-    /// Non-nil when a fatal startup error has occurred; the error screen stalls here.
     @Published public var startupError: String? = nil
 
-    /// Throttle interval for setRoot calls (milliseconds)
-    /// Prevents rapid-fire updates from overwhelming SwiftUI
-    private var lastSetRootTime: TimeInterval = 0
-    private let minSetRootInterval: TimeInterval = 0.016  // ~60fps
+    // Protocol state is protected by stateLock. Retained protocol tree is
+    // updated in generation order under the lock; the main thread only renders
+    // the latest accepted snapshot (coalescing bursts without losing state).
+    private let stateLock = NSLock()
+    private var retainedProtocolTree: [AnyHashable: Any]? = nil
+    private var appliedGeneration: UInt64 = 0
+    private var pendingTree: [AnyHashable: Any]? = nil
+    private var pendingTransition: String = "none"
+    private var drainScheduled = false
 
     @objc public func setRoot(_ node: DalaNode?, transition: String) {
         DispatchQueue.main.async {
-            // Throttle: skip updates that come too quickly (< 16ms apart)
-            // This prevents rapid-fire BEAM updates from overwhelming SwiftUI
-            let now = CACurrentMediaTime()
-            let elapsed = now - self.lastSetRootTime
-            if elapsed < self.minSetRootInterval && transition == "none" {
-                // For non-navigation updates, throttle aggressively
-                return
-            }
-            self.lastSetRootTime = now
-
-            // Skip if root node is equal (same content, different object)
-            // This prevents unnecessary SwiftUI re-renders when BEAM sends
-            // the same tree again (e.g., during hot code reload with no changes)
-            if let newRoot = node, let currentRoot = self.root, newRoot == currentRoot {
-                // Still increment rootVersion so any pending BEAM expectations
-                // (like Dala.Test.screen/1) can complete, but don't trigger
-                // SwiftUI update
-                if transition != "none" {
-                    self.transition = transition
-                    self.navVersion += 1
-                }
-                self.rootVersion += 1
-                return
-            }
-
-            self.transition = transition
-            self.root = node
-            self.rootVersion += 1
-            if transition != "none" {
-                self.navVersion += 1
-            }
+            self.applyRoot(node, transition: transition)
         }
     }
 
-    /// Parse JSON string and update root. Called from Rust NIF via ObjC bridge.
+    private func applyRoot(_ node: DalaNode?, transition: String) {
+        if let newRoot = node, let currentRoot = self.root, newRoot == currentRoot {
+            if transition != "none" {
+                self.transition = transition
+                self.navVersion += 1
+            }
+            self.rootVersion += 1
+            return
+        }
+
+        self.transition = transition
+        self.root = node
+        self.rootVersion += 1
+        if transition != "none" {
+            self.navVersion += 1
+        }
+    }
+
     @objc public func setRootFromJSON(_ json: String, transition: String) {
         guard let data = json.data(using: .utf8) else {
             NSLog("[Dala] Failed to convert JSON string to data")
@@ -85,39 +67,103 @@ import SwiftUI
         }
     }
 
-    /// Parse binary data and update root. Called from Rust NIF via ObjC bridge.
-    /// Returns false if the payload is malformed or an unsupported version.
+    /// Decode/validate a v5 full-tree frame off-main and enqueue its application.
+    /// Returns false synchronously if decoding fails or the generation is stale,
+    /// allowing the renderer to fall back to a full-tree render.
     @objc public func setRootFromBinary(_ data: Data, transition: String) -> Bool {
-        guard let node = DalaNode.decodeBinaryData(data) else {
+        let decoded: [AnyHashable: Any]?
+        do {
+            decoded = try DalaBinaryProtocol.decodeFullTree(data)
+        } catch {
+            NSLog("[Dala] Failed to decode binary tree: %@", error.localizedDescription)
+            return false
+        }
+        guard let tree = decoded else {
             NSLog("[Dala] Failed to decode binary tree")
             return false
         }
-        setRoot(node, transition: transition)
+        let generation = (tree["generation"] as? NSNumber)?.uint64Value ?? 0
+
+        stateLock.lock()
+        if generation <= appliedGeneration && appliedGeneration != 0 {
+            stateLock.unlock()
+            NSLog("[Dala] Rejecting stale full tree generation %llu (current %llu)", generation, appliedGeneration)
+            return false
+        }
+        retainedProtocolTree = tree
+        appliedGeneration = generation
+        pendingTree = tree
+        pendingTransition = transition
+        let schedule = !drainScheduled
+        drainScheduled = true
+        stateLock.unlock()
+
+        if schedule {
+            DispatchQueue.main.async { [weak self] in self?.drainPending() }
+        }
         return true
     }
 
-    /// Apply a v4 patch frame to the retained tree. Called from Rust NIF.
-    /// Returns false if patching failed so the renderer can fall back to a full tree.
+    /// Validate/apply a v5 patch frame against the retained protocol tree under
+    /// the lock, then enqueue the latest snapshot for coalesced main-thread apply.
     @objc public func applyPatches(_ data: Data) -> Bool {
-        var success = false
-        let work = {
-            guard let current = self.root,
-                  let updated = DalaNode.applyPatchesData(data, toRoot: current) else {
-                return
-            }
-            self.root = updated
-            self.rootVersion += 1
-            if self.transition != "none" {
-                self.navVersion += 1
-            }
-            success = true
+        stateLock.lock()
+        guard let retained = retainedProtocolTree else {
+            stateLock.unlock()
+            NSLog("[Dala] Cannot apply patches: no retained protocol tree")
+            return false
         }
-        if Thread.isMainThread {
-            work()
-        } else {
-            DispatchQueue.main.sync(execute: work)
+        let tree: [AnyHashable: Any]
+        do {
+            tree = try DalaBinaryProtocol.applyPatches(data, toTree: retained)
+        } catch {
+            stateLock.unlock()
+            NSLog("[Dala] Failed to apply binary patches: %@", error.localizedDescription)
+            return false
         }
-        return success
+        let generation = (tree["generation"] as? NSNumber)?.uint64Value ?? 0
+        if generation <= appliedGeneration {
+            stateLock.unlock()
+            NSLog("[Dala] Rejecting stale patch generation %llu (current %llu)", generation, appliedGeneration)
+            return false
+        }
+        retainedProtocolTree = tree
+        appliedGeneration = generation
+        pendingTree = tree
+        let schedule = !drainScheduled
+        drainScheduled = true
+        stateLock.unlock()
+
+        if schedule {
+            DispatchQueue.main.async { [weak self] in self?.drainPending() }
+        }
+        return true
+    }
+
+    private func drainPending() {
+        stateLock.lock()
+        guard let tree = pendingTree else {
+            drainScheduled = false
+            stateLock.unlock()
+            return
+        }
+        pendingTree = nil
+        let transition = pendingTransition
+        pendingTransition = "none"
+        drainScheduled = false
+        stateLock.unlock()
+
+        let node = DalaNode.decodeProtocolTreeDictionary(tree)
+        applyRoot(node, transition: transition)
+
+        stateLock.lock()
+        let hasMore = pendingTree != nil
+        if hasMore { drainScheduled = true }
+        stateLock.unlock()
+
+        if hasMore {
+            DispatchQueue.main.async { [weak self] in self?.drainPending() }
+        }
     }
 
     @objc public func setStartupPhase(_ phase: String) {

@@ -86,11 +86,22 @@ defmodule Dala.NifBridgeContractTest do
     assert {:error, reason2} = Dala.Platform.Native.apply_patches(<<1, 2, 3>>)
     assert byte_size(reason2) > 0
 
-    # Valid empty full tree and empty patch frame keep :ok success contracts.
-    empty_tree = <<0xDA, 0xA1, 4::little-16, 0::little-16, 1::8, 0::8, 0::little-32>>
-    empty_frame = <<0xDA, 0xA1, 4::little-16, 0::little-16, 2::8, 0::8, 0::little-32>>
+    # Valid empty v5 full tree and empty patch frame keep :ok success contracts.
+    empty_tree =
+      <<0xDA, 0xA1, 5::little-16, 0::little-16, 1::8, 0::8, 1::little-64, 0::little-32>>
+
+    empty_frame =
+      <<0xDA, 0xA1, 5::little-16, 0::little-16, 2::8, 0::8, 2::little-64, 0::little-32>>
+
     assert Dala.Platform.Native.set_root_binary(empty_tree) == :ok
     assert Dala.Platform.Native.apply_patches(empty_frame) == :ok
+
+    # Stale frame is rejected with a structured error.
+    stale_frame =
+      <<0xDA, 0xA1, 5::little-16, 0::little-16, 2::8, 0::8, 2::little-64, 0::little-32>>
+
+    assert {:error, stale_reason} = Dala.Platform.Native.apply_patches(stale_frame)
+    assert stale_reason =~ "stale render generation"
   end
 
   test "repository contains no NIF patch or backup artifacts" do
@@ -116,6 +127,73 @@ defmodule Dala.NifBridgeContractTest do
              File.exists?("native/dala_nif/src/protocol.rs")
 
     assert offenders == [], "unsafe cached env/term state in: #{inspect(offenders)}"
+  end
+
+  test "native-to-BEAM UI callback symbols have a single authoritative implementation" do
+    rust_files =
+      (Path.wildcard("native/**/*.rs") ++
+         Path.wildcard("android/jni/rust/src/**/*.rs") ++
+         Path.wildcard("ios/rust/src/**/*.rs"))
+      |> Enum.filter(&File.regular?/1)
+
+    symbols =
+      Enum.flat_map(rust_files, fn path ->
+        path
+        |> File.read!()
+        |> extract_no_mangle_symbols()
+        |> Enum.filter(fn symbol ->
+          String.starts_with?(symbol, "dala_ui_") or
+            String.starts_with?(symbol, "dala_send_")
+        end)
+        |> Enum.map(fn symbol -> {symbol, path} end)
+      end)
+
+    duplicates =
+      symbols
+      |> Enum.group_by(fn {symbol, _path} -> symbol end)
+      |> Enum.filter(fn {_symbol, defs} -> length(defs) > 1 end)
+      |> Map.new(fn {symbol, defs} -> {symbol, Enum.map(defs, &elem(&1, 1))} end)
+
+    assert duplicates == %{}, "duplicate native callback symbols: #{inspect(duplicates)}"
+
+    ffi_source = File.read!("native/dala_nif/src/ffi.rs")
+
+    for sender <- [
+          "dala_ui_event_void",
+          "dala_ui_event_string",
+          "dala_ui_event_bool",
+          "dala_ui_event_double",
+          "dala_ui_event_json",
+          "dala_ui_component_event"
+        ] do
+      assert sender in extract_no_mangle_symbols(ffi_source),
+             "missing typed UI event sender #{sender}"
+    end
+
+    beam_header = File.read!("native/dala_beam/src/header.rs")
+    assert extract_no_mangle_symbols(beam_header) == []
+
+    # Detection logic catches a duplicate/stub as intended.
+    duplicate_source = """
+    #[no_mangle]
+    pub extern "C" fn dala_ui_event_void(reg_id: u64, kind: u8) {}
+    """
+
+    dup =
+      [ffi_source, duplicate_source]
+      |> Enum.flat_map(&extract_no_mangle_symbols/1)
+      |> Enum.frequencies()
+      |> Enum.filter(fn {_sym, count} -> count > 1 end)
+
+    assert Enum.any?(dup, fn {sym, _} -> sym == "dala_ui_event_void" end)
+  end
+
+  def extract_no_mangle_symbols(source) do
+    regex =
+      ~r/#\[no_mangle\]\s*(?:#\[[^\]]*\]\s*)*pub\s+extern\s+"C"\s+fn\s+([a-zA-Z0-9_]+)/s
+
+    Regex.scan(regex, source)
+    |> Enum.map(fn [_, name] -> name end)
   end
 
   def parse_elixir(source) do

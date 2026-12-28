@@ -43,7 +43,14 @@ public final class DalaBinaryProtocolHarness {
                 } else if ("patch_frame".equals(message)) {
                     String baseName = (String) expected.get("base");
                     byte[] baseData = Files.readAllBytes(new File(dir, baseName).toPath());
-                    DalaBinaryProtocol.decodeFullTree(baseData);
+                    DalaBinaryProtocol.Node baseTree = DalaBinaryProtocol.decodeFullTree(baseData);
+                    DalaBinaryProtocol.Node resultTree = DalaBinaryProtocol.applyPatches(baseTree, data);
+                    Map<String, Object> resultExpected = new HashMap<>();
+                    resultExpected.put("root_id", expected.get("result_root_id"));
+                    resultExpected.put("nodes", expected.get("result_nodes"));
+                    resultExpected.put("generation", expected.get("generation"));
+                    compareTree(resultTree, resultExpected, filename + " (result)");
+
                     List<Map<String, Object>> ops = DalaBinaryProtocol.decodePatchFrame(data);
                     List<?> expectedOps = (List<?>) expected.get("ops");
                     if (ops.size() != expectedOps.size()) {
@@ -58,7 +65,12 @@ public final class DalaBinaryProtocolHarness {
                 } else if ("malformed".equals(message)) {
                     boolean rejected = false;
                     try {
-                        if (filename.contains("unknown_opcode") || filename.contains("field_mask")) {
+                        if (filename.contains("stale_generation")) {
+                            String baseName = (String) expected.get("base");
+                            byte[] baseData = Files.readAllBytes(new File(dir, baseName).toPath());
+                            DalaBinaryProtocol.Node baseTree = DalaBinaryProtocol.decodeFullTree(baseData);
+                            DalaBinaryProtocol.applyPatches(baseTree, data);
+                        } else if (filename.contains("unknown_opcode") || filename.contains("field_mask")) {
                             DalaBinaryProtocol.decodePatchFrame(data);
                         } else {
                             DalaBinaryProtocol.decodeFullTree(data);
@@ -88,6 +100,13 @@ public final class DalaBinaryProtocolHarness {
         BigInteger expectedRoot = (BigInteger) expected.get("root_id");
         if (!unsignedBig(root.id).equals(expectedRoot)) {
             throw new AssertionError(filename + ": root id mismatch");
+        }
+        if (expected.get("generation") != null) {
+            BigInteger expectedGen = (BigInteger) expected.get("generation");
+            if (!unsignedBig(root.generation).equals(expectedGen)) {
+                throw new AssertionError(filename + ": generation mismatch: "
+                        + Long.toUnsignedString(root.generation) + " vs " + expectedGen);
+            }
         }
 
         Map<String, DalaBinaryProtocol.Node> byId = new HashMap<>();
@@ -131,6 +150,23 @@ public final class DalaBinaryProtocolHarness {
                 if (!((BigInteger) expChildren.get(i)).toString()
                         .equals(Long.toUnsignedString(actual.children.get(i).id))) {
                     throw new AssertionError(filename + ": node " + id + " child mismatch");
+                }
+            }
+
+            List<?> expEvents = (List<?>) exp.get("events");
+            if (expEvents == null) expEvents = new ArrayList<>();
+            if (expEvents.size() != actual.events.size()) {
+                throw new AssertionError(filename + ": node " + id + " events count mismatch");
+            }
+            for (int i = 0; i < expEvents.size(); i++) {
+                Map<?, ?> expEvent = (Map<?, ?>) expEvents.get(i);
+                DalaBinaryProtocol.EventBinding actualEvent = actual.events.get(i);
+                if (!DalaProtocol.eventKindName(actualEvent.kind).equals(expEvent.get("kind"))) {
+                    throw new AssertionError(filename + ": node " + id + " event kind mismatch");
+                }
+                BigInteger expReg = (BigInteger) expEvent.get("reg_id");
+                if (!unsignedBig(actualEvent.regId).equals(expReg)) {
+                    throw new AssertionError(filename + ": node " + id + " event reg_id mismatch");
                 }
             }
 

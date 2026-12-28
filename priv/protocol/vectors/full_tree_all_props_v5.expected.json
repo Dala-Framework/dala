@@ -1,0 +1,175 @@
+{
+  "generation": 7,
+  "message": "full_tree",
+  "nodes": [
+    {
+      "children": [],
+      "events": [
+        {
+          "kind": "tap",
+          "reg_id": 100
+        },
+        {
+          "kind": "change",
+          "reg_id": 101
+        },
+        {
+          "kind": "focus",
+          "reg_id": 102
+        },
+        {
+          "kind": "blur",
+          "reg_id": 103
+        },
+        {
+          "kind": "submit",
+          "reg_id": 104
+        },
+        {
+          "kind": "select",
+          "reg_id": 105
+        },
+        {
+          "kind": "compose",
+          "reg_id": 106
+        },
+        {
+          "kind": "long_press",
+          "reg_id": 107
+        },
+        {
+          "kind": "double_tap",
+          "reg_id": 108
+        },
+        {
+          "kind": "swipe",
+          "reg_id": 109
+        },
+        {
+          "kind": "swipe_left",
+          "reg_id": 110
+        },
+        {
+          "kind": "swipe_right",
+          "reg_id": 111
+        },
+        {
+          "kind": "swipe_up",
+          "reg_id": 112
+        },
+        {
+          "kind": "swipe_down",
+          "reg_id": 113
+        },
+        {
+          "kind": "scroll",
+          "reg_id": 114
+        },
+        {
+          "kind": "drag",
+          "reg_id": 115
+        },
+        {
+          "kind": "pinch",
+          "reg_id": 116
+        },
+        {
+          "kind": "rotate",
+          "reg_id": 117
+        },
+        {
+          "kind": "pointer_move",
+          "reg_id": 118
+        },
+        {
+          "kind": "scroll_began",
+          "reg_id": 119
+        },
+        {
+          "kind": "scroll_ended",
+          "reg_id": 120
+        },
+        {
+          "kind": "scroll_settled",
+          "reg_id": 121
+        },
+        {
+          "kind": "top_reached",
+          "reg_id": 122
+        },
+        {
+          "kind": "scrolled_past",
+          "reg_id": 123
+        },
+        {
+          "kind": "end_reached",
+          "reg_id": 124
+        },
+        {
+          "kind": "action",
+          "reg_id": 125
+        },
+        {
+          "kind": "dismiss",
+          "reg_id": 126
+        }
+      ],
+      "id": 15930520656541237561,
+      "kind": "dropdown_select",
+      "layout_hash": 22692665438985004,
+      "parent": 18427641257215537521,
+      "props": {
+        "align_items": "stretch",
+        "background": "blue",
+        "color": "red",
+        "disabled": true,
+        "fixed_size": 3.0,
+        "flex_direction": "row",
+        "flex_grow": 1.5,
+        "height": 20.5,
+        "index": 3,
+        "justify_content": "space_between",
+        "label": "Label",
+        "leading_actions": [
+          "delete"
+        ],
+        "options": [
+          {
+            "label": "One",
+            "value": "one"
+          }
+        ],
+        "padding": 4.0,
+        "placeholder": "Placeholder",
+        "show_indicator": true,
+        "spans": [
+          {
+            "text": "x"
+          }
+        ],
+        "text": "hello",
+        "thickness": 0.5,
+        "title": "Title",
+        "trailing_actions": [
+          "more"
+        ],
+        "underline": false,
+        "url": "https://example.com",
+        "value": "val",
+        "width": 10.5
+      }
+    },
+    {
+      "children": [
+        15930520656541237561
+      ],
+      "events": [],
+      "id": 18427641257215537521,
+      "kind": "column",
+      "layout_hash": 9906533053374892744,
+      "parent": null,
+      "props": {}
+    }
+  ],
+  "root_id": 18427641257215537521
+}

@@ -1,65 +1,91 @@
 defmodule VerifyApp.DeviceMediaMlScreen do
-  @moduledoc "P3 verification screen: hardware, media, and ML fallbacks."
-  use Dala.Screen
+  @moduledoc "P3 verification screen: device, media, and ML surfaces."
+  use Dala.Screen, event_delivery: :legacy
 
   alias Dala.Ui.Widgets, as: W
+  alias VerifyApp.UI
 
   def mount(_params, _session, socket) do
     {:ok, Dala.Socket.assign(socket, result: "idle", last_check: "none")}
   end
 
   def render(assigns) do
-    W.scroll([background: :background], [
-      W.column([background: :background, padding: :space_lg, gap: :space_sm], [
-        W.text(text: "Device/Media/ML result", text_size: :lg, accessibility_id: "device-title"),
-        W.text(text: "check=#{assigns.last_check}", text_size: :sm, text_color: :primary, accessibility_id: "device-check"),
-        W.text(text: assigns.result, text_size: :xs, text_color: :muted, accessibility_id: "device-result"),
-        W.button(background: :primary, text_color: :on_primary, text: "Check Hardware", on_tap: :check_hardware, accessibility_id: "device-hardware"),
-        W.button(background: :primary, text_color: :on_primary, text: "Check Media", on_tap: :check_media, accessibility_id: "device-media"),
-        W.button(background: :primary, text_color: :on_primary, text: "Check ML/GPU", on_tap: :check_ml, accessibility_id: "device-ml"),
-        W.button(background: :primary, text_color: :on_primary, text: "Back", on_tap: :back, accessibility_id: "device-back")
+    UI.screen("Device, media & ML", "Quick health checks for native capabilities.", [
+      UI.card([
+        W.row([gap: :space_sm], [
+          UI.info("Last check", assigns.last_check, id: "device-check"),
+          UI.info("Status", if(assigns.result == "idle", do: "Idle", else: "Updated"),
+            id: "device-title"
+          )
+        ]),
+        W.box(
+          [
+            background: :background,
+            padding: :space_sm,
+            corner_radius: 12,
+            border_color: :border,
+            border_width: 1
+          ],
+          [
+            W.text(
+              text: assigns.result,
+              text_size: :xs,
+              text_color: :muted,
+              accessibility_id: "device-result"
+            )
+          ]
+        )
+      ]),
+      UI.section("Checks"),
+      UI.card([
+        UI.primary_action("Device features", :check_device, id: "device-device"),
+        UI.action("Media pipeline", :check_media, id: "device-media"),
+        UI.action("ML stack", :check_ml, id: "device-ml")
       ])
     ])
   end
 
-  def handle_event(:check_hardware, _params, socket) do
-    result = safe(fn ->
-      %{
-        bluetooth: Dala.Hardware.Bluetooth.state(),
-        wifi: Dala.Connectivity.Wifi.current_network(),
-        nfc: Dala.Hardware.NFC.available?(),
-        wakelock_before: Dala.Wakelock.enabled?(),
-        wakelock_enable: Dala.Wakelock.enable(),
-        wakelock_after: Dala.Wakelock.enabled?(),
-        wakelock_disable: Dala.Wakelock.disable()
-      }
-    end)
-    assign_result(socket, "hardware", result)
+  def handle_event(:check_device, _params, socket) do
+    result =
+      safe(fn ->
+        %{
+          locale: Dala.Device.get_locale(),
+          language: Dala.Device.get_language(),
+          permissions: Dala.Permissions.all(),
+          wifi: Dala.Connectivity.Wifi.current_network(),
+          bluetooth: Dala.Hardware.Bluetooth.state()
+        }
+      end)
+
+    assign_result(socket, "device", result)
   end
 
   def handle_event(:check_media, _params, socket) do
-    result = safe(fn ->
-      pipeline = Dala.Media.Gpu.Processor.start_pipeline(16, 16)
-      stop =
-        case pipeline do
-          %{} = ctx -> Dala.Media.Gpu.Processor.stop_pipeline(ctx)
-          other -> {:skipped, other}
-        end
-      %{gpu_pipeline: if(match?(%{}, pipeline), do: :started, else: pipeline), stop_pipeline: stop}
-    end)
+    result =
+      safe(fn ->
+        %{
+          clock: Dala.Media.Clock.started?(),
+          processor_running: Dala.Media.Processor.running?(),
+          player_status: Dala.Media.Player.status(),
+          subtitle_visible: Dala.Media.Subtitle.visible?()
+        }
+      end)
+
     assign_result(socket, "media", result)
   end
 
   def handle_event(:check_ml, _params, socket) do
-    result = safe(fn ->
-      %{
-        status: Dala.ML.status(),
-        setup: Dala.ML.setup(),
-        backends: Dala.ML.available_backends(),
-        gpu_available: Dala.Gpu.Compute.available?(),
-        gpu_info: Dala.Gpu.Compute.device_info()
-      }
-    end)
+    result =
+      safe(fn ->
+        %{
+          backends: Dala.ML.available_backends(),
+          vocab_size: Dala.ML.Training.Vocab.size(Dala.ML.Training.Vocab.new()),
+          tensor: Dala.ML.predict(:none, Nx.tensor([1.0, 2.0, 3.0])),
+          coreml_available: Dala.ML.CoreML.available?(),
+          onnx_available: Dala.ML.ONNX.available?()
+        }
+      end)
+
     assign_result(socket, "ml", result)
   end
 
@@ -67,7 +93,11 @@ defmodule VerifyApp.DeviceMediaMlScreen do
   def handle_info(_msg, socket), do: {:noreply, socket}
 
   defp assign_result(socket, label, result) do
-    {:noreply, Dala.Socket.assign(socket, last_check: label, result: inspect(result, limit: 30, printable_limit: 2000))}
+    {:noreply,
+     Dala.Socket.assign(socket,
+       last_check: label,
+       result: inspect(result, limit: 20, printable_limit: 2000)
+     )}
   end
 
   defp safe(fun) do

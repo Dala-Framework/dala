@@ -6,7 +6,7 @@ defmodule Dala.Spark.PubSubWiringTest do
   @bus Dala.Spark.PubSubWiringTest.Bus
 
   defmodule RawScreen do
-    use Dala.Screen
+    use Dala.Screen, event_delivery: :legacy
 
     dala do
       pubsub do
@@ -31,7 +31,7 @@ defmodule Dala.Spark.PubSubWiringTest do
   end
 
   defmodule EnvelopeScreen do
-    use Dala.Screen
+    use Dala.Screen, event_delivery: :legacy
 
     dala do
       pubsub do

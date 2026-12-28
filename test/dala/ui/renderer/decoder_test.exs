@@ -3,6 +3,11 @@ defmodule Dala.Ui.Renderer.DecoderTest do
 
   alias Dala.Ui.Renderer.{Decoder, Encoder, Protocol}
 
+  defp header(msg_type, count, generation \\ 1) do
+    <<0xDA, 0xA1, 5::little-16, 0::little-16, Protocol.msg_type(msg_type)::8, 0::8,
+      generation::little-64, count::little-32>>
+  end
+
   test "round-trips a deep tree with props and parent links" do
     tree = %Dala.Node{
       id: "root",
@@ -66,8 +71,7 @@ defmodule Dala.Ui.Renderer.DecoderTest do
 
     frame =
       IO.iodata_to_binary([
-        <<Protocol.magic_byte_0(), Protocol.magic_byte_1(), Protocol.version()::little-16,
-          0::little-16, Protocol.msg_type(:patch_frame), 0, 2::little-32>>,
+        header(:patch_frame, 2, 2),
         # REGISTER_STRING id=7 "Hello"
         <<Protocol.opcode(:register_string), 7::little-16, 5::little-16, "Hello">>,
         # UPDATE id with one interned text prop tag 128
@@ -85,15 +89,14 @@ defmodule Dala.Ui.Renderer.DecoderTest do
 
     tree =
       IO.iodata_to_binary([
-        <<Protocol.magic_byte_0(), Protocol.magic_byte_1(), Protocol.version()::little-16,
-          0::little-16, Protocol.msg_type(:full_tree), 0, 1::little-32>>,
+        header(:full_tree, 1, 2),
         # node: id, kind text, layout_hash, prop_count 2
         <<id::little-64, Protocol.kind_to_byte(:text), 0::little-64, 2::little-16>>,
         # unknown tag 99 with 3 bytes payload
         <<99, 3::little-16, "abc">>,
         # known text tag 1 with "Hi"
         <<Protocol.property_to_tag(:text), 2::little-16, "Hi">>,
-        <<0::little-32>>
+        <<0::little-16, 0::little-32>>
       ])
 
     assert {:ok, state} = Decoder.decode_tree(tree)
@@ -104,9 +107,9 @@ defmodule Dala.Ui.Renderer.DecoderTest do
   test "rejects wrong protocol version with an explicit version error" do
     valid = Encoder.encode_tree(%Dala.Node{id: "root", type: :column, props: %{}, children: []})
     <<0xDA, 0xA1, _version::little-16, rest::binary>> = valid
-    wrong_version = <<0xDA, 0xA1, 3::little-16, rest::binary>>
+    wrong_version = <<0xDA, 0xA1, 4::little-16, rest::binary>>
 
-    assert {:error, {:protocol_error, {:unsupported_version, 3}}} =
+    assert {:error, {:protocol_error, {:unsupported_version, 4}}} =
              Decoder.decode_tree(wrong_version)
   end
 
@@ -141,8 +144,7 @@ defmodule Dala.Ui.Renderer.DecoderTest do
 
   test "rejects unknown and reserved opcodes" do
     for opcode <- [0x00, 0x7F, 0xFF] do
-      frame =
-        <<0xDA, 0xA1, 4::little-16, 0::little-16, 2::8, 0::8, 1::little-32, opcode::8>>
+      frame = header(:patch_frame, 1, 2) <> <<opcode::8>>
 
       assert {:error, {:protocol_error, {:unknown_opcode, ^opcode}}} =
                Decoder.decode_frame(frame)
@@ -161,18 +163,18 @@ defmodule Dala.Ui.Renderer.DecoderTest do
 
   test "validates header limits and message types" do
     bad_magic =
-      <<0x00, 0x00, 4::little-16, 0::little-16, 1::8, 0::8, 0::little-32>>
+      <<0x00, 0x00, 5::little-16, 0::little-16, 1::8, 0::8, 1::little-64, 0::little-32>>
 
     assert {:error, {:protocol_error, :invalid_magic}} = Decoder.decode_tree(bad_magic)
 
     wrong_type =
-      <<0xDA, 0xA1, 4::little-16, 0::little-16, 2::8, 0::8, 0::little-32>>
+      <<0xDA, 0xA1, 5::little-16, 0::little-16, 2::8, 0::8, 1::little-64, 0::little-32>>
 
     assert {:error, {:protocol_error, {:unexpected_msg_type, 2}}} =
              Decoder.decode_tree(wrong_type)
 
     huge_count =
-      <<0xDA, 0xA1, 4::little-16, 0::little-16, 1::8, 0::8, 2_000_000::little-32>>
+      <<0xDA, 0xA1, 5::little-16, 0::little-16, 1::8, 0::8, 1::little-64, 2_000_000::little-32>>
 
     assert {:error, {:protocol_error, {:limit_exceeded, :node_count}}} =
              Decoder.decode_tree(huge_count)
@@ -185,10 +187,12 @@ defmodule Dala.Ui.Renderer.DecoderTest do
     # Root declares child id=other_id but child record id=node_id mismatch
     mismatched =
       IO.iodata_to_binary([
-        <<0xDA, 0xA1, 4::little-16, 0::little-16, 1::8, 0::8, 2::little-32>>,
-        <<node_id::little-64, Protocol.kind_to_byte(:column), 0::little-64, 0::little-16>>,
+        header(:full_tree, 2, 2),
+        <<node_id::little-64, Protocol.kind_to_byte(:column), 0::little-64, 0::little-16,
+          0::little-16>>,
         <<1::little-32, other_id::little-64>>,
-        <<node_id::little-64, Protocol.kind_to_byte(:text), 0::little-64, 0::little-16>>,
+        <<node_id::little-64, Protocol.kind_to_byte(:text), 0::little-64, 0::little-16,
+          0::little-16>>,
         <<0::little-32>>
       ])
 
@@ -199,5 +203,25 @@ defmodule Dala.Ui.Renderer.DecoderTest do
 
     assert {:error, {:protocol_error, {:trailing_bytes, 1}}} =
              Decoder.decode_tree(valid <> <<0>>)
+  end
+
+  test "round-trips event bindings and update_events op" do
+    node = %Dala.Node{
+      id: "root",
+      type: :button,
+      props: %{text: "Tap"},
+      children: [],
+      events: [{:tap, 11}, {:long_press, 12}]
+    }
+
+    binary = Encoder.encode_tree(node, 7)
+    assert {:ok, state} = Decoder.decode_tree(binary)
+    assert state.generation == 7
+    decoded = Map.fetch!(state.nodes, state.root_id)
+    assert decoded.events == [{:tap, 11}, {:long_press, 12}]
+
+    frame = Encoder.encode_frame([{:update_events, "root", [{:change, 21}]}], 8)
+    assert {:ok, [op]} = Decoder.decode_frame(frame)
+    assert op == %{op: :update_events, id: Encoder.hash_id("root"), events: [{:change, 21}]}
   end
 end

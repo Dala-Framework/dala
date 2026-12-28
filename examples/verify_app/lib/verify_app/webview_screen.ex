@@ -1,25 +1,26 @@
 defmodule VerifyApp.WebViewScreen do
-  @moduledoc "WebView demo screen."
-  use Dala.Spark.Dsl
+  @moduledoc "Simple WebView verification screen."
+  use Dala.Screen, event_delivery: :legacy
 
-  dala do
-    attributes do
-      attribute :last_msg, :string, default: ""
-    end
+  alias Dala.Ui.Widgets, as: W
+  alias VerifyApp.UI
 
-    screen name: :webview do
-      column background: :background, fill_width: true, fill_height: true do
-        text "WebView", text_size: :lg, text_color: :on_surface, padding: :space_md
-        text "Waiting for JS bridge event…", text_size: :sm, text_color: :muted, padding: :space_sm
-        webview "https://www.google.com", show_url: true
-      end
-    end
+  def mount(_params, _session, socket), do: {:ok, socket}
+
+  def render(_assigns) do
+    UI.screen("WebView", "Embedded web content surface.", [
+      UI.card(
+        [
+          W.webview(
+            url: "https://example.com",
+            height: 420,
+            corner_radius: 12
+          )
+        ],
+        padding: :space_sm
+      )
+    ])
   end
 
-  def handle_info({:webview, :message, data}, socket) do
-    Dala.Ui.Embedded.Webview.post_message(socket, %{"echo" => data})
-    {:noreply, Dala.Socket.assign(socket, last_msg: data)}
-  end
-
-  def handle_info(_msg, socket), do: {:noreply, socket}
+  def handle_event(:back, _params, socket), do: {:noreply, Dala.Socket.pop_screen(socket)}
 end

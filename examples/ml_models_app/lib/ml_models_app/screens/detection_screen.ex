@@ -14,23 +14,24 @@ defmodule MlModelsApp.DetectionScreen do
   end
 
   screen name: :detection do
-    column padding: 16, gap: 12 do
+    scroll background: :background do
+      column padding: 20, gap: 16 do
       row gap: :space_sm, alignment: :center do
-        button("← Back", on_tap: :go_back)
-        text("Object Detection", text_size: :xl, font_weight: "bold", fill_width: true)
+        column gap: 4, fill_width: true do
+          text("Object Detection", text_size: :xl, font_weight: "bold", text_color: :on_surface)
+          text("YOLOS-tiny object recognition", text_size: :sm, text_color: :muted)
+        end
+        button("Back", on_tap: :go_back, background: :surface, text_color: :on_surface, padding: 10, corner_radius: 10)
       end
 
-      text("YOLOS-tiny model", text_size: :sm)
-
+      box padding: 16, background: :surface, corner_radius: 18, border_color: :border, border_width: 1 do
+      column gap: 10 do
       if @model_loaded do
-        text("Model loaded ✓", text_size: :sm)
+        text("Model loaded ✓", text_size: :sm, text_color: :on_surface)
       end
-
       unless @model_loaded do
-        text("Model not loaded", text_size: :sm)
+        text("Model not loaded", text_size: :sm, text_color: :muted)
       end
-
-      divider()
 
       if @loading do
         row gap: :space_sm do
@@ -40,37 +41,39 @@ defmodule MlModelsApp.DetectionScreen do
       end
 
       if compute(fn assigns -> not assigns[:loading] and assigns[:model_loaded] end) do
-        button("Detect Objects (Demo)", on_tap: :detect, fill_width: true)
+        button("Detect objects (demo)", on_tap: :detect, fill_width: true, background: :primary, text_color: :on_primary, padding: 14, corner_radius: 12)
       end
 
       if compute(fn assigns -> not assigns[:loading] and not assigns[:model_loaded] end) do
-        text("Download the detection model from the home screen first.")
+        text("Download the detection model from the home screen first.", text_size: :sm, text_color: :muted)
+      end
+      end
       end
 
       if @has_result do
-        divider()
-        text("Detections", text_size: :lg, font_weight: "bold")
-
+        box padding: 16, background: :surface, corner_radius: 18, border_color: :border, border_width: 1 do
+        column gap: 10 do
+        text("Detections", text_size: :sm, font_weight: "semibold", text_color: :on_surface)
         if compute(fn assigns -> assigns[:detections] == [] end) do
-          text("No objects detected.")
+          text("No objects detected.", text_size: :sm, text_color: :muted)
         end
-
         list(:detection_list, data: @detections)
+        end
+        end
       end
 
       if compute(fn assigns -> assigns[:error] != nil end) do
-        text(text: compute(fn assigns -> "Error: #{assigns[:error]}" end), text_color: "#ff0000")
+        text(text: compute(fn assigns -> "Error: #{assigns[:error]}" end), text_color: "#ef4444")
       end
 
-      divider()
-      text("About", text_size: :lg, font_weight: "bold")
-
-      text(
-        "YOLOS-tiny is a lightweight object detection model that can identify 80+ COCO object classes.",
-        text_size: :sm
-      )
-
-      text("Model: Xenova/yolos-tiny (~81MB)", text_size: :sm)
+      box padding: 16, background: :surface, corner_radius: 18, border_color: :border, border_width: 1 do
+      column gap: 8 do
+      text("About", text_size: :sm, font_weight: "semibold", text_color: :on_surface)
+      text("YOLOS-tiny is a lightweight object detection model that can identify 80+ COCO object classes.", text_size: :sm, text_color: :muted)
+      text("Model: Xenova/yolos-tiny (~81MB)", text_size: :sm, text_color: :muted)
+      end
+      end
+      end
     end
   end
 

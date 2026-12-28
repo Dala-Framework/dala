@@ -144,7 +144,15 @@ External targets (registered atom, pid, `:via` tuple) are best-effort:
 
 ## Event delivery
 
-Every recipient gets:
+Native UI events enter Elixir as `{:dala_native_event, reg_id, event_kind, payload}` and are resolved through the screen's current `Dala.Ui.EventRegistry`. The default screen contract delivers the canonical envelope to `handle_event/4`:
+
+```elixir
+def handle_event(%Dala.Event.Address{} = address, event, payload, socket) do
+  # ...
+end
+```
+
+`Dala.Event.dispatch/4` (also used for external targets) delivers:
 
 ```elixir
 {:dala_event, %Dala.Event.Address{...}, event :: atom(), payload :: term()}
@@ -244,14 +252,15 @@ or honor it.
 
 ## Migration plan
 
-The current emitters and the migration:
+Native delivery migrated in protocol v5:
 
-| Current shape | New shape | Status |
+| Shape | New shape | Status |
 |---|---|---|
-| `register_tap({pid, tag})` → `{:tap, tag}` | `{:dala_event, addr, :tap, _}` | Bridged: existing `{:tap, tag}` still arrives at screen for backward compat; new addr-based delivery added alongside |
-| `register_change` → `{:change, tag, value}` | `{:dala_event, addr, :change, value}` | Bridged identically |
-| `Dala.List` → `{:tap, {:list, id, :select, index}}` re-emitted as `{:select, id, index}` | `Dala.List` becomes a stateful `Dala.Event.Component`; emits `{:dala_event, addr, :row_selected, _}` to its parent | Breaking — but mechanical. Migrate one screen at a time. |
-| Future: `on_long_press`, `on_swipe`, `on_double_tap` | Native-side, register through unified emitter | New — born under new scheme |
+| `register_tap({pid, tag})` → `{:tap, tag}` | `{:dala_native_event, reg_id, kind, payload}` → canonical `{:dala_event, addr, :tap, _}` | Default native path; `reg_id` bindings are generation-scoped and diffed via `update_events` |
+| `register_change` → `{:change, tag, value}` | canonical `{:dala_event, addr, :change, value}` | Default native path (string/bool/double typed FFI senders) |
+| `Dala.List` row tap tag `{:list, id, :select, index}` | canonical `{:dala_event, addr(:list, id, instance: index), :select, nil}` | Default; opt-in legacy shim restores `handle_info({:select, id, index})` |
+| Gestures, scroll, IME composition | canonical `{:dala_event, addr, event, payload}` | Encoded as per-node event bindings and wired on iOS/Android |
+| Legacy `handle_event/3` (`:tag`, `{:change, tag, value}`) | opt-in compatibility shim | Enable per screen with `use Dala.Screen, event_delivery: :legacy`; never delivered alongside canonical |
 
 ## Test ergonomics
 
@@ -277,10 +286,10 @@ Dala.Event.trace(fn addr -> addr.widget == :list end)
 
 ## What this document doesn't cover
 
-- High-frequency events (scroll, drag, pinch) — see PLAN.md Batch 5; needs
-  throttling design before specifying envelope changes.
-- Multi-stage events (drag-and-drop sessions, IME composition) — see PLAN.md
-  Batch 6; likely needs its own envelope variant for session tracking.
+- High-frequency event throttling configuration lives with the component props;
+  the wire payload shape is defined in `guides/events.md` and `guides/binary_protocol.md`.
+- Multi-stage session aggregation (drag-and-drop) beyond the documented scroll /
+  drag / composition payloads.
 
 
 ## Related guides

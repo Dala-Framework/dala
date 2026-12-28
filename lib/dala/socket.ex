@@ -34,6 +34,8 @@ defmodule Dala.Socket do
               view_tree: %{},
               nav_stack: [],
               nav_action: nil,
+              event_registry: %{},
+              render_id: 0,
               # Track changed assigns - initialized here so pattern matching always works
               changed: MapSet.new()
             }
@@ -60,6 +62,8 @@ defmodule Dala.Socket do
         view_tree: %{},
         nav_stack: [],
         nav_action: nil,
+        event_registry: %{},
+        render_id: 0,
         changed: MapSet.new()
       }
     }

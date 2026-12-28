@@ -11,7 +11,7 @@ defmodule Dala.PluginManifestCoverageTest do
     import Dala.Plugin
 
     schema_version("1.0.0")
-    protocol_version(4)
+    protocol_version(5)
     native_api_version("1.0.0")
     description("manifest coverage")
     permission(:camera)

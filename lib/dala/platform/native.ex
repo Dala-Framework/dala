@@ -81,14 +81,8 @@ defmodule Dala.Platform.Native do
   @doc "Apply incremental patches (binary frame) to the retained tree"
   def apply_patches(_binary), do: :erlang.nif_error(:nif_not_loaded)
 
-  @doc "Batch register tap handlers (replaces clear_taps + individual register_tap)"
-  def set_taps(_taps), do: :erlang.nif_error(:nif_not_loaded)
-
-  @doc "Register a tap handler, returns handle"
-  def register_tap(_pid), do: :erlang.nif_error(:nif_not_loaded)
-
-  @doc "Clear all tap handlers"
-  def clear_taps, do: :erlang.nif_error(:nif_not_loaded)
+  @doc "Register the active screen process that receives native UI event references"
+  def set_event_dispatcher(_pid), do: :erlang.nif_error(:nif_not_loaded)
 
   @doc "Exit the app"
   def exit_app, do: :erlang.nif_error(:nif_not_loaded)

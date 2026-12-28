@@ -1,6 +1,8 @@
 #ifndef DALA_BEAM_H
 #define DALA_BEAM_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -10,13 +12,11 @@ void dala_ui_cache_class(void *env, const char *bridge_class);
 void dala_init_bridge(void *env, void *activity);
 void dala_start_beam(const char *app_module);
 
-void dala_send_tap(int handle);
-void dala_send_change_str(int handle, const char *value);
-void dala_send_change_bool(int handle, int value);
-void dala_send_change_float(int handle, double value);
-void dala_send_focus(int handle);
-void dala_send_blur(int handle);
-void dala_send_submit(int handle);
+void dala_ui_event_void(uint64_t reg_id, uint8_t kind);
+void dala_ui_event_string(uint64_t reg_id, uint8_t kind, const char *utf8);
+void dala_ui_event_bool(uint64_t reg_id, uint8_t kind, int value);
+void dala_ui_event_double(uint64_t reg_id, uint8_t kind, double value);
+void dala_ui_event_json(uint64_t reg_id, uint8_t kind, const char *json);
 void dala_handle_back(void);
 void dala_send_color_scheme_changed(const char *scheme);
 
@@ -33,7 +33,7 @@ void dala_set_launch_notification(const char *json);
 void dala_deliver_webview_message(long long pid, const char *json);
 void dala_deliver_webview_blocked(long long pid, const char *url);
 void dala_deliver_alert_action(const char *action);
-void dala_send_component_event(int handle, const char *event, const char *payload_json);
+void dala_ui_component_event(uint64_t handle, const char *event, const char *payload_json);
 
 #ifdef __cplusplus
 }

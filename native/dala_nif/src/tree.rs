@@ -8,8 +8,8 @@ use std::hash::{Hash, Hasher};
 pub type NodeId = u64;
 
 // NodeKind - represents the type of UI node.
-// The discriminant values are the canonical v4 protocol node kind IDs
-// generated from priv/protocol/v4.json (append-only, matches the Elixir
+// The discriminant values are the canonical v5 protocol node kind IDs
+// generated from priv/protocol/v5.json (append-only, matches the Elixir
 // Dala.Ui.Component catalog order).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -219,7 +219,6 @@ pub struct Props {
     pub title: Option<String>,
     pub color: Option<String>,
     pub background: Option<String>,
-    pub on_tap: Option<u64>,
     // Layout props (formerly in Style)
     pub width: Option<f32>,
     pub height: Option<f32>,
@@ -228,12 +227,9 @@ pub struct Props {
     pub flex_direction: FlexDirection,
     pub justify_content: JustifyContent,
     pub align_items: AlignItems,
-    // Extended canonical props (v4 tags 13-29)
+    // Extended canonical props (v5 non-event tags)
     pub thickness: Option<f32>,
     pub fixed_size: Option<f32>,
-    pub on_change: Option<u64>,
-    pub on_action: Option<u64>,
-    pub on_dismiss: Option<u64>,
     pub label: Option<String>,
     pub url: Option<String>,
     pub placeholder: Option<String>,
@@ -286,6 +282,14 @@ pub struct Layout {
     pub height: f32,
 }
 
+/// One event handler binding on a node: canonical event kind + registration id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)]
+pub struct EventBinding {
+    pub kind: u8,
+    pub reg_id: u64,
+}
+
 // Node - the main UI tree node
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
@@ -293,6 +297,7 @@ pub struct Node {
     pub id: NodeId,
     pub kind: NodeKind,
     pub props: Props,
+    pub event_bindings: Vec<EventBinding>,
     pub parent: Option<NodeId>,
     pub children: Vec<NodeId>,
     pub layout: Layout,
@@ -303,7 +308,7 @@ pub struct Node {
 
 #[allow(dead_code)]
 impl Node {
-    /// Compute the canonical v4 FNV-1a 64-bit layout hash.
+    /// Compute the canonical v5 FNV-1a 64-bit layout hash.
     /// Must match Dala.Protocol.Hash.layout_hash/3 in Elixir.
     pub fn compute_layout_hash(&self) -> u64 {
         const FNV_OFFSET_BASIS: u64 = 14_695_981_039_346_656_037;
@@ -356,6 +361,10 @@ pub enum Patch {
         id: NodeId,
         props: Props,
     },
+    UpdateEvents {
+        id: NodeId,
+        bindings: Vec<EventBinding>,
+    },
 }
 
 // Tree - the retained UI tree
@@ -363,6 +372,7 @@ pub enum Patch {
 pub struct Tree {
     pub nodes: HashMap<NodeId, Node>,
     pub root: Option<NodeId>,
+    pub generation: u64,
     pub dirty_layout: Vec<NodeId>,
     pub dirty_paint: Vec<NodeId>,
 }
@@ -373,6 +383,7 @@ impl Tree {
         Tree {
             nodes: HashMap::new(),
             root: None,
+            generation: 0,
             dirty_layout: Vec::new(),
             dirty_paint: Vec::new(),
         }
@@ -382,6 +393,7 @@ impl Tree {
     pub fn clear(&mut self) {
         self.nodes.clear();
         self.root = None;
+        self.generation = 0;
         self.dirty_layout.clear();
         self.dirty_paint.clear();
     }
@@ -395,10 +407,11 @@ impl Tree {
     }
 
     /// Build a tree from a fully decoded node map.
-    pub fn from_nodes(root: Option<NodeId>, nodes: HashMap<NodeId, Node>) -> Self {
+    pub fn from_nodes(root: Option<NodeId>, nodes: HashMap<NodeId, Node>, generation: u64) -> Self {
         let mut tree = Tree {
             nodes,
             root,
+            generation,
             dirty_layout: Vec::new(),
             dirty_paint: Vec::new(),
         };
@@ -567,6 +580,11 @@ impl Tree {
             }
             Patch::UpdateProps { id, props } => {
                 self.update_props(id, props);
+            }
+            Patch::UpdateEvents { id, bindings } => {
+                if let Some(node) = self.nodes.get_mut(&id) {
+                    node.event_bindings = bindings;
+                }
             }
         }
     }

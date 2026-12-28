@@ -1,14 +1,14 @@
-// Generated from priv/protocol/v4.json by mix dala.protocol.gen.
+// Generated from priv/protocol/v5.json by mix dala.protocol.gen.
 // Do not edit by hand.
 package com.example.dala;
 
 public final class DalaProtocol {
     private DalaProtocol() {}
 
-    public static final int VERSION = 4;
+    public static final int VERSION = 5;
     public static final int MAGIC_0 = 0xDA;
     public static final int MAGIC_1 = 0xA1;
-    public static final int HEADER_SIZE = 12;
+    public static final int HEADER_SIZE = 20;
 
     public static final int MSG_TYPE_FULL_TREE = 1;
     public static final int MSG_TYPE_PATCH_FRAME = 2;
@@ -22,6 +22,7 @@ public final class DalaProtocol {
     public static final int OP_SET_STYLE = 0x07;
     public static final int OP_SET_TEXT = 0x06;
     public static final int OP_UPDATE = 0x03;
+    public static final int OP_UPDATE_EVENTS = 0x0A;
 
     public static final int KIND_ACTIVITY_INDICATOR = 0;
     public static final int KIND_APP_BAR = 1;
@@ -86,7 +87,6 @@ public final class DalaProtocol {
     public static final int FIELD_TITLE = 2;
     public static final int FIELD_COLOR = 3;
     public static final int FIELD_BACKGROUND = 4;
-    public static final int FIELD_ON_TAP = 5;
     public static final int FIELD_WIDTH = 6;
     public static final int FIELD_HEIGHT = 7;
     public static final int FIELD_PADDING = 8;
@@ -96,9 +96,6 @@ public final class DalaProtocol {
     public static final int FIELD_ALIGN_ITEMS = 12;
     public static final int FIELD_THICKNESS = 13;
     public static final int FIELD_FIXED_SIZE = 14;
-    public static final int FIELD_ON_CHANGE = 15;
-    public static final int FIELD_ON_ACTION = 16;
-    public static final int FIELD_ON_DISMISS = 17;
     public static final int FIELD_LABEL = 18;
     public static final int FIELD_URL = 19;
     public static final int FIELD_PLACEHOLDER = 20;
@@ -116,8 +113,38 @@ public final class DalaProtocol {
     public static final int FIELD_COLOR_INTERNED = 130;
     public static final int FIELD_BACKGROUND_INTERNED = 131;
 
+    public static final int EVENT_TAP = 0;
+    public static final int EVENT_CHANGE = 1;
+    public static final int EVENT_FOCUS = 2;
+    public static final int EVENT_BLUR = 3;
+    public static final int EVENT_SUBMIT = 4;
+    public static final int EVENT_SELECT = 5;
+    public static final int EVENT_COMPOSE = 6;
+    public static final int EVENT_LONG_PRESS = 7;
+    public static final int EVENT_DOUBLE_TAP = 8;
+    public static final int EVENT_SWIPE = 9;
+    public static final int EVENT_SWIPE_LEFT = 10;
+    public static final int EVENT_SWIPE_RIGHT = 11;
+    public static final int EVENT_SWIPE_UP = 12;
+    public static final int EVENT_SWIPE_DOWN = 13;
+    public static final int EVENT_SCROLL = 14;
+    public static final int EVENT_DRAG = 15;
+    public static final int EVENT_PINCH = 16;
+    public static final int EVENT_ROTATE = 17;
+    public static final int EVENT_POINTER_MOVE = 18;
+    public static final int EVENT_SCROLL_BEGAN = 19;
+    public static final int EVENT_SCROLL_ENDED = 20;
+    public static final int EVENT_SCROLL_SETTLED = 21;
+    public static final int EVENT_TOP_REACHED = 22;
+    public static final int EVENT_SCROLLED_PAST = 23;
+    public static final int EVENT_END_REACHED = 24;
+    public static final int EVENT_ACTION = 25;
+    public static final int EVENT_DISMISS = 26;
+    public static final int EVENT_BINDING_SIZE = 9;
+
     public static final int MAX_CHILDREN_PER_NODE = 100000;
     public static final int MAX_EVENTS_PAYLOAD = 65535;
+    public static final int MAX_EVENTS_PER_NODE = 1024;
     public static final int MAX_NODE_COUNT = 1000000;
     public static final int MAX_OP_COUNT = 1000000;
     public static final int MAX_PROPS_PER_NODE = 1024;
@@ -188,13 +215,45 @@ public final class DalaProtocol {
         }
     }
 
+    public static String eventKindName(int eventKind) {
+        switch (eventKind) {
+            case 0: return "tap";
+            case 1: return "change";
+            case 2: return "focus";
+            case 3: return "blur";
+            case 4: return "submit";
+            case 5: return "select";
+            case 6: return "compose";
+            case 7: return "long_press";
+            case 8: return "double_tap";
+            case 9: return "swipe";
+            case 10: return "swipe_left";
+            case 11: return "swipe_right";
+            case 12: return "swipe_up";
+            case 13: return "swipe_down";
+            case 14: return "scroll";
+            case 15: return "drag";
+            case 16: return "pinch";
+            case 17: return "rotate";
+            case 18: return "pointer_move";
+            case 19: return "scroll_began";
+            case 20: return "scroll_ended";
+            case 21: return "scroll_settled";
+            case 22: return "top_reached";
+            case 23: return "scrolled_past";
+            case 24: return "end_reached";
+            case 25: return "action";
+            case 26: return "dismiss";
+            default: return null;
+        }
+    }
+
     public static String fieldName(int tag) {
         switch (tag) {
             case 1: return "text";
             case 2: return "title";
             case 3: return "color";
             case 4: return "background";
-            case 5: return "on_tap";
             case 6: return "width";
             case 7: return "height";
             case 8: return "padding";
@@ -204,9 +263,6 @@ public final class DalaProtocol {
             case 12: return "align_items";
             case 13: return "thickness";
             case 14: return "fixed_size";
-            case 15: return "on_change";
-            case 16: return "on_action";
-            case 17: return "on_dismiss";
             case 18: return "label";
             case 19: return "url";
             case 20: return "placeholder";

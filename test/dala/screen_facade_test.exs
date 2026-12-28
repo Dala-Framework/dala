@@ -4,7 +4,7 @@ defmodule Dala.ScreenFacadeTest do
   use ExUnit.Case, async: false
 
   defmodule DemoScreen do
-    use Dala.Screen
+    use Dala.Screen, event_delivery: :legacy
 
     def mount(_params, _session, socket) do
       {:ok, Dala.Socket.assign(socket, :loaded, true)}

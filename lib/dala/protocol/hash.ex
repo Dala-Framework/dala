@@ -2,8 +2,8 @@ defmodule Dala.Protocol.Hash do
   @moduledoc """
   Canonical protocol hashing helpers.
 
-  `layout_hash/3` implements the v4 FNV-1a 64-bit layout hash defined in
-  `priv/protocol/v4.json`. Elixir and Rust must produce identical values.
+  `layout_hash/3` implements the v5 FNV-1a 64-bit layout hash defined in
+  `priv/protocol/v5.json`. Elixir and Rust must produce identical values.
   """
 
   import Bitwise

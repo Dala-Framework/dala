@@ -8,14 +8,19 @@ defmodule Dala.Ui.Renderer.Decoder do
   @limits Protocol.limits()
 
   @type protocol_error :: {:protocol_error, term()}
-  @type tree_state :: %{root_id: non_neg_integer() | nil, nodes: %{non_neg_integer() => map()}}
+
+  @type tree_state :: %{
+          root_id: non_neg_integer() | nil,
+          nodes: %{non_neg_integer() => map()},
+          generation: non_neg_integer()
+        }
 
   @spec decode_tree(binary()) :: {:ok, tree_state()} | {:error, protocol_error()}
   def decode_tree(binary) when is_binary(binary) do
     with {:ok, header, rest} <- parse_header(binary, :full_tree) do
       if header.count == 0 do
         with :ok <- check(rest == <<>>, {:trailing_bytes, byte_size(rest)}) do
-          {:ok, %{root_id: nil, nodes: %{}}}
+          {:ok, %{root_id: nil, nodes: %{}, generation: header.generation}}
         end
       else
         with {:ok, root_node, nodes, rest} <- decode_node_record(rest, 0, nil, %{}),
@@ -25,7 +30,7 @@ defmodule Dala.Ui.Renderer.Decoder do
                  {:node_count_mismatch, header.count, map_size(nodes)}
                ),
              :ok <- check(rest == <<>>, {:trailing_bytes, byte_size(rest)}) do
-          {:ok, %{root_id: root_node.id, nodes: nodes}}
+          {:ok, %{root_id: root_node.id, nodes: nodes, generation: header.generation}}
         end
       end
     end
@@ -44,6 +49,18 @@ defmodule Dala.Ui.Renderer.Decoder do
 
   def decode_frame(_other), do: error(:invalid_input)
 
+  @spec decode_frame_with_generation(binary()) ::
+          {:ok, [map()], non_neg_integer()} | {:error, protocol_error()}
+  def decode_frame_with_generation(binary) when is_binary(binary) do
+    with {:ok, header, rest} <- parse_header(binary, :patch_frame),
+         {:ok, ops, rest, _strings} <- decode_ops(rest, header.count, [], %{}),
+         :ok <- check(rest == <<>>, {:trailing_bytes, byte_size(rest)}) do
+      {:ok, ops, header.generation}
+    end
+  end
+
+  def decode_frame_with_generation(_other), do: error(:invalid_input)
+
   defp parse_header(binary, expected_type) do
     with {:ok, m0, rest} <- read_u8(binary),
          :ok <- check(m0 == Protocol.magic_byte_0(), :invalid_magic),
@@ -55,10 +72,18 @@ defmodule Dala.Ui.Renderer.Decoder do
          :ok <- check(flags == 0, {:unsupported_flags, flags}),
          {:ok, msg_type, rest} <- read_u8(rest),
          {:ok, _reserved, rest} <- read_u8(rest),
+         {:ok, generation, rest} <- read_u64(rest),
          {:ok, count, rest} <- read_u32(rest),
          :ok <- check_msg_type(msg_type, expected_type),
          :ok <- check_count(count, expected_type) do
-      {:ok, %{version: version, flags: flags, msg_type: msg_type, count: count}, rest}
+      {:ok,
+       %{
+         version: version,
+         flags: flags,
+         msg_type: msg_type,
+         generation: generation,
+         count: count
+       }, rest}
     end
   end
 
@@ -98,6 +123,7 @@ defmodule Dala.Ui.Renderer.Decoder do
          {:ok, kind} <- decode_kind(kind_byte),
          {:ok, layout_hash, rest} <- read_u64(rest),
          {:ok, props, _tags, rest} <- decode_props_section(rest, strings),
+         {:ok, events, rest} <- decode_event_bindings_section(rest),
          {:ok, child_count, rest} <- read_u32(rest),
          :ok <-
            check(child_count <= @limits.max_children_per_node, {:limit_exceeded, :child_count}),
@@ -111,6 +137,7 @@ defmodule Dala.Ui.Renderer.Decoder do
         kind: kind,
         layout_hash: layout_hash,
         props: props,
+        events: events,
         children: child_ids,
         parent: parent_id
       }
@@ -131,6 +158,34 @@ defmodule Dala.Ui.Renderer.Decoder do
            decode_children(rest, count - 1, depth, parent_id, strings),
          {:ok, nodes} <- merge_nodes(subtree, more_nodes) do
       {:ok, [node.id | more_ids], nodes, rest}
+    end
+  end
+
+  defp decode_event_bindings_section(binary) do
+    with {:ok, count, rest} <- read_u16(binary),
+         :ok <- check(count <= @limits.max_events_per_node, {:limit_exceeded, :event_count}) do
+      decode_event_bindings(rest, count, [])
+    end
+  end
+
+  defp decode_event_bindings(binary, 0, acc), do: {:ok, Enum.reverse(acc), binary}
+
+  defp decode_event_bindings(binary, remaining, acc) when remaining > 0 do
+    with {:ok, kind_byte, rest} <- read_u8(binary),
+         {:ok, kind} <- decode_event_kind(kind_byte),
+         {:ok, reg_id, rest} <- read_u64(rest) do
+      if Enum.any?(acc, fn {existing, _} -> existing == kind end) do
+        error({:duplicate_event_binding, kind})
+      else
+        decode_event_bindings(rest, remaining - 1, [{kind, reg_id} | acc])
+      end
+    end
+  end
+
+  defp decode_event_kind(byte) do
+    case Protocol.byte_to_event_kind(byte) do
+      nil -> error({:unknown_event_kind, byte})
+      kind -> {:ok, kind}
     end
   end
 
@@ -341,6 +396,13 @@ defmodule Dala.Ui.Renderer.Decoder do
          timestamp: timestamp,
          payload: payload
        }, strings, rest}
+    end
+  end
+
+  defp decode_op(:update_events, binary, strings) do
+    with {:ok, id, rest} <- read_u64(binary),
+         {:ok, events, rest} <- decode_event_bindings_section(rest) do
+      {:ok, %{op: :update_events, id: id, events: events}, strings, rest}
     end
   end
 

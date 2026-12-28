@@ -1,11 +1,11 @@
-// Generated from priv/protocol/v4.json by mix dala.protocol.gen.
+// Generated from priv/protocol/v5.json by mix dala.protocol.gen.
 // Do not edit by hand.
 #![allow(dead_code)]
 
-pub const VERSION: u16 = 4;
+pub const VERSION: u16 = 5;
 pub const MAGIC_BYTE_0: u8 = 0xDA;
 pub const MAGIC_BYTE_1: u8 = 0xA1;
-pub const HEADER_SIZE: usize = 12;
+pub const HEADER_SIZE: usize = 20;
 
 pub const MSG_TYPE_FULL_TREE: u8 = 1;
 pub const MSG_TYPE_PATCH_FRAME: u8 = 2;
@@ -19,6 +19,7 @@ pub const OP_REPLACE_NODE: u8 = 0x09;
 pub const OP_SET_STYLE: u8 = 0x07;
 pub const OP_SET_TEXT: u8 = 0x06;
 pub const OP_UPDATE: u8 = 0x03;
+pub const OP_UPDATE_EVENTS: u8 = 0x0A;
 
 pub const OP_FRAME_BEGIN: u8 = 0x00;
 pub const OP_FRAME_END: u8 = 0xFF;
@@ -86,7 +87,6 @@ pub const FIELD_TEXT: u8 = 1;
 pub const FIELD_TITLE: u8 = 2;
 pub const FIELD_COLOR: u8 = 3;
 pub const FIELD_BACKGROUND: u8 = 4;
-pub const FIELD_ON_TAP: u8 = 5;
 pub const FIELD_WIDTH: u8 = 6;
 pub const FIELD_HEIGHT: u8 = 7;
 pub const FIELD_PADDING: u8 = 8;
@@ -96,9 +96,6 @@ pub const FIELD_JUSTIFY_CONTENT: u8 = 11;
 pub const FIELD_ALIGN_ITEMS: u8 = 12;
 pub const FIELD_THICKNESS: u8 = 13;
 pub const FIELD_FIXED_SIZE: u8 = 14;
-pub const FIELD_ON_CHANGE: u8 = 15;
-pub const FIELD_ON_ACTION: u8 = 16;
-pub const FIELD_ON_DISMISS: u8 = 17;
 pub const FIELD_LABEL: u8 = 18;
 pub const FIELD_URL: u8 = 19;
 pub const FIELD_PLACEHOLDER: u8 = 20;
@@ -116,6 +113,36 @@ pub const FIELD_TITLE_INTERNED: u8 = 129;
 pub const FIELD_COLOR_INTERNED: u8 = 130;
 pub const FIELD_BACKGROUND_INTERNED: u8 = 131;
 
+pub const EVENT_TAP: u8 = 0;
+pub const EVENT_CHANGE: u8 = 1;
+pub const EVENT_FOCUS: u8 = 2;
+pub const EVENT_BLUR: u8 = 3;
+pub const EVENT_SUBMIT: u8 = 4;
+pub const EVENT_SELECT: u8 = 5;
+pub const EVENT_COMPOSE: u8 = 6;
+pub const EVENT_LONG_PRESS: u8 = 7;
+pub const EVENT_DOUBLE_TAP: u8 = 8;
+pub const EVENT_SWIPE: u8 = 9;
+pub const EVENT_SWIPE_LEFT: u8 = 10;
+pub const EVENT_SWIPE_RIGHT: u8 = 11;
+pub const EVENT_SWIPE_UP: u8 = 12;
+pub const EVENT_SWIPE_DOWN: u8 = 13;
+pub const EVENT_SCROLL: u8 = 14;
+pub const EVENT_DRAG: u8 = 15;
+pub const EVENT_PINCH: u8 = 16;
+pub const EVENT_ROTATE: u8 = 17;
+pub const EVENT_POINTER_MOVE: u8 = 18;
+pub const EVENT_SCROLL_BEGAN: u8 = 19;
+pub const EVENT_SCROLL_ENDED: u8 = 20;
+pub const EVENT_SCROLL_SETTLED: u8 = 21;
+pub const EVENT_TOP_REACHED: u8 = 22;
+pub const EVENT_SCROLLED_PAST: u8 = 23;
+pub const EVENT_END_REACHED: u8 = 24;
+pub const EVENT_ACTION: u8 = 25;
+pub const EVENT_DISMISS: u8 = 26;
+
+pub const EVENT_BINDING_SIZE: usize = 9;
+
 pub const ENUM_FLEX_DIRECTION_COLUMN: u8 = 0;
 pub const ENUM_FLEX_DIRECTION_ROW: u8 = 1;
 pub const ENUM_JUSTIFY_CONTENT_CENTER: u8 = 1;
@@ -129,6 +156,7 @@ pub const ENUM_ALIGN_ITEMS_STRETCH: u8 = 3;
 
 pub const MAX_CHILDREN_PER_NODE: usize = 100000;
 pub const MAX_EVENTS_PAYLOAD: usize = 65535;
+pub const MAX_EVENTS_PER_NODE: usize = 1024;
 pub const MAX_NODE_COUNT: usize = 1000000;
 pub const MAX_OP_COUNT: usize = 1000000;
 pub const MAX_PROPS_PER_NODE: usize = 1024;
@@ -199,13 +227,78 @@ pub fn kind_name(byte: u8) -> Option<&'static str> {
     }
 }
 
+pub fn event_kind_name(kind: u8) -> Option<&'static str> {
+    match kind {
+        0 => Some("tap"),
+        1 => Some("change"),
+        2 => Some("focus"),
+        3 => Some("blur"),
+        4 => Some("submit"),
+        5 => Some("select"),
+        6 => Some("compose"),
+        7 => Some("long_press"),
+        8 => Some("double_tap"),
+        9 => Some("swipe"),
+        10 => Some("swipe_left"),
+        11 => Some("swipe_right"),
+        12 => Some("swipe_up"),
+        13 => Some("swipe_down"),
+        14 => Some("scroll"),
+        15 => Some("drag"),
+        16 => Some("pinch"),
+        17 => Some("rotate"),
+        18 => Some("pointer_move"),
+        19 => Some("scroll_began"),
+        20 => Some("scroll_ended"),
+        21 => Some("scroll_settled"),
+        22 => Some("top_reached"),
+        23 => Some("scrolled_past"),
+        24 => Some("end_reached"),
+        25 => Some("action"),
+        26 => Some("dismiss"),
+        _ => None,
+    }
+}
+
+pub fn event_kind_id(name: &str) -> Option<u8> {
+    match name {
+        "tap" => Some(0),
+        "change" => Some(1),
+        "focus" => Some(2),
+        "blur" => Some(3),
+        "submit" => Some(4),
+        "select" => Some(5),
+        "compose" => Some(6),
+        "long_press" => Some(7),
+        "double_tap" => Some(8),
+        "swipe" => Some(9),
+        "swipe_left" => Some(10),
+        "swipe_right" => Some(11),
+        "swipe_up" => Some(12),
+        "swipe_down" => Some(13),
+        "scroll" => Some(14),
+        "drag" => Some(15),
+        "pinch" => Some(16),
+        "rotate" => Some(17),
+        "pointer_move" => Some(18),
+        "scroll_began" => Some(19),
+        "scroll_ended" => Some(20),
+        "scroll_settled" => Some(21),
+        "top_reached" => Some(22),
+        "scrolled_past" => Some(23),
+        "end_reached" => Some(24),
+        "action" => Some(25),
+        "dismiss" => Some(26),
+        _ => None,
+    }
+}
+
 pub fn field_name(tag: u8) -> Option<&'static str> {
     match tag {
         1 => Some("text"),
         2 => Some("title"),
         3 => Some("color"),
         4 => Some("background"),
-        5 => Some("on_tap"),
         6 => Some("width"),
         7 => Some("height"),
         8 => Some("padding"),
@@ -215,9 +308,6 @@ pub fn field_name(tag: u8) -> Option<&'static str> {
         12 => Some("align_items"),
         13 => Some("thickness"),
         14 => Some("fixed_size"),
-        15 => Some("on_change"),
-        16 => Some("on_action"),
-        17 => Some("on_dismiss"),
         18 => Some("label"),
         19 => Some("url"),
         20 => Some("placeholder"),
@@ -244,7 +334,6 @@ pub fn field_tag(name: &str) -> Option<u8> {
         "title" => Some(2),
         "color" => Some(3),
         "background" => Some(4),
-        "on_tap" => Some(5),
         "width" => Some(6),
         "height" => Some(7),
         "padding" => Some(8),
@@ -254,9 +343,6 @@ pub fn field_tag(name: &str) -> Option<u8> {
         "align_items" => Some(12),
         "thickness" => Some(13),
         "fixed_size" => Some(14),
-        "on_change" => Some(15),
-        "on_action" => Some(16),
-        "on_dismiss" => Some(17),
         "label" => Some(18),
         "url" => Some(19),
         "placeholder" => Some(20),

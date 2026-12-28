@@ -7,7 +7,7 @@ defmodule Dala.Message.TraceTest do
   @bus Dala.Message.TraceTest.Bus
 
   defmodule EnvelopeScreen do
-    use Dala.Screen, message_delivery: :envelope
+    use Dala.Screen, event_delivery: :legacy, message_delivery: :envelope
 
     def mount(params, _session, socket) do
       {:ok, Dala.Socket.assign(socket, :parent, params[:parent])}

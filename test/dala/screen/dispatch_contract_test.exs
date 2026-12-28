@@ -5,7 +5,7 @@ defmodule Dala.Screen.DispatchContractTest do
   alias Dala.Screen.Manager
 
   defmodule NamedScreen do
-    use Dala.Screen
+    use Dala.Screen, event_delivery: :legacy
 
     def mount(_params, _session, socket) do
       {:ok, Dala.Socket.assign(socket, :name, :dispatch_contract_screen)}

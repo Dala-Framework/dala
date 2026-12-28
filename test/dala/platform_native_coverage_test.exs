@@ -8,9 +8,7 @@ defmodule Dala.PlatformNativeCoverageTest do
           :exit_app,
           :set_root_binary,
           :apply_patches,
-          :set_taps,
-          :register_tap,
-          :clear_taps
+          :set_event_dispatcher
         ])
 
   test "all safe native NIF wrapper functions can be invoked" do

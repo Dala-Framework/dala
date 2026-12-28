@@ -21,6 +21,9 @@ use tree::*;
 // Global tree for patch-based rendering
 lazy_static::lazy_static! {
     static ref TREE: Mutex<Tree> = Mutex::new(Tree::new());
+    // Serializes full-tree/patch application end to end. Never acquired by
+    // native event callbacks, so event dispatch cannot deadlock with renders.
+    static ref RENDER_LOCK: Mutex<()> = Mutex::new(());
 }
 
 // ============================================================================
@@ -190,7 +193,24 @@ fn set_root_transactional<F>(bytes: &[u8], transition: &str, platform: F) -> Res
 where
     F: FnOnce(&[u8], &str) -> Result<(), String>,
 {
+    let _render_guard = RENDER_LOCK
+        .lock()
+        .map_err(|_| "render lock poisoned".to_string())?;
+
     let decoded_tree = decode_full_tree(bytes).map_err(|err| err.to_string())?;
+
+    let current_generation = TREE
+        .lock()
+        .map_err(|_| "tree lock poisoned".to_string())?
+        .generation;
+
+    if decoded_tree.generation <= current_generation {
+        return Err(format!(
+            "stale render generation {} (current {})",
+            decoded_tree.generation, current_generation
+        ));
+    }
+
     platform(bytes, transition)?;
 
     let mut tree = TREE.lock().map_err(|_| "tree lock poisoned".to_string())?;
@@ -210,19 +230,9 @@ fn set_root_binary<'a>(env: Env<'a>, binary: Binary<'a>) -> NifResult<Term<'a>> 
 }
 
 #[rustler::nif]
-fn set_taps<'a>(env: Env<'a>, _taps: Term<'a>) -> NifResult<Term<'a>> {
-    ok(env)
-}
-
-#[rustler::nif]
-fn register_tap<'a>(env: Env<'a>, target: Term<'a>) -> NifResult<Term<'a>> {
-    let handle = ffi::register_event_target(env, target)?;
-    Ok((handle as i64).encode(env))
-}
-
-#[rustler::nif]
-fn clear_taps<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
-    clear_taps_internal();
+fn set_event_dispatcher<'a>(env: Env<'a>, pid: Term<'a>) -> NifResult<Term<'a>> {
+    let pid: rustler::types::LocalPid = pid.decode()?;
+    set_event_dispatcher_internal(pid);
     ok(env)
 }
 
@@ -246,6 +256,10 @@ fn apply_patches_transactional<F>(bytes: &[u8], platform: F) -> Result<(), Strin
 where
     F: FnOnce(&[u8]) -> Result<(), String>,
 {
+    let _render_guard = RENDER_LOCK
+        .lock()
+        .map_err(|_| "render lock poisoned".to_string())?;
+
     let snapshot = TREE
         .lock()
         .map_err(|_| "tree lock poisoned".to_string())?
@@ -662,20 +676,42 @@ fn device_region<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
 mod protocol_edge_tests;
 
 #[cfg(test)]
+mod test_support {
+    use std::sync::Mutex;
+
+    lazy_static::lazy_static! {
+        pub static ref TEST_RENDER_LOCK: Mutex<()> = Mutex::new(());
+    }
+}
+
+#[cfg(test)]
 mod render_lock_tests {
     use super::*;
 
-    fn empty_full_tree() -> Vec<u8> {
-        vec![0xDA, 0xA1, 4, 0, 0, 0, 1, 0, 0, 0, 0, 0]
+    fn header(msg_type: u8, generation: u64) -> Vec<u8> {
+        let mut bytes = vec![0xDA, 0xA1];
+        bytes.extend_from_slice(&5u16.to_le_bytes());
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes.push(msg_type);
+        bytes.push(0);
+        bytes.extend_from_slice(&generation.to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes
     }
 
-    fn empty_patch_frame() -> Vec<u8> {
-        vec![0xDA, 0xA1, 4, 0, 0, 0, 2, 0, 0, 0, 0, 0]
+    fn empty_full_tree(generation: u64) -> Vec<u8> {
+        header(1, generation)
+    }
+
+    fn empty_patch_frame(generation: u64) -> Vec<u8> {
+        header(2, generation)
     }
 
     #[test]
     fn platform_dispatch_can_reenter_tree_lock_during_set_root() {
-        let bytes = empty_full_tree();
+        let _guard = test_support::TEST_RENDER_LOCK.lock().unwrap();
+        *TREE.lock().unwrap() = Tree::new();
+        let bytes = empty_full_tree(1);
         let result = set_root_transactional(&bytes, "none", |_bytes, _transition| {
             match TREE.try_lock() {
                 Ok(_guard) => Ok(()),
@@ -687,7 +723,9 @@ mod render_lock_tests {
 
     #[test]
     fn platform_dispatch_can_reenter_tree_lock_during_apply_patches() {
-        let bytes = empty_patch_frame();
+        let _guard = test_support::TEST_RENDER_LOCK.lock().unwrap();
+        *TREE.lock().unwrap() = Tree::new();
+        let bytes = empty_patch_frame(2);
         let result = apply_patches_transactional(&bytes, |_bytes| match TREE.try_lock() {
             Ok(_guard) => Ok(()),
             Err(_) => Err("tree lock held during platform callback".to_string()),
@@ -697,3 +735,79 @@ mod render_lock_tests {
 }
 
 rustler::init!("Elixir.Dala.Platform.Native");
+
+
+#[cfg(test)]
+mod render_tests {
+    use super::*;
+
+    fn header(msg_type: u8, generation: u64, count: u32) -> Vec<u8> {
+        let mut bytes = vec![0xDA, 0xA1];
+        bytes.extend_from_slice(&5u16.to_le_bytes());
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes.push(msg_type);
+        bytes.push(0);
+        bytes.extend_from_slice(&generation.to_le_bytes());
+        bytes.extend_from_slice(&count.to_le_bytes());
+        bytes
+    }
+
+    fn empty_full_tree(generation: u64) -> Vec<u8> {
+        header(1, generation, 0)
+    }
+
+    fn empty_patch_frame(generation: u64) -> Vec<u8> {
+        header(2, generation, 0)
+    }
+
+    #[test]
+    fn full_tree_generation_must_increase() {
+        let _guard = test_support::TEST_RENDER_LOCK.lock().unwrap();
+        let mut tree = TREE.lock().unwrap();
+        *tree = Tree::new();
+        drop(tree);
+
+        set_root_transactional(&empty_full_tree(5), "none", |_, _| Ok(())).unwrap();
+        let stale = set_root_transactional(&empty_full_tree(5), "none", |_, _| Ok(()));
+        assert!(stale.unwrap_err().contains("stale render generation"));
+        assert!(set_root_transactional(&empty_full_tree(4), "none", |_, _| Ok(())).is_err());
+        assert!(set_root_transactional(&empty_full_tree(6), "none", |_, _| Ok(())).is_ok());
+    }
+
+    #[test]
+    fn platform_failure_does_not_commit_tree() {
+        let _guard = test_support::TEST_RENDER_LOCK.lock().unwrap();
+        *TREE.lock().unwrap() = Tree::new();
+        let tree = TREE.lock().unwrap();
+        let before_generation = tree.generation;
+        drop(tree);
+
+        let result = set_root_transactional(&empty_full_tree(before_generation + 1), "none", |_, _| {
+            Err("native rejected".to_string())
+        });
+        assert!(result.is_err());
+
+        let tree = TREE.lock().unwrap();
+        assert_eq!(tree.generation, before_generation);
+        drop(tree);
+
+        let result = apply_patches_transactional(&empty_patch_frame(before_generation + 1), |_| {
+            Err("native rejected".to_string())
+        });
+        assert!(result.is_err());
+        assert_eq!(TREE.lock().unwrap().generation, before_generation);
+    }
+
+    #[test]
+    fn stale_patch_frame_is_rejected_without_commit() {
+        let _guard = test_support::TEST_RENDER_LOCK.lock().unwrap();
+        let generation = 10u64;
+        TREE.lock().unwrap().generation = generation;
+
+        let result = apply_patches_transactional(&empty_patch_frame(generation), |_| Ok(()));
+        assert!(result.unwrap_err().contains("stale render generation"));
+
+        assert!(apply_patches_transactional(&empty_patch_frame(generation + 1), |_| Ok(())).is_ok());
+        assert_eq!(TREE.lock().unwrap().generation, generation + 1);
+    }
+}
