@@ -24,7 +24,7 @@ defmodule Dala.Event.Legacy do
   def translate(%Address{id: id}, :change, payload),
     do: {:handle_event, {:change, id, payload}, %{"value" => payload}}
 
-  def translate(%Address{id: id}, event, payload)
+  def translate(%Address{id: id}, event, _payload)
       when event in [:focus, :blur, :submit, :action, :dismiss] do
     {:handle_event, id, %{}}
   end
@@ -73,7 +73,7 @@ defmodule Dala.Event.Legacy do
     {:handle_event, {event, id}, %{}}
   end
 
-  def translate(%Address{id: id}, event, _payload), do: {:handle_event, id, %{}}
+  def translate(%Address{id: id}, _event, _payload), do: {:handle_event, id, %{}}
 
   defp direction(payload) when is_map(payload) do
     Map.get(payload, :direction) || Map.get(payload, "direction")
