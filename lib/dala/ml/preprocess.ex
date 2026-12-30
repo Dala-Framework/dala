@@ -1,4 +1,6 @@
 defmodule Dala.ML.Preprocess do
+  @compile {:no_warn_undefined, [Nx]}
+
   @moduledoc """
   Preprocessing pipelines for ML model inputs.
 

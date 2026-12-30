@@ -1,4 +1,6 @@
 defmodule Dala.ML.EMLX do
+  @compile {:no_warn_undefined, [Nx]}
+
   @moduledoc """
   EMLX (Apple Silicon GPU) integration for Dala.
 

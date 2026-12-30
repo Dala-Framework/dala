@@ -1,4 +1,6 @@
 defmodule Dala.ML.Gpu.Inference do
+  @compile {:no_warn_undefined, [ExCubecl, Nx]}
+
   @moduledoc """
   GPU-accelerated ML inference via EXCubeCL.
 

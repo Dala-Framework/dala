@@ -93,7 +93,7 @@ A `for` block SHALL reject unsupported constructs at compile time with an action
 - **THEN** compilation fails and lists the supported loop options
 
 ### Requirement: Conditions support expression operators
-`if`/`unless` conditions SHALL accept boolean and comparison expressions over attribute refs, loop variables, and literals, including `and`, `or`, `not`, `&&`, `||`, `!`, `==`, `!=`, `<`, `<=`, `>`, `>=`, and `in`; unsupported expressions SHALL fail compilation with guidance to use `compute/1`.
+`if`/`unless` conditions SHALL accept any Elixir expression that contains at least one attribute reference, in-scope loop variable, or `defui` argument, evaluating it at render time against current assigns/bindings. This includes boolean/comparison operators (`and`, `or`, `not`, `&&`, `||`, `!`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`), other Elixir operators (such as `<>`, `+`), and function calls whose arguments contain such refs. Unsupported expressions that contain no attribute ref, loop variable, or `defui` argument SHALL fail compilation with guidance to use `compute/1` or an attribute reference.
 
 #### Scenario: Comparison condition compiles and renders
 - **WHEN** a screen writes `if @count > 0 do text "positive" end`
@@ -107,9 +107,13 @@ A `for` block SHALL reject unsupported constructs at compile time with an action
 - **WHEN** a `for` body writes `if item.score >= @threshold do ... end`
 - **THEN** the condition evaluates per item against both the item and current assigns
 
-#### Scenario: Unsupported condition expression fails cleanly
-- **WHEN** a condition calls an arbitrary function such as `Map.get(@x, :k) == nil`
-- **THEN** compilation raises a `CompileError` with a line number and suggests `compute(fn assigns -> ... end)`
+#### Scenario: Ref-bearing function call in condition works
+- **WHEN** a screen writes `if String.starts_with?(@name, "A") do text "A-name" end`
+- **THEN** compilation succeeds and the branch renders based on the current `name` value at render time
+
+#### Scenario: Unsupported ref-free condition expression fails cleanly
+- **WHEN** a condition uses an expression with no attribute ref or loop variable such as `String.upcase("x") == "Y"`
+- **THEN** compilation raises a `CompileError` with a line number and suggests `compute(fn assigns -> ... end)` or an attribute reference
 
 ### Requirement: Computed attributes derive render-time values
 The DSL SHALL support `computed :name, fn assigns -> ... end` declarations evaluated in declaration order during render, accessible via `@name` in props, strings, conditions, and loops, and refreshed whenever underlying assigns change.
@@ -241,3 +245,26 @@ Existing DSL syntax—flat `attributes`/`screen` sections, deprecated `dala do .
 #### Scenario: Guide examples reflect tested behavior
 - **WHEN** a developer follows a DSL example in `guides/spark_dsl.md` or `skill-generate-screen-dsl.md`
 - **THEN** the example compiles and behaves as documented, including corrected claims about top-level screen nodes and reference paths
+
+### Requirement: Prop values support ref-bearing expressions
+Component prop values SHALL accept any Elixir expression that contains at least one attribute reference, in-scope loop variable, or `defui` argument. The expression SHALL be evaluated at render time against current assigns/bindings, with the same nil-safe ref resolution used elsewhere in the DSL. Expressions that contain no ref/loop variable/defui argument and are not already-supported literal or `compute/1` forms SHALL fail compilation with actionable guidance.
+
+#### Scenario: Comparison expression in a prop renders
+- **WHEN** a screen renders `radio selected: @plan == "starter", label: "Starter", group: "plan"`
+- **THEN** compilation succeeds and `selected` is `true` only when the `plan` assign equals `"starter"` at render time
+
+#### Scenario: Boolean and arithmetic ref expressions in props render
+- **WHEN** a screen renders props such as `visible: !@hidden` and `text "n", text: @name <> "!"`
+- **THEN** each prop evaluates using current assigns at render time
+
+#### Scenario: Prop expression uses loop variable and assign
+- **WHEN** a `for item <- @items` body renders `radio selected: item.id == @selected_id, group: "items"`
+- **THEN** each row evaluates the expression against its own item and the current `selected_id` assign
+
+#### Scenario: Prop expression uses defui argument
+- **WHEN** a `defui` renders a prop expression that references its argument and an `@ref`
+- **THEN** the expression resolves both the argument and the assign at render time
+
+#### Scenario: Ref-free unsupported prop expression fails cleanly
+- **WHEN** a prop value uses an unsupported expression with no attribute ref or loop variable such as `selected: String.upcase("x") == "Y"`
+- **THEN** compilation raises a `CompileError` with a line number and suggests `compute(fn assigns -> ... end)` or an attribute reference

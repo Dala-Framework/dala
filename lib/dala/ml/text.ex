@@ -1,4 +1,6 @@
 defmodule Dala.ML.Text do
+  @compile {:no_warn_undefined, [Axon, Nx]}
+
   @moduledoc """
   Text training pipeline for Dala ML.
 

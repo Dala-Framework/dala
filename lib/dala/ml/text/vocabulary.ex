@@ -1,4 +1,6 @@
 defmodule Dala.ML.Text.Vocabulary do
+  @compile {:no_warn_undefined, [Nx]}
+
   @moduledoc """
   Token vocabulary for Dala text training.
 

@@ -1,4 +1,6 @@
 defmodule Dala.ML.Debug do
+  @compile {:no_warn_undefined, [Axon, Nx]}
+
   @moduledoc """
   ML debugging and profiling tools for Dala apps.
 

@@ -1,4 +1,15 @@
 defmodule Dala.ML.Burn.Training do
+  @compile {:no_warn_undefined,
+            [
+              ExBurn.Training,
+              ExBurn.Training.CheckpointCallback,
+              ExBurn.Training.EarlyStoppingCallback,
+              ExBurn.Training.HistoryCallback,
+              ExBurn.Training.LoggingCallback,
+              ExBurn.Training.ReduceLROnPlateauCallback,
+              ExBurn.Training.WarmupCallback
+            ]}
+
   @moduledoc """
   Training callbacks and utilities for ExBurn models in Dala.
 

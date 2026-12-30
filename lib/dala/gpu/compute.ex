@@ -1,4 +1,6 @@
 defmodule Dala.Gpu.Compute do
+  @compile {:no_warn_undefined, [ExCubecl, Nx]}
+
   @moduledoc """
   High-level GPU compute orchestration for Dala.
 

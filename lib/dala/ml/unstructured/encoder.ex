@@ -1,4 +1,6 @@
 defmodule Dala.ML.Unstructured.Encoder do
+  @compile {:no_warn_undefined, [Nx]}
+
   @moduledoc """
   Fitted feature encoder for unstructured/tabular records.
 

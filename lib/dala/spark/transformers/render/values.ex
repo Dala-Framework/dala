@@ -166,6 +166,13 @@ defmodule Dala.Spark.Transformers.Render.Values do
     {:{}, [], asts}
   end
 
+  # Generic AST expression node (ref-bearing expression converted by DSL parser).
+  # Rebuild the node with children compiled through build_value_ast so embedded
+  # markers (dala_ref/loop_ref/defui_arg/op/map_ir) resolve at render time.
+  def build_value_ast({form, meta, args}, _key) when is_list(meta) and is_list(args) do
+    {build_value_ast(form, nil), meta, Enum.map(args, &build_value_ast(&1, nil))}
+  end
+
   def build_value_ast(value, _key) when is_list(value) do
     Enum.map(value, &build_value_ast(&1, nil))
   end

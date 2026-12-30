@@ -1,4 +1,6 @@
 defmodule Dala.ML do
+  @compile {:no_warn_undefined, [Nx]}
+
   @moduledoc """
   Unified ML API for Dala apps on iOS and Android.
 

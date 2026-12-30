@@ -1013,17 +1013,126 @@ defmodule Dala.Spark.Dsl do
         value
 
       {_form, meta, args} = node when is_list(meta) and is_list(args) ->
-        dsl_error!(
-          ctx.file,
-          meta,
-          "unsupported expression #{ast_source(node)} — wrap it in compute(fn assigns -> ... end) " <>
-            "or use an attribute reference"
-        )
+        if contains_ref?(node, ctx) do
+          convert_expr(node, ctx)
+        else
+          dsl_error!(
+            ctx.file,
+            meta,
+            "unsupported expression #{ast_source(node)} — wrap it in compute(fn assigns -> ... end) " <>
+              "or use an attribute reference"
+          )
+        end
 
       other ->
         other
     end
   end
+
+  # ── Ref-bearing expression support ──────────────────────────────────────
+
+  # True when an AST contains at least one @ref, in-scope loop variable, or
+  # defui argument. Used to accept general ref-bearing expressions in prop
+  # values/conditions while keeping the helpful error for ref-free expressions.
+  defp contains_ref?(ast, ctx) do
+    {base, _fields} = extract_path(ast)
+
+    case base do
+      {:@, _, [{name, _, nil}]} when is_atom(name) ->
+        true
+
+      {:__dala_arg__, _, [var]} when is_atom(var) ->
+        true
+
+      {var, _, nil} when is_atom(var) ->
+        var in ctx.loop_vars
+
+      {form, _meta, args} when is_list(args) ->
+        contains_ref?(form, ctx) or Enum.any?(args, &contains_ref?(&1, ctx))
+
+      {a, b} ->
+        contains_ref?(a, ctx) or contains_ref?(b, ctx)
+
+      list when is_list(list) ->
+        Enum.any?(list, &contains_ref?(&1, ctx))
+
+      _ ->
+        false
+    end
+  end
+
+  # Recursively converts a ref-bearing expression AST into IR. Ref/loop/defui
+  # leaves become markers; other nodes are rebuilt with converted children so
+  # build_value_ast can evaluate the whole expression at render time.
+  defp convert_expr(ast, ctx) do
+    {base, fields} = extract_path(ast)
+
+    case base do
+      {:@, _, [{name, _, nil}]} when is_atom(name) ->
+        dala_ref_marker(name, fields)
+
+      {:__dala_arg__, _, [var]} when is_atom(var) ->
+        defui_arg_marker(var, fields)
+
+      {var, meta, nil} when is_atom(var) ->
+        cond do
+          var in ctx.loop_vars ->
+            loop_ref_marker(var, fields)
+
+          true ->
+            if fields == [] do
+              dsl_error!(
+                ctx.file,
+                meta,
+                "variable `#{var}` is not in scope inside a screen block — reference an attribute with @#{var}"
+              )
+            else
+              dsl_error!(
+                ctx.file,
+                meta,
+                "`#{var}.<field>` uses a loop variable outside of a `for` block — reference an attribute with @name instead"
+              )
+            end
+        end
+
+      _ ->
+        convert_expr_node(ast, ctx)
+    end
+  end
+
+  defp convert_expr_node(ast, ctx) do
+    case ast do
+      {:compute, _, args} ->
+        normalize_compute_args!(args, ctx, ast_meta(ast))
+
+      {:%{}, _, pairs} when is_list(pairs) ->
+        {:map_ir,
+         Enum.map(pairs, fn {key, value} ->
+           {convert_expr(key, ctx), convert_expr(value, ctx)}
+         end)}
+
+      {:{}, meta, elems} when is_list(elems) ->
+        {:{}, meta, Enum.map(elems, &convert_expr(&1, ctx))}
+
+      {a, b} ->
+        {convert_expr(a, ctx), convert_expr(b, ctx)}
+
+      value when is_list(value) ->
+        Enum.map(value, &convert_expr(&1, ctx))
+
+      value when is_binary(value) or is_number(value) or is_atom(value) ->
+        value
+
+      {form, meta, args} when is_list(meta) and is_list(args) ->
+        {convert_expr_part(form, ctx), meta, Enum.map(args, &convert_expr(&1, ctx))}
+
+      other ->
+        other
+    end
+  end
+
+  defp convert_expr_part(form, _ctx) when is_atom(form), do: form
+  defp convert_expr_part(form, ctx), do: convert_expr(form, ctx)
 
   defp normalize_compute_args!(args, ctx, meta) do
     fun_ast =

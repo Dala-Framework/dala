@@ -1,4 +1,6 @@
 defmodule Dala.ML.Inference do
+  @compile {:no_warn_undefined, [Axon, Nx]}
+
   @moduledoc false
 
   alias Dala.ML.Model

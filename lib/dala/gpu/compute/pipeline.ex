@@ -1,4 +1,6 @@
 defmodule Dala.Gpu.Compute.Pipeline do
+  @compile {:no_warn_undefined, [ExCubecl]}
+
   @moduledoc """
   Multi-stage GPU compute pipeline orchestration.
 

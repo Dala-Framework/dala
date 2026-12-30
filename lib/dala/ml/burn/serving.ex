@@ -1,4 +1,6 @@
 defmodule Dala.ML.Burn.Serving do
+  @compile {:no_warn_undefined, [ExBurn.Serving]}
+
   @moduledoc """
   Nx.Serving integration for ExBurn models in Dala.
 

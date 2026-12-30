@@ -161,7 +161,8 @@ screen do header("Title") end|)
   end
 
   test "additional DSL AST parsing branches via direct snippets and helpers" do
-    assert :error == eval_module(~S|attributes do
+    # ref-bearing function calls in props are supported (inline expressions).
+    assert :ok == eval_module(~S|attributes do
   attribute :x, 1
   attribute :y, :integer, 1
   attribute :z, :integer, default: nil

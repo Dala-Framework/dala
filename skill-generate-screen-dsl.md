@@ -212,9 +212,26 @@ slider value: @volume         # bare ref in any prop position
   `@mystery`). Loop variables are exempt inside their `for` block, including
   nested paths (`item.user.name`).
 
+### Inline ref expressions (no `compute/1` needed)
+
+Any Elixir expression that contains at least one `@ref`, in-scope loop
+variable, or `defui` arg is evaluated at render time in prop values and
+conditions:
+
+```elixir
+radio selected: @plan == "starter", on_select: :plan_starter, label: "Starter", group: "plan"
+button "Go", disabled: @count == 0, on_tap: :go
+text @name <> "!"
+```
+
+Works with operators (`==`, `!=`, `>`, `and`, `||`, `<>`, `+`, …) and function
+calls (`String.starts_with?(@name, "A")`), including inside `for` bodies
+(`item.id == @selected_id`).
+
 ### Computed props (`compute/1`)
 
-Any 1-arity fn prop runs with live assigns at render time:
+Use `compute/1` for ref-free or complex logic that can't be expressed as a
+ref-bearing expression:
 
 ```elixir
 text text: compute(fn assigns ->
@@ -224,9 +241,6 @@ text text: compute(fn assigns ->
       end
     end)
 ```
-
-Use for formatting, derived colours, and conditions that need more than a
-bare ref.
 
 ### Local components (`defui`)
 
@@ -345,11 +359,14 @@ Condition rules:
 | Loop variable / path | `item.done`, `item.score >= @threshold` |
 | Plain literal | `true`, `"x"` |
 | Operators | `and`/`or`/`not`, `&&`/`||`/`!`, `==`/`!=`/`<`/`<=`/`>`/`>=`, `in` |
+| Ref-bearing expression | `@count > 0 and @enabled`, `String.starts_with?(@name, "A")` |
 | compute function | `compute(fn assigns -> map_size(assigns[:errors] || %{}) > 0 end)` |
 
 Conditions evaluate at render time, per row inside `for` (`if @flag` uses
-current assigns; `if item.done` uses the loop item). Arbitrary calls (e.g.
-`Map.get(@x, :k) == nil`) are rejected at compile time — wrap them in
+current assigns; `if item.done` uses the loop item). Any Elixir expression that
+contains at least one `@ref`, in-scope loop variable, or `defui` arg is allowed
+(e.g. `@count > 0`, `item.id == @selected_id`, `String.starts_with?(@name, "A")`).
+Ref-free expressions that are not plain literals are rejected — wrap them in
 `compute/1`.
 
 Loop rules:
@@ -910,7 +927,7 @@ delete both functions; compile — strictness flags anything mistranslated.
 | Inventing props (`weight:`, `color:` on text) | Compile error with Did-you-mean | Registry names: `font_weight:`, `text_color:` |
 | `text_field value: x` | No such prop — silently-bound state never shows | `text_field text: x` |
 | `on_tap: "save"` (string) | Compile error — handlers are atoms | `on_tap: :save` |
-| Complex function-call conditions (`Map.get(@x,:k)==nil`) | Compile error | Wrap in `compute(fn assigns -> … end)` (comparison/boolean operators work directly) |
+| Ref-free function-call expression (`String.upcase("x")`) | Compile error | Use a `@ref`/loop/defui arg inside it, or wrap in `compute(fn assigns -> … end)` |
 | Unkeyed `for` over editable rows | Whole-list rebuilds on change | Add `id: item.id` |
 | Undeclared `@ref` | Warns; renders empty until declared | Declare the attribute |
 | `dala do … end` wrapper | Deprecated | Flat sections |
@@ -928,7 +945,7 @@ When generating a new screen module, verify:
 - [ ] Every prop exists in the registry (typos fail the build)
 - [ ] Value components bind via `text:` / `value:` / etc. exactly as tabled
 - [ ] Every `@ref` matches a declared attribute (or `@safe_area`)
-- [ ] Conditions are refs, literals, or `compute/1`
+- [ ] Conditions/prop expressions with refs are fine; ref-free complex logic uses `compute/1`
 - [ ] Keyed `for` loops for editable collections
 - [ ] One `handle_event/3` clause per referenced event atom (incl. tuples)
 - [ ] No manual `mount/3` / `render/1`

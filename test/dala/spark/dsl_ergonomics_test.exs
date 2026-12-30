@@ -311,7 +311,7 @@ defmodule Dala.Spark.DslErgonomicsTest do
       assert 3 in texts(tree3)
     end
 
-    test "unsupported condition expressions fail with compute guidance and a line" do
+    test "unsupported ref-free condition expressions fail with compute guidance and a line" do
       error =
         assert_raise CompileError, fn ->
           Code.compile_string(
@@ -322,7 +322,7 @@ defmodule Dala.Spark.DslErgonomicsTest do
                 attribute :x, :map, default: %{}
               end
               screen name: :bad_condition do
-                if Map.get(@x, :k) == nil do
+                if String.upcase("x") == "Y" do
                   text "nope"
                 end
               end

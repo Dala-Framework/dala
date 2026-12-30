@@ -91,11 +91,28 @@ defmodule Dala.Spark.Transformers.Render.Markers do
 
   def substitute_markers({:loop_ref, _marker}, item, _assigns), do: item
 
+  def substitute_markers({:op, op, args}, item, assigns) when is_list(args),
+    do: {:op, op, Enum.map(args, &substitute_markers(&1, item, assigns))}
+
+  def substitute_markers({:map_ir, pairs}, item, assigns) when is_list(pairs) do
+    {:map_ir,
+     Enum.map(pairs, fn {k, v} ->
+       {substitute_markers(k, item, assigns), substitute_markers(v, item, assigns)}
+     end)}
+  end
+
   def substitute_markers({a, b}, item, assigns),
     do: {substitute_markers(a, item, assigns), substitute_markers(b, item, assigns)}
 
   def substitute_markers({:{}, meta, elems}, item, assigns),
     do: {:{}, meta, Enum.map(elems, &substitute_markers(&1, item, assigns))}
+
+  # Generic AST expression node (ref-bearing expression).
+  def substitute_markers({form, meta, args}, item, assigns)
+      when is_list(meta) and is_list(args) do
+    {substitute_markers(form, item, assigns), meta,
+     Enum.map(args, &substitute_markers(&1, item, assigns))}
+  end
 
   def substitute_markers(value, item, assigns) when is_list(value),
     do: Enum.map(value, &substitute_markers(&1, item, assigns))

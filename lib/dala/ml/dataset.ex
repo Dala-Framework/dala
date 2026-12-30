@@ -1,4 +1,6 @@
 defmodule Dala.ML.Dataset do
+  @compile {:no_warn_undefined, [Nx]}
+
   @moduledoc """
   Modality-agnostic supervised dataset for Dala ML.
 

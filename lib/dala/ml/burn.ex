@@ -1,6 +1,21 @@
 defmodule Dala.ML.Burn do
   require Logger
 
+  @compile {:no_warn_undefined,
+            [
+              ExBurn,
+              ExBurn.BurnBridge,
+              ExBurn.CubeclBridge,
+              ExBurn.Defn.Compiler,
+              ExBurn.Error,
+              ExBurn.Model,
+              ExBurn.NifHelper,
+              ExBurn.Serving,
+              ExBurn.Tensor,
+              ExBurn.Training,
+              Nx.Defn
+            ]}
+
   @moduledoc """
   Dala integration for the [Burn](https://burn.dev) deep learning framework.
 

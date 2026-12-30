@@ -1,4 +1,6 @@
 defmodule Dala.ML.Pipeline do
+  @compile {:no_warn_undefined, [Axon, Nx]}
+
   @moduledoc false
 
   alias Dala.ML.{Dataset, Model, Text, Training, Unstructured, Vision}

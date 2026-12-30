@@ -1,4 +1,7 @@
 defmodule Dala.Media.Gpu.Processor do
+  @compile {:no_warn_undefined,
+            [ExCubecl, ExCubecl.Audio, ExCubecl.Filter, ExCubecl.Media, ExCubecl.Transcode, ExCubecl.Video]}
+
   @moduledoc """
   GPU-accelerated media processing via EXCubeCL.
 

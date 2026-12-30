@@ -1,4 +1,6 @@
 defmodule Dala.ML.Training do
+  @compile {:no_warn_undefined, [Axon, Axon.Loop, Axon.Losses, Polaris.Optimizers, Nx]}
+
   @moduledoc """
   On-device training support for Dala ML.
 

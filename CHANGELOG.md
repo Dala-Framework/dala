@@ -5,6 +5,26 @@ All notable changes to Dala are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.16.0]
+
+### Added
+
+- **Screen DSL inline expressions** — component prop values and `if`/`unless`
+  conditions / `for` filter-id expressions now accept general ref-bearing
+  Elixir expressions evaluated at render time (e.g.
+  `selected: @plan == "starter"`, `@count + 1`, `!@flag`, string
+  interpolation with refs), removing the need for `compute/1` in common cases.
+  Ref-free unsupported expressions still fail with actionable guidance pointing
+  to `@ref` or `compute/1`.
+
+### Fixed
+
+- **Clean compile without optional ML/GPU deps** — added per-module
+  `@compile {:no_warn_undefined, [...]}` annotations for optional `Nx`/`Axon`/
+  `Polaris`/`ExBurn`/`ExCubecl` references across ML, GPU, and media modules so
+  `mix compile` no longer emits undefined-module warning noise when optional
+  dependencies are not loaded.
+
 ## [0.15.1]
 
 ### Fixed

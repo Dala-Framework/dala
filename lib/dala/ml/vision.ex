@@ -1,4 +1,6 @@
 defmodule Dala.ML.Vision do
+  @compile {:no_warn_undefined, [Axon, Nx]}
+
   @moduledoc """
   Vision training pipeline for Dala ML.
 

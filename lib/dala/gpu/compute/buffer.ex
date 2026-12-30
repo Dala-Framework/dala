@@ -1,4 +1,6 @@
 defmodule Dala.Gpu.Compute.Buffer do
+  @compile {:no_warn_undefined, [ExCubecl]}
+
   @moduledoc """
   Typed wrapper around EXCubeCL GPU buffers.
 

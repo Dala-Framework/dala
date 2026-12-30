@@ -1,5 +1,6 @@
 defmodule Dala.Ml.Nx do
-  @compile {:nowarn_undefined, [:Nx]}
+  @compile {:no_warn_undefined, [Nx, Axon]}
+
   @moduledoc """
   Nx integration helpers for Dala.
 

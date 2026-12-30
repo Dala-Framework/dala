@@ -142,6 +142,14 @@ defmodule Dala.Spark.Transformers.Render do
   defp collect_refs({a, b}, acc, line), do: collect_refs([a, b], acc, line)
   defp collect_refs({:{}, _meta, elems}, acc, line), do: collect_refs(elems, acc, line)
 
+  # Generic AST expression node (ref-bearing expression). Walk form and args so
+  # undeclared @ref warnings still fire inside expressions.
+  defp collect_refs({form, meta, args}, acc, line) when is_list(meta) and is_list(args) do
+    acc
+    |> then(&collect_refs(form, &1, line))
+    |> then(&collect_refs(args, &1, line))
+  end
+
   defp collect_refs(value, acc, line) when is_binary(value) do
     matches =
       Regex.scan(@at_ref_regex, value, capture: :all_but_first)

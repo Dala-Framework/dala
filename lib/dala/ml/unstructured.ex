@@ -1,4 +1,6 @@
 defmodule Dala.ML.Unstructured do
+  @compile {:no_warn_undefined, [Axon]}
+
   @moduledoc """
   Unstructured/tabular training pipeline for Dala ML.
 

@@ -1,4 +1,6 @@
 defmodule Dala.Gpu.Compute.Kernel do
+  @compile {:no_warn_undefined, [ExCubecl]}
+
   @moduledoc """
   Kernel execution and registry for GPU compute.
 

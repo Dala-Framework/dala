@@ -517,14 +517,15 @@ end
 ```
 
 - Conditions accept attribute refs (`@count`, `@user.active`), loop variables,
-  literals, and `compute(fn assigns -> ... end)`, combined with boolean and
-  comparison operators: `and`/`or`/`not`, `&&`/`||`/`!`, `==`/`!=`/`===`/`!==`,
-  `<`/`<=`/`>`/`>=`, and `in`. For example `if @count > 0 do ... end` and
-  `unless @loading or @error do ... end`.
+  literals, and any Elixir expression that contains at least one `@ref`, in-scope
+  loop variable, or `defui` arg. This includes boolean/comparison operators
+  (`and`/`or`/`not`, `&&`/`||`/`!`, `==`/`!=`/`===`/`!==`, `<`/`<=`/`>`/`>=`,
+  `in`), other operators (`<>`, `+`, …), and function calls such as
+  `String.starts_with?(@name, "A")`.
 - Conditions are evaluated at render time per row when used inside `for`, so
   `if item.done do ... end` sees the loop item and `if @flag` sees current
   assigns.
-- Arbitrary calls (`Map.get(@x, :k) == nil`) are rejected at compile time
+- Ref-free expressions that are not plain literals are rejected at compile time
   with guidance — wrap them in `compute/1`.
 - Branches hold full DSL content and splice into the parent's children;
   both branches are optional.
@@ -636,9 +637,24 @@ Component modules may import other component modules with
 `use Dala.Spark.Components, components: [...]`; circular imports fail
 compilation. Arity checks and handler verification cover imported components.
 
+## Inline ref expressions
+
+Simple ref-bearing expressions work directly in prop values (no `compute/1` wrapper):
+
+```elixir
+radio selected: @plan == "starter", on_select: :plan_starter, label: "Starter", group: "plan"
+button "Go", disabled: @count == 0, on_tap: :go
+text @name <> "!"
+```
+
+Any Elixir expression containing at least one `@ref`, in-scope loop variable,
+or `defui` arg is evaluated at render time against current assigns/bindings.
+This works in prop values, `if`/`unless` conditions, and `for` filters/ids.
+
 ## Derived values: `compute/1`
 
-Any 1-arity function in a prop position runs with live assigns at render time:
+Use `compute/1` for ref-free or complex logic that can't be expressed as a
+ref-bearing expression:
 
 ```elixir
 text text: compute(fn assigns ->
@@ -650,10 +666,8 @@ text text: compute(fn assigns ->
   text_color: compute(fn assigns -> (assigns[:score] || 0) > 50 && :success || :error end)
 ```
 
-Use it for formatting, derived colours, and conditions that need more than a
-bare ref or a built-in operator. It replaces the old pattern of pre-computing
-display strings in handlers. For values reused across multiple props or rows,
-prefer a `computed` attribute.
+It runs with live assigns at render time. For values reused across multiple
+props or rows, prefer a `computed` attribute.
 
 ## Events
 
@@ -730,7 +744,7 @@ See `guides/message_bus.md` for the canonical envelope contract.
 | Prop not in the component's registry list | `unknown prop :weight on :text. Did you mean :font_weight?` | **Error** (build fails) |
 | Prop-call inside a container (`column do gap 8 end`) | `:gap is a prop of :column … pass it as a keyword argument` | **Error** |
 | Unknown component name | `Unknown component :buttn …` | **Error** |
-| Condition that isn't a ref/literal/operator/compute | guidance to wrap in `compute/1` | **Error** |
+| Ref-free expression in prop/condition (no `@ref`/loop/defui arg) | guidance to use a ref or wrap in `compute/1` | **Error** |
 | Unsupported `for` clause (multiple generators, `into:`, unknown option) | actionable message naming supported options | **Error** |
 | Duplicate `screen` block or duplicate attribute | error naming the conflict | **Error** |
 | Attribute type outside the seven allowed | invalid-type message | **Error** |
