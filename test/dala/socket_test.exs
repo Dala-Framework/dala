@@ -23,6 +23,30 @@ defmodule Dala.SocketTest do
       socket = Socket.new(MyScreen, platform: :ios)
       assert socket.__dala__.platform == :ios
     end
+
+    test "defaults component context to nil" do
+      socket = Socket.new(MyScreen)
+
+      assert Socket.screen_pid(socket) == nil
+      assert Socket.component_id(socket) == nil
+    end
+
+    test "stores screen_pid and component_id context options" do
+      screen = self()
+      socket = Socket.new(MyScreen, screen_pid: screen, component_id: :chart)
+
+      assert Socket.screen_pid(socket) == screen
+      assert Socket.component_id(socket) == :chart
+      assert socket.__dala__.screen_pid == screen
+      assert socket.__dala__.component_id == :chart
+    end
+
+    test "context helpers are safe when the keys are absent from __dala__" do
+      socket = %Socket{assigns: %{}, __dala__: %{}}
+
+      assert Socket.screen_pid(socket) == nil
+      assert Socket.component_id(socket) == nil
+    end
   end
 
   describe "assign/3 — single key/value" do

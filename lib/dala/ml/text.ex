@@ -6,6 +6,12 @@ defmodule Dala.ML.Text do
   sequence encoding with padding/truncation/masks, labeled text dataset loading
   from pairs, CSV, or JSONL, and an Axon text-classification model preset.
 
+  Dataset metadata stores the vocabulary and full sequence-encoding settings
+  (`max_length`, `padding_side`, `truncation_side`, `pad_id`, `unk_id`) so raw
+  text can be encoded identically for validation and inference. `from_pairs/2`,
+  `from_csv/2`, and `from_jsonl/2` accept `:classes` or `:label_to_index` to
+  reuse a training label mapping when building validation or prediction data.
+
   ## Examples
 
       vocab = Dala.ML.Text.Vocabulary.build(["the cat sat", "the dog sat"])
@@ -305,27 +311,94 @@ defmodule Dala.ML.Text do
         explicit_vocab ||
           build_vocab_from_texts(texts, opts, vocab_opts_override)
 
-      classes = labels |> Enum.uniq() |> Enum.sort()
-      label_to_index = classes |> Enum.with_index() |> Map.new()
-      target_ids = Enum.map(labels, &Map.fetch!(label_to_index, &1))
+      with {:ok, classes, label_to_index} <- resolve_classes(labels, opts),
+           {:ok, target_ids} <- encode_labels(labels, label_to_index) do
+        max_length = Keyword.get(opts, :max_length, 64)
+        encoding_opts = encoding_options(opts, max_length)
+        ids = encode_batch(texts, vocab, encoding_opts)
+        targets = Nx.tensor(target_ids, type: :s64)
 
-      max_length = Keyword.get(opts, :max_length, 64)
-      encoding_opts = encoding_options(opts, max_length)
-      ids = encode_batch(texts, vocab, encoding_opts)
-      targets = Nx.tensor(target_ids, type: :s64)
+        metadata = %{
+          modality: :text,
+          task: :classification,
+          vocab: vocab,
+          classes: classes,
+          label_to_index: label_to_index,
+          max_length: max_length,
+          padding_side: Keyword.get(encoding_opts, :padding_side, :right),
+          truncation_side: Keyword.get(encoding_opts, :truncation_side, :right),
+          pad_id: Keyword.get(encoding_opts, :pad_id, Vocabulary.pad_id(vocab)),
+          unk_id: Keyword.get(encoding_opts, :unk_id, Vocabulary.unk_id(vocab))
+        }
 
-      metadata = %{
-        modality: :text,
-        task: :classification,
-        vocab: vocab,
-        classes: classes,
-        label_to_index: label_to_index,
-        max_length: max_length
-      }
-
-      {:ok, Dataset.new(ids, targets, metadata)}
+        {:ok, Dataset.new(ids, targets, metadata)}
+      else
+        {:error, _} = error -> error
+      end
     rescue
       e -> {:error, Exception.message(e)}
+    end
+  end
+
+  defp resolve_classes(labels, opts) do
+    cond do
+      Keyword.has_key?(opts, :label_to_index) ->
+        label_to_index = normalize_label_to_index(Keyword.get(opts, :label_to_index))
+
+        classes =
+          label_to_index |> Enum.sort_by(fn {_label, id} -> id end) |> Enum.map(&elem(&1, 0))
+
+        {:ok, classes, label_to_index}
+
+      Keyword.has_key?(opts, :classes) ->
+        classes =
+          opts
+          |> Keyword.get(:classes)
+          |> Enum.map(&normalize_label/1)
+          |> Enum.uniq()
+
+        if classes == [] do
+          {:error, "classes must not be empty"}
+        else
+          {:ok, classes, classes |> Enum.with_index() |> Map.new()}
+        end
+
+      true ->
+        classes = labels |> Enum.uniq() |> Enum.sort()
+        {:ok, classes, classes |> Enum.with_index() |> Map.new()}
+    end
+  end
+
+  defp normalize_label_to_index(label_to_index) when is_map(label_to_index) do
+    Map.new(label_to_index, fn {label, id} -> {normalize_label(label), id} end)
+  end
+
+  defp normalize_label_to_index(label_to_index) when is_list(label_to_index) do
+    Map.new(label_to_index, fn {label, id} -> {normalize_label(label), id} end)
+  end
+
+  defp normalize_label(label) when is_binary(label), do: label
+  defp normalize_label(label) when is_atom(label) and not is_nil(label), do: to_string(label)
+  defp normalize_label(label) when is_number(label), do: to_string(label)
+  defp normalize_label(label), do: inspect(label)
+
+  defp encode_labels(labels, label_to_index) do
+    labels
+    |> Enum.with_index(1)
+    |> Enum.reduce_while({:ok, []}, fn {label, index}, {:ok, acc} ->
+      case Map.fetch(label_to_index, label) do
+        {:ok, id} ->
+          {:cont, {:ok, [id | acc]}}
+
+        :error ->
+          {:halt,
+           {:error,
+            "unknown label #{inspect(label)} at pair #{index}; expected one of #{inspect(Map.keys(label_to_index) |> Enum.sort())}"}}
+      end
+    end)
+    |> case do
+      {:ok, ids} -> {:ok, Enum.reverse(ids)}
+      {:error, _} = error -> error
     end
   end
 

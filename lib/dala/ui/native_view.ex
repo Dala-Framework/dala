@@ -56,7 +56,10 @@ defmodule Dala.Ui.NativeView do
 
       Dala.Ui.Widgets.native_view(MyApp.ChartComponent, id: :revenue_chart, data: @points)
 
-  The `:id` must be unique per screen. Duplicate ids on the same screen raise at render time.
+  The `:id` must be unique per screen across component modules. Duplicate
+  ids on the same screen raise at registration/render time. The component
+  socket exposes its owner screen pid and component id through
+  `Dala.Socket.screen_pid/1` and `Dala.Socket.component_id/1`.
 
   ## Stateless components
 
@@ -93,12 +96,49 @@ defmodule Dala.Ui.NativeView do
   @callback handle_event(event :: String.t(), payload :: map(), socket :: Dala.Socket.t()) ::
               {:noreply, Dala.Socket.t()}
 
+  @doc """
+  Optional callback for canonical UI events.
+
+  When a component implements `handle_event/4`, canonical
+  `{:dala_event, %Dala.Event.Address{}, event, payload}` envelopes are
+  delivered here as `handle_event(address, event, payload, socket)` (for
+  example when a widget uses `target: {:component, id}`). Components without
+  it receive the envelope through `handle_info/2`. Native component string
+  events continue to use `handle_event/3`.
+  """
+  @callback handle_event(
+              address :: Dala.Event.Address.t(),
+              event :: atom(),
+              payload :: term(),
+              socket :: Dala.Socket.t()
+            ) ::
+              {:noreply, Dala.Socket.t()} | {:reply, term(), Dala.Socket.t()}
+
   @callback handle_info(message :: term(), socket :: Dala.Socket.t()) ::
               {:noreply, Dala.Socket.t()}
 
+  @doc """
+  Optional callback for canonical contract messages.
+
+  When a component implements `handle_message/2`, canonical
+  `{:dala_message, %Dala.Message{}}` envelopes (direct or classified at
+  ingress in `message_delivery: :envelope` mode) are delivered here with the
+  unwrapped `%Dala.Message{}` struct instead of `handle_info/2`. Components
+  without it keep existing `handle_info/2` delivery.
+  """
+  @callback handle_message(Dala.Message.t(), Dala.Socket.t()) ::
+              {:noreply, Dala.Socket.t()} | {:reply, term(), Dala.Socket.t()}
+
   @callback terminate(reason :: term(), socket :: Dala.Socket.t()) :: term()
 
-  @optional_callbacks [update: 2, handle_event: 3, handle_info: 2, terminate: 2]
+  @optional_callbacks [
+    update: 2,
+    handle_event: 3,
+    handle_event: 4,
+    handle_info: 2,
+    handle_message: 2,
+    terminate: 2
+  ]
 
   defmacro __using__(opts) do
     delivery = Keyword.get(opts, :message_delivery, :legacy)
@@ -236,7 +276,7 @@ defmodule Dala.Ui.NativeView do
         Dala.Ui.NativeView.Server.update(pid, props)
         pid
 
-      {:error, :not_found} ->
+      {:error, reason} when reason in [:not_found, :dead_target] ->
         {:ok, pid} =
           Dala.Ui.NativeView.Server.start(
             module: module,

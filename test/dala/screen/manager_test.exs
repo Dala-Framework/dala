@@ -98,6 +98,80 @@ defmodule Dala.Screen.ManagerTest do
     end
   end
 
+  describe "resolve/1 and info/1" do
+    test "resolves a live screen by pid, id, and name" do
+      pid = spawn(fn -> Process.sleep(:infinity) end)
+      on_exit(fn -> if Process.alive?(pid), do: Process.exit(pid, :kill) end)
+      :ok = Dala.Screen.Manager.register(701, :resolve_screen, pid, TestScreen)
+
+      assert {:ok, ^pid} = Dala.Screen.Manager.resolve(pid)
+      assert {:ok, ^pid} = Dala.Screen.Manager.resolve(701)
+      assert {:ok, ^pid} = Dala.Screen.Manager.resolve(:resolve_screen)
+    end
+
+    test "returns not_found for missing and invalid identifiers" do
+      assert {:error, :not_found} = Dala.Screen.Manager.resolve(999)
+      assert {:error, :not_found} = Dala.Screen.Manager.resolve(:missing_screen)
+      assert {:error, :not_found} = Dala.Screen.Manager.resolve(self())
+      assert {:error, :not_found} = Dala.Screen.Manager.resolve("not_an_identifier")
+      assert {:error, :not_found} = Dala.Screen.Manager.resolve(nil)
+    end
+
+    test "returns dead_target and cleans stale registry entries" do
+      pid =
+        spawn(fn ->
+          receive do
+            :stop -> :ok
+          end
+        end)
+
+      :ok = Dala.Screen.Manager.register(702, :dead_screen, pid, TestScreen)
+      :sys.suspend(Dala.Screen.Manager)
+
+      try do
+        ref = Process.monitor(pid)
+        send(pid, :stop)
+        assert_receive {:DOWN, ^ref, :process, ^pid, _}, 500
+
+        assert {:error, :dead_target} = Dala.Screen.Manager.resolve(:dead_screen)
+        assert Dala.Screen.Manager.list() == []
+      after
+        :sys.resume(Dala.Screen.Manager)
+      end
+    end
+
+    test "info/1 returns screen metadata and errors for missing or dead screens" do
+      pid = spawn(fn -> Process.sleep(:infinity) end)
+      on_exit(fn -> if Process.alive?(pid), do: Process.exit(pid, :kill) end)
+      :ok = Dala.Screen.Manager.register(703, :info_screen, pid, TestScreen)
+
+      assert {:ok, %{id: 703, name: :info_screen, pid: ^pid, module: TestScreen}} =
+               Dala.Screen.Manager.info(pid)
+
+      assert {:error, :not_found} = Dala.Screen.Manager.info(self())
+      assert {:error, :not_found} = Dala.Screen.Manager.info(:not_a_pid)
+
+      dead =
+        spawn(fn ->
+          receive do
+            :stop -> :ok
+          end
+        end)
+
+      :ok = Dala.Screen.Manager.register(704, :dead_info, dead, TestScreen)
+      :sys.suspend(Dala.Screen.Manager)
+
+      try do
+        ref = Process.monitor(dead)
+        send(dead, :stop)
+        assert_receive {:DOWN, ^ref, :process, ^dead, _}, 500
+        assert {:error, :dead_target} = Dala.Screen.Manager.info(dead)
+      after
+        :sys.resume(Dala.Screen.Manager)
+      end
+    end
+  end
+
   describe "dispatch/2" do
     test "sends message to screen by pid" do
       parent = self()

@@ -1026,32 +1026,33 @@ defmodule Dala.PluginTest do
 
   describe "Mix task dala.plugin.new" do
     test "generates plugin scaffold files" do
+      old_shell = Mix.shell()
       Mix.shell(Mix.Shell.Process)
       send(self(), {:mix_shell_input, :yes})
 
-      Mix.Tasks.Dala.Plugin.New.run(["dala_test_plugin"])
+      try do
+        Mix.Tasks.Dala.Plugin.New.run(["dala_test_plugin"])
 
-      assert File.exists?("dala_test_plugin/mix.exs")
-      assert File.exists?("dala_test_plugin/lib/test_plugin.ex")
-      assert File.exists?("dala_test_plugin/native/rust/src/lib.rs")
-      assert File.exists?("dala_test_plugin/ios/test_plugin.h")
-      assert File.exists?("dala_test_plugin/android/src/main/java/com/dala/test_plugin.java")
-      assert File.exists?("dala_test_plugin/test/test_plugin_test.exs")
-      assert File.exists?("dala_test_plugin/README.md")
+        assert File.exists?("dala_test_plugin/mix.exs")
+        assert File.exists?("dala_test_plugin/lib/test_plugin.ex")
+        assert File.exists?("dala_test_plugin/native/rust/src/lib.rs")
+        assert File.exists?("dala_test_plugin/ios/test_plugin.h")
+        assert File.exists?("dala_test_plugin/android/src/main/java/com/dala/test_plugin.java")
+        assert File.exists?("dala_test_plugin/test/test_plugin_test.exs")
+        assert File.exists?("dala_test_plugin/README.md")
 
-      # Verify mix.exs contains correct app name
-      mix_content = File.read!("dala_test_plugin/mix.exs")
-      assert mix_content =~ ":dala_test_plugin"
+        # Verify mix.exs contains correct app name
+        mix_content = File.read!("dala_test_plugin/mix.exs")
+        assert mix_content =~ ":dala_test_plugin"
 
-      # Verify lib module compiles
-      lib_content = File.read!("dala_test_plugin/lib/test_plugin.ex")
-      assert lib_content =~ "use Dala.Plugin"
-      assert lib_content =~ "component \"test_plugin\""
-
-      # Cleanup
-      File.rm_rf!("dala_test_plugin")
-    after
-      File.rm_rf!("dala_test_plugin")
+        # Verify lib module compiles
+        lib_content = File.read!("dala_test_plugin/lib/test_plugin.ex")
+        assert lib_content =~ "use Dala.Plugin"
+        assert lib_content =~ "component \"test_plugin\""
+      after
+        Mix.shell(old_shell)
+        File.rm_rf!("dala_test_plugin")
+      end
     end
 
     test "generates plugin with custom name prefix" do
@@ -1071,16 +1072,21 @@ defmodule Dala.PluginTest do
     end
 
     test "shows usage when no name provided" do
+      old_shell = Mix.shell()
       Mix.shell(Mix.Shell.Process)
 
-      Mix.Tasks.Dala.Plugin.New.run([])
+      try do
+        Mix.Tasks.Dala.Plugin.New.run([])
 
-      receive do
-        {:mix_shell, :error, [message]} ->
-          assert message =~ "Usage:"
+        receive do
+          {:mix_shell, :error, [message]} ->
+            assert message =~ "Usage:"
+        after
+          100 ->
+            flunk("Expected error message not received")
+        end
       after
-        100 ->
-          flunk("Expected error message not received")
+        Mix.shell(old_shell)
       end
     end
   end

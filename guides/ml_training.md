@@ -7,6 +7,43 @@ provides modality-specific data pipelines that all produce a shared
 `Dala.ML.Dataset` value. Datasets convert to the `{inputs, targets}` tuple
 expected by both Axon and ExBurn.
 
+## High-level API (raw data -> model -> prediction)
+
+For most apps, use the unified facade. It handles preprocessing, splits, model
+presets, training, prediction, evaluation, and portable model artifacts.
+
+```elixir
+# Tabular
+records = [
+  %{"age" => 20, "plan" => "basic", "churned" => "no"},
+  %{"age" => 42, "plan" => "pro", "churned" => "yes"}
+]
+
+{:ok, model} = Dala.ML.fit_tabular(records, target: "churned", epochs: 5)
+{:ok, pred} = Dala.ML.predict(model, %{"age" => 31, "plan" => "pro"})
+#=> {:ok, %{label: "yes", confidence: 0.91, scores: %{"no" => 0.09, "yes" => 0.91}}}
+
+# Text
+pairs = [{"good movie", "pos"}, {"bad movie", "neg"}]
+{:ok, text_model} = Dala.ML.fit_text(pairs, epochs: 5, max_length: 32)
+{:ok, text_pred} = Dala.ML.predict(text_model, "great film")
+
+# Vision
+{:ok, vision_model} = Dala.ML.fit_vision("priv/training/images", epochs: 3)
+{:ok, vision_pred} = Dala.ML.predict(vision_model, "priv/training/images/cat/one.png")
+
+# Evaluate / persist
+{:ok, metrics} = Dala.ML.evaluate(model, records)
+:ok = Dala.ML.save(model, "model.dmlm")
+{:ok, loaded} = Dala.ML.load("model.dmlm")
+```
+
+`Dala.ML.fit/2` can infer modality for common sources (map records, labeled text
+pairs, image directories) or accept `modality: :tabular | :text | :vision`.
+Backend inference handles can be created with
+`Dala.ML.Model.from_axon/2`, `from_exburn/2`, `load_coreml/2`, and
+`load_onnx/2`, then used with `Dala.ML.predict/2` / `predict_batch/3`.
+
 ## Dataset basics
 
 ```elixir

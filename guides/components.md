@@ -880,6 +880,39 @@ A search input bar with placeholder and callbacks. Maps to `SearchBar` on Compos
 search_bar(placeholder: "Search...", on_change: {self(), :search_changed}, on_submit: {self(), :search_submitted})
 ```
 
+## Native view components
+
+`Dala.Ui.NativeView` components are stateful Elixir processes paired with a
+platform-native view. Declare them with `native_view(MyComponent, id: :chart,
+...)`.
+
+### Component identity and uniqueness
+
+A component's socket exposes its owner screen pid and component id via
+`Dala.Socket.screen_pid(socket)` and `Dala.Socket.component_id(socket)`
+(also available in `socket.__dala__`):
+
+```elixir
+def mount(props, socket) do
+  screen_pid = Dala.Socket.screen_pid(socket)  # owner screen process
+  id = Dala.Socket.component_id(socket)        # e.g. :chart
+  {:ok, socket}
+end
+```
+
+Component ids must be unique per screen **across component modules**.
+Registering a second active component with the same `{screen_pid, id}` raises
+an `ArgumentError` from `Dala.Ui.NativeView.Registry.register/4` naming the
+duplicate id, screen pid, and modules instead of creating an ambiguous target.
+Stale registrations for dead component pids are cleaned up automatically on
+lookup/reconcile or explicitly with `Dala.Ui.NativeView.Registry.cleanup_dead/2`.
+
+Resolve active components by id through `Dala.ComponentRegistry.lookup_by_id/2`
+(or `Dala.Ui.NativeView.Registry.lookup_by_id/2`), which returns
+`{:ok, component_pid}`, `{:error, :not_found}` for unknown ids (or a stopped
+registry), or `{:error, :dead_target}` after cleaning up a stale entry.
+`Dala.ComponentRegistry.lookup/3` still resolves by `{screen_pid, id, module}`.
+
 ## Event handler conventions
 
 In DSL style, event handlers are atoms that map directly to `handle_event/3` clauses:

@@ -177,6 +177,58 @@ defmodule Dala.Ui.NativeViewTest do
     end
   end
 
+  describe "component socket context" do
+    defmodule ContextComponent do
+      use Dala.Ui.NativeView
+
+      def mount(props, socket) do
+        send(
+          props[:parent],
+          {:mount_context, self(), Dala.Socket.screen_pid(socket),
+           Dala.Socket.component_id(socket)}
+        )
+
+        {:ok, Dala.Socket.assign(socket, :parent, props[:parent])}
+      end
+
+      def render(assigns), do: %{context: assigns[:context]}
+
+      def handle_info(message, socket) do
+        send(
+          socket.assigns.parent,
+          {:handler_context, self(), Dala.Socket.screen_pid(socket),
+           Dala.Socket.component_id(socket), message}
+        )
+
+        {:noreply, socket}
+      end
+    end
+
+    test "owner screen pid and component id are available in mount and handlers" do
+      screen_pid = spawn(fn -> Process.sleep(:infinity) end)
+
+      on_exit(fn ->
+        if Process.alive?(screen_pid), do: Process.exit(screen_pid, :kill)
+      end)
+
+      {:ok, pid} =
+        Dala.Ui.NativeView.Server.start(
+          module: ContextComponent,
+          id: :context_component,
+          screen_pid: screen_pid,
+          props: %{parent: self()},
+          platform: :no_render
+        )
+
+      on_exit(fn -> if Process.alive?(pid), do: Process.exit(pid, :kill) end)
+
+      assert_receive {:mount_context, ^pid, ^screen_pid, :context_component}, 500
+
+      send(pid, :ping)
+      assert_receive {:handler_context, ^pid, ^screen_pid, :context_component, :ping}, 500
+    end
+  end
+
   describe "registry lifecycle" do
     test "duplicate ids on the same screen raise" do
       start_counter(:dup)
@@ -185,6 +237,88 @@ defmodule Dala.Ui.NativeViewTest do
       assert_raise ArgumentError, ~r/duplicate id :dup/, fn ->
         Dala.Ui.NativeView.Registry.register(self(), :dup, Counter, self())
       end
+    end
+
+    test "duplicate ids on the same screen across modules raise" do
+      {_expanded, _active, _pid} = start_counter(:cross_module_dup)
+
+      error =
+        assert_raise ArgumentError, ~r/duplicate id :cross_module_dup/, fn ->
+          Dala.Ui.NativeView.Registry.register(
+            self(),
+            :cross_module_dup,
+            ContextComponent,
+            self()
+          )
+        end
+
+      message = Exception.message(error)
+      assert message =~ "Counter"
+      assert message =~ "ContextComponent"
+    end
+
+    test "lookup_by_id resolves across modules and reports missing/dead targets" do
+      {_expanded, _active, pid} = start_counter(:lookup_by_id)
+
+      assert {:ok, ^pid} = Dala.Ui.NativeView.Registry.lookup_by_id(self(), :lookup_by_id)
+      assert {:error, :not_found} = Dala.Ui.NativeView.Registry.lookup_by_id(self(), :missing_id)
+
+      dead = spawn(fn -> :ok end)
+      dead_ref = Process.monitor(dead)
+      assert_receive {:DOWN, ^dead_ref, :process, ^dead, _}, 500
+
+      :ok = Dala.Ui.NativeView.Registry.register(self(), :dead_id, ContextComponent, dead)
+
+      assert {:error, :dead_target} =
+               Dala.Ui.NativeView.Registry.lookup_by_id(self(), :dead_id)
+
+      assert {:error, :not_found} = Dala.Ui.NativeView.Registry.lookup_by_id(self(), :dead_id)
+    end
+
+    test "cleanup_dead removes dead entries only" do
+      {_expanded, _active, live_pid} = start_counter(:cleanup_live)
+
+      dead = spawn(fn -> :ok end)
+      dead_ref = Process.monitor(dead)
+      assert_receive {:DOWN, ^dead_ref, :process, ^dead, _}, 500
+
+      :ok = Dala.Ui.NativeView.Registry.register(self(), :cleanup_dead, Counter, dead)
+      :ok = Dala.Ui.NativeView.Registry.cleanup_dead(self(), :cleanup_dead)
+
+      assert {:error, :not_found} =
+               Dala.Ui.NativeView.Registry.lookup_by_id(self(), :cleanup_dead)
+
+      assert {:ok, ^live_pid} = Dala.Ui.NativeView.Registry.lookup(self(), :cleanup_live, Counter)
+    end
+
+    test "reconcile removes stale dead entries even when their key is active" do
+      dead = spawn(fn -> :ok end)
+      dead_ref = Process.monitor(dead)
+      assert_receive {:DOWN, ^dead_ref, :process, ^dead, _}, 500
+
+      :ok = Dala.Ui.NativeView.Registry.register(self(), :stale_active, Counter, dead)
+
+      :ok =
+        Dala.Ui.NativeView.Registry.reconcile(
+          self(),
+          MapSet.new([{:stale_active, Counter}])
+        )
+
+      assert {:error, :not_found} =
+               Dala.Ui.NativeView.Registry.lookup(self(), :stale_active, Counter)
+    end
+
+    test "registry operations are safe when the ETS table is absent" do
+      case Process.whereis(Dala.Ui.NativeView.Registry) do
+        pid when is_pid(pid) -> GenServer.stop(pid)
+        nil -> :ok
+      end
+
+      assert {:error, :not_found} = Dala.Ui.NativeView.Registry.lookup(self(), :x, Counter)
+      assert {:error, :not_found} = Dala.Ui.NativeView.Registry.lookup_by_id(self(), :x)
+      assert :ok = Dala.Ui.NativeView.Registry.cleanup_dead(self(), :x)
+      assert :ok = Dala.Ui.NativeView.Registry.deregister(self(), :x, Counter)
+      assert :ok = Dala.Ui.NativeView.Registry.reconcile(self(), MapSet.new())
     end
 
     test "re-registering the same pid is a no-op" do

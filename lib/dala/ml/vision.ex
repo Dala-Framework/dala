@@ -8,6 +8,13 @@ defmodule Dala.ML.Vision do
   preprocessing and augmentations, batch collation, and an Axon CNN classifier
   preset.
 
+  Class-folder discovery is deterministic: class directories and file paths are
+  sorted lexicographically. `pairs_from_directory/2` exposes the resolved
+  `{path, class_name}` pairs and class list for higher-level workflows that need
+  to split data before preprocessing. Dataset metadata stores preprocessing
+  settings (`size`, `normalization`, `channels`, `image_shape`) so raw images
+  can be encoded identically for validation and inference.
+
   ## Examples
 
       {:ok, dataset} =
@@ -54,6 +61,31 @@ defmodule Dala.ML.Vision do
   """
   @spec from_directory(Path.t(), keyword()) :: {:ok, Dataset.t()} | {:error, term()}
   def from_directory(root, opts \\ []) when is_binary(root) do
+    with {:ok, pairs, classes} <- pairs_from_directory(root, opts) do
+      pair_opts = Keyword.put(opts, :classes, classes)
+
+      case from_pairs(pairs, pair_opts) do
+        {:ok, dataset} ->
+          metadata = Map.put(dataset.metadata, :source, root)
+          {:ok, %{dataset | metadata: metadata}}
+
+        {:error, _} = error ->
+          error
+      end
+    end
+  end
+
+  @doc """
+  Resolves an image class directory into deterministic `{path, class_name}` pairs.
+
+  Returns `{:ok, pairs, classes}` where `classes` are the sorted class names and
+  `pairs` preserve sorted class and file order. Options:
+
+  - `:image_extensions` — Optional list of allowed file extensions (e.g. `[".ppm"]`)
+  """
+  @spec pairs_from_directory(Path.t(), keyword()) ::
+          {:ok, [{String.t(), String.t()}], [String.t()]} | {:error, term()}
+  def pairs_from_directory(root, opts \\ []) when is_binary(root) do
     cond do
       not File.dir?(root) ->
         {:error, "image directory not found: #{root}"}
@@ -69,16 +101,7 @@ defmodule Dala.ML.Vision do
           if pairs == [] do
             {:error, "no images found in directory: #{root}"}
           else
-            pair_opts = Keyword.put(opts, :classes, classes)
-
-            case from_pairs(pairs, pair_opts) do
-              {:ok, dataset} ->
-                metadata = Map.put(dataset.metadata, :source, root)
-                {:ok, %{dataset | metadata: metadata}}
-
-              {:error, _} = error ->
-                error
-            end
+            {:ok, pairs, classes}
           end
         end
     end
@@ -116,6 +139,7 @@ defmodule Dala.ML.Vision do
           classes: classes,
           label_to_index: label_to_index,
           input_shape: input_shape,
+          image_shape: Keyword.get(opts, :image_shape),
           channels: Keyword.get(opts, :channels, :last),
           normalization: Keyword.get(opts, :normalization, :minmax),
           size: Keyword.get(opts, :size, @default_size)
@@ -251,14 +275,13 @@ defmodule Dala.ML.Vision do
     extensions = Keyword.get(opts, :image_extensions)
 
     classes
-    |> Enum.with_index()
-    |> Enum.flat_map(fn {class, index} ->
+    |> Enum.flat_map(fn class ->
       class_dir = Path.join(root, class)
 
       class_dir
       |> discover_files()
       |> Enum.filter(&allowed_image_file?(&1, extensions))
-      |> Enum.map(fn path -> {path, index} end)
+      |> Enum.map(fn path -> {path, class} end)
     end)
   end
 

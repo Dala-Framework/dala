@@ -95,6 +95,68 @@ defmodule Dala.Screen.Manager do
   end
 
   @doc """
+  Resolves a screen identifier (pid, id, or name) to a live screen pid.
+
+  Returns `{:ok, pid}`, `{:error, :not_found}` if no screen matches, or
+  `{:error, :dead_target}` for a registered screen whose process is no
+  longer alive. Stale registry entries are cleaned up.
+  """
+  @spec resolve(pid() | atom() | integer()) ::
+          {:ok, pid()} | {:error, :not_found | :dead_target}
+  def resolve(identifier)
+
+  def resolve(pid) when is_pid(pid) do
+    case match_screens({:_, :_, pid, :_}) do
+      [_ | _] -> check_alive(pid)
+      [] -> {:error, :not_found}
+    end
+  end
+
+  def resolve(id) when is_integer(id) do
+    case safe_lookup(id) do
+      [{^id, _, pid, _}] -> check_alive(pid)
+      [] -> {:error, :not_found}
+    end
+  end
+
+  def resolve(name) when is_atom(name) and not is_nil(name) do
+    case match_screens({:_, name, :_, :_}) do
+      [{_, ^name, pid, _} | _] -> check_alive(pid)
+      [] -> {:error, :not_found}
+    end
+  end
+
+  def resolve(_identifier), do: {:error, :not_found}
+
+  @doc """
+  Returns registration info for a screen pid as
+  `%{id, name, pid, module}`.
+
+  Returns `{:error, :not_found}` when the pid is not registered and
+  `{:error, :dead_target}` when the registered process is no longer alive
+  (cleaning up the stale entry).
+  """
+  @spec info(pid()) ::
+          {:ok, %{id: integer(), name: atom() | nil, pid: pid(), module: module()}}
+          | {:error, :not_found | :dead_target}
+  def info(pid) when is_pid(pid) do
+    case match_screens({:_, :_, pid, :_}) do
+      [{id, name, ^pid, module} | _] ->
+        if Process.alive?(pid) do
+          {:ok, %{id: id, name: name, pid: pid, module: module}}
+        else
+          stale_delete(pid)
+          {:error, :dead_target}
+        end
+
+      [] ->
+        {:error, :not_found}
+    end
+  end
+
+  def info(_identifier), do: {:error, :not_found}
+
+  @doc """
   Sends a message to a screen identified by `identifier` (id, name, or pid).
 
   Raw terms are delivered unchanged. `%Dala.Message{}` structs (and
@@ -109,7 +171,7 @@ defmodule Dala.Screen.Manager do
   @spec dispatch(pid() | atom() | integer(), term()) :: :ok | {:error, term()}
   def dispatch(identifier, message) do
     with {:ok, payload} <- normalize_payload(message),
-         {:ok, pid} <- lookup_pid(identifier) do
+         {:ok, pid} <- resolve(identifier) do
       send(pid, payload)
       trace_payload(payload)
       :ok
@@ -149,40 +211,26 @@ defmodule Dala.Screen.Manager do
 
   defp normalize_payload(raw), do: {:ok, raw}
 
-  defp lookup_pid(pid) when is_pid(pid) do
-    case :ets.match_object(@table, {:_, :_, pid, :_}) do
-      [_ | _] ->
-        if Process.alive?(pid) do
-          {:ok, pid}
-        else
-          :ets.match_delete(@table, {:_, :_, pid, :_})
-          {:error, :dead_target}
-        end
-
-      [] ->
-        {:error, :not_found}
-    end
+  defp match_screens(pattern) do
+    if table?(), do: :ets.match_object(@table, pattern), else: []
   end
 
-  defp lookup_pid(id) when is_integer(id) do
-    case :ets.lookup(@table, id) do
-      [{^id, _, pid, _}] -> check_alive(pid)
-      [] -> {:error, :not_found}
-    end
+  defp safe_lookup(id) do
+    if table?(), do: :ets.lookup(@table, id), else: []
   end
 
-  defp lookup_pid(name) when is_atom(name) do
-    case :ets.match_object(@table, {:_, name, :_, :_}) do
-      [{_, ^name, pid, _} | _] -> check_alive(pid)
-      [] -> {:error, :not_found}
-    end
+  defp table?, do: :ets.whereis(@table) != :undefined
+
+  defp stale_delete(pid) do
+    if table?(), do: :ets.match_delete(@table, {:_, :_, pid, :_})
+    :ok
   end
 
   defp check_alive(pid) do
     if Process.alive?(pid) do
       {:ok, pid}
     else
-      :ets.match_delete(@table, {:_, :_, pid, :_})
+      stale_delete(pid)
       {:error, :dead_target}
     end
   end

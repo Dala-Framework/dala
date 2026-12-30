@@ -101,6 +101,70 @@ defmodule Dala.Message.DispatchTest do
     refute_received {:dala_message, _}
   end
 
+  describe "{:screen, identifier} targets" do
+    setup do
+      start_supervised!(Dala.Screen.Manager)
+      :ok
+    end
+
+    defp register_screen(id, name, pid) do
+      :ok = Dala.Screen.Manager.register(id, name, pid, __MODULE__)
+      pid
+    end
+
+    test "resolves screens by name, id, and pid" do
+      by_name = start_receiver(self())
+      register_screen(801, :dispatch_by_name, by_name)
+      msg_name = message(event: :by_screen_name)
+      assert :ok = Message.dispatch({:screen, :dispatch_by_name}, msg_name)
+      assert_receive {:received, {:dala_message, ^msg_name}}, 500
+
+      by_id = start_receiver(self())
+      register_screen(802, :dispatch_by_id, by_id)
+      msg_id = message(event: :by_screen_id)
+      assert :ok = Message.dispatch({:screen, 802}, msg_id)
+      assert_receive {:received, {:dala_message, ^msg_id}}, 500
+
+      by_pid = start_receiver(self())
+      register_screen(803, :dispatch_by_pid, by_pid)
+      msg_pid = message(event: :by_screen_pid)
+      assert :ok = Message.dispatch({:screen, by_pid}, msg_pid)
+      assert_receive {:received, {:dala_message, ^msg_pid}}, 500
+    end
+
+    test "returns not_found and dead_target errors without crashing emit" do
+      msg = message(event: :missing_screen)
+
+      assert {:error, :not_found} = Message.dispatch({:screen, :missing_screen}, msg)
+      assert {:error, :not_found} = Message.dispatch({:screen, 999_999}, msg)
+      assert {:error, :not_found} = Message.dispatch({:screen, spawn(fn -> :ok end)}, msg)
+
+      dead = spawn(fn -> :ok end)
+      Process.sleep(10)
+      register_screen(804, :dead_screen, dead)
+      assert {:error, :dead_target} = Message.dispatch({:screen, :dead_screen}, msg)
+
+      log =
+        capture_log(fn ->
+          assert :ok = Message.emit({:screen, :missing_screen}, msg)
+          assert :ok = Message.emit({:screen, :dead_screen}, msg)
+        end)
+
+      assert log =~ "[Dala.Message] dropping message"
+      refute_received {:dala_message, _}
+    end
+
+    test "leaves non-screen targets on the existing resolution path" do
+      receiver = start_receiver(self())
+      msg = message(event: :direct_pid)
+      assert :ok = Message.dispatch(receiver, msg)
+      assert_receive {:received, {:dala_message, ^msg}}, 500
+
+      assert {:error, {:not_registered, :never_registered_dala_target}} =
+               Message.dispatch(:never_registered_dala_target, msg)
+    end
+  end
+
   test "unknown, dead, and invalid targets fail safely and emit logs and drops" do
     msg = message()
     dead = spawn(fn -> :ok end)

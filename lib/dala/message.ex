@@ -38,6 +38,7 @@ defmodule Dala.Message do
   alias Dala.Event.Address
   alias Dala.Message.Source
 
+  import Kernel, except: [send: 2]
   require Logger
 
   @version 1
@@ -45,6 +46,13 @@ defmodule Dala.Message do
 
   @type kind :: :ui_event | :device | :platform | :pubsub | :dispatch | :internal
   @type channel :: binary() | {namespace :: atom(), key :: term()}
+
+  @type target ::
+          pid()
+          | atom()
+          | {:via, module(), term()}
+          | {:screen, pid() | atom() | integer()}
+
   @type t :: %__MODULE__{
           version: pos_integer(),
           kind: kind(),
@@ -248,13 +256,14 @@ defmodule Dala.Message do
   @doc """
   Dispatch a contract message to a resolved target.
 
-  Targets accept a pid, a registered process name, or a `{:via, mod, key}`
-  tuple. The message may be a `%Dala.Message{}`, a `{:dala_message, _}`
-  envelope, or attributes accepted by `new/1`. Returns `:ok` or
-  `{:error, reason}`; invalid messages are rejected and never delivered.
+  Targets accept a pid, a registered process name, a `{:via, mod, key}`
+  tuple, or `{:screen, identifier}` (resolved through
+  `Dala.Screen.Manager`). The message may be a `%Dala.Message{}`, a
+  `{:dala_message, _}` envelope, or attributes accepted by `new/1`. Returns
+  `:ok` or `{:error, reason}`; invalid messages are rejected and never
+  delivered.
   """
-  @spec dispatch(pid() | atom() | {:via, module(), term()}, t() | keyword() | map() | tuple()) ::
-          :ok | {:error, term()}
+  @spec dispatch(target(), t() | keyword() | map() | tuple()) :: :ok | {:error, term()}
   def dispatch(target, message) do
     case deliver(target, message) do
       {:ok, _envelope} ->
@@ -275,7 +284,7 @@ defmodule Dala.Message do
   Mirrors `Dala.Event.emit/5`: resolution or validation failures are logged
   and dropped, and the function always returns `:ok`.
   """
-  @spec emit(pid() | atom() | {:via, module(), term()}, t() | keyword() | map() | tuple()) :: :ok
+  @spec emit(target(), t() | keyword() | map() | tuple()) :: :ok
   def emit(target, message) do
     case deliver(target, message) do
       {:ok, _envelope} ->
@@ -289,6 +298,147 @@ defmodule Dala.Message do
         :ok
     end
   end
+
+  @doc """
+  Build and dispatch a `:dispatch` message to a target.
+
+  Options:
+
+    * `:source` - source struct/map/keyword list; overrides the default
+      source identity
+    * `:source_id` / `:source_kind` - convenience source overrides when
+      `:source` is not given
+    * `:channel` - typed topic or binary topic (default `{:dispatch, :direct}`)
+    * `:meta` - metadata map
+    * `:reply_to` / `:correlation_id` - metadata conveniences merged over
+      `:meta`
+
+  Returns `:ok` or `{:error, reason}`. Validation and target-resolution
+  failures are returned without delivery or tracing.
+  """
+  @spec send(target(), atom(), term(), keyword()) :: :ok | {:error, term()}
+  def send(target, event, payload \\ nil, opts \\ [])
+
+  def send(target, event, payload, opts) when is_list(opts) do
+    with {:ok, message} <- build_dispatch(event, payload, opts, {:dispatch, :direct}) do
+      dispatch(target, message)
+    end
+  end
+
+  def send(_target, _event, _payload, _opts), do: {:error, :invalid_options}
+
+  @doc """
+  Reply to a received contract message.
+
+  Unwraps and validates the original message, requires `meta.reply_to`, and
+  dispatches a new `:dispatch` message to that target. The original
+  `correlation_id` is preserved when present; `opts[:meta]` is merged and
+  `:reply_to`/`:correlation_id` options override metadata keys. The reply
+  channel defaults to the original message's channel.
+
+  Returns `:ok` or `{:error, reason}`. Missing reply-to metadata returns
+  `{:error, :missing_reply_to}`.
+  """
+  @spec reply(term(), atom(), term(), keyword()) :: :ok | {:error, term()}
+  def reply(message, event, payload \\ nil, opts \\ [])
+
+  def reply(message, event, payload, opts) when is_list(opts) do
+    with {:ok, original} <- unwrap(message),
+         {:ok, reply_to} <- reply_to(original) do
+      attrs = [
+        kind: :dispatch,
+        source: source_from_opts(opts),
+        channel: Keyword.get(opts, :channel) || original.channel,
+        event: event,
+        payload: payload,
+        meta: reply_meta(original, opts)
+      ]
+
+      with {:ok, reply_message} <- new(attrs) do
+        dispatch(reply_to, reply_message)
+      end
+    end
+  end
+
+  def reply(_message, _event, _payload, _opts), do: {:error, :invalid_options}
+
+  @doc """
+  Default source identity for the calling process.
+
+  A registered screen becomes a `:ui` source identified by its registered
+  name (or screen module when unnamed). Other processes use their registered
+  process name as a `:service` source, falling back to `:service` with id
+  `:process`.
+  """
+  @spec default_source() :: Source.t()
+  def default_source do
+    case screen_source() do
+      {:ok, source} ->
+        source
+
+      :error ->
+        case registered_process_name() do
+          nil -> %Source{kind: :service, id: :process, pid: self()}
+          name -> %Source{kind: :service, id: name, pid: self()}
+        end
+    end
+  end
+
+  @doc """
+  Resolve the source for an options keyword list.
+
+  Uses `:source` when provided, otherwise `:source_id` (with optional
+  `:source_kind`, default `:service`), otherwise `default_source/0`.
+  """
+  @spec source_from_opts(keyword()) :: term()
+  def source_from_opts(opts) when is_list(opts) do
+    case Keyword.get(opts, :source) do
+      nil ->
+        case Keyword.fetch(opts, :source_id) do
+          {:ok, id} ->
+            %Source{
+              kind: Keyword.get(opts, :source_kind, :service),
+              id: id,
+              pid: self()
+            }
+
+          :error ->
+            default_source()
+        end
+
+      source ->
+        source
+    end
+  end
+
+  @doc """
+  Build message metadata from `:meta` and the `:reply_to` /
+  `:correlation_id` convenience options.
+
+  Non-map `:meta` values are returned unchanged so `new/1` reports
+  `{:error, {:invalid_meta, value}}`.
+  """
+  @spec build_meta(keyword()) :: term()
+  def build_meta(opts) when is_list(opts) do
+    opts
+    |> Keyword.get(:meta, %{})
+    |> merge_meta(opts)
+  end
+
+  @doc """
+  Merge `:reply_to` and `:correlation_id` options into a metadata map.
+
+  Explicit options override existing keys. Non-map metadata is returned
+  unchanged so `new/1` can report a validation error.
+  """
+  @spec merge_meta(term(), keyword()) :: term()
+  def merge_meta(meta, opts) when is_map(meta) and is_list(opts) do
+    meta
+    |> put_meta_option(opts, :reply_to)
+    |> put_meta_option(opts, :correlation_id)
+  end
+
+  def merge_meta(meta, _opts), do: meta
 
   @doc """
   Convert a canonical UI event envelope to a process message.
@@ -352,11 +502,76 @@ defmodule Dala.Message do
 
   defp deliver(target, message) do
     with {:ok, {:dala_message, envelope} = wire} <- to_envelope(message),
-         {:ok, pid} <-
-           Dala.Event.Target.resolve(target, %{screen_pid: self(), component_chain: []}) do
-      send(pid, wire)
+         {:ok, pid} <- resolve_target(target) do
+      Kernel.send(pid, wire)
       Dala.Message.Trace.broadcast(envelope)
       {:ok, wire}
+    end
+  end
+
+  defp resolve_target({:screen, identifier}), do: Dala.Screen.Manager.resolve(identifier)
+
+  defp resolve_target(target) do
+    Dala.Event.Target.resolve(target, %{screen_pid: self(), component_chain: []})
+  end
+
+  defp build_dispatch(event, payload, opts, default_channel) do
+    new(
+      kind: :dispatch,
+      source: source_from_opts(opts),
+      channel: Keyword.get(opts, :channel) || default_channel,
+      event: event,
+      payload: payload,
+      meta: build_meta(opts)
+    )
+  end
+
+  defp reply_to(%__MODULE__{meta: %{reply_to: reply_to}}) when not is_nil(reply_to),
+    do: {:ok, reply_to}
+
+  defp reply_to(%__MODULE__{}), do: {:error, :missing_reply_to}
+
+  defp reply_meta(%__MODULE__{meta: original_meta}, opts) do
+    base =
+      case Keyword.get(opts, :meta, %{}) do
+        meta when is_map(meta) ->
+          preserved =
+            if Map.has_key?(original_meta, :correlation_id) do
+              %{correlation_id: Map.get(original_meta, :correlation_id)}
+            else
+              %{}
+            end
+
+          Map.merge(preserved, meta)
+
+        other ->
+          other
+      end
+
+    merge_meta(base, opts)
+  end
+
+  defp screen_source do
+    case Dala.Screen.Manager.info(self()) do
+      {:ok, %{name: name, module: module}} ->
+        {:ok, %Source{kind: :ui, id: name || module, pid: self()}}
+
+      _ ->
+        :error
+    end
+  end
+
+  defp registered_process_name do
+    case Process.info(self(), :registered_name) do
+      {:registered_name, name} when is_atom(name) and not is_nil(name) -> name
+      _ -> nil
+    end
+  end
+
+  defp put_meta_option(meta, opts, key) do
+    case Keyword.fetch(opts, key) do
+      {:ok, value} -> Map.put(meta, key, value)
+      :error -> meta
     end
   end
 

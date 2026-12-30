@@ -214,17 +214,54 @@ defmodule Dala.ML.Text.Test do
         {"good film", "pos"}
       ]
 
-      assert {:ok, %Dataset{} = dataset} = Text.from_pairs(pairs, max_length: 4)
+      assert {:ok, %Dataset{} = dataset} =
+               Text.from_pairs(pairs, max_length: 4, padding_side: :left, truncation_side: :left)
 
       assert dataset.metadata.modality == :text
       assert dataset.metadata.task == :classification
       assert dataset.metadata.classes == ["neg", "pos"]
       assert dataset.metadata.label_to_index == %{"neg" => 0, "pos" => 1}
       assert dataset.metadata.max_length == 4
+      assert dataset.metadata.padding_side == :left
+      assert dataset.metadata.truncation_side == :left
+      assert is_integer(dataset.metadata.pad_id)
+      assert is_integer(dataset.metadata.unk_id)
       assert %Vocabulary{} = dataset.metadata.vocab
       assert Nx.shape(dataset.inputs) == {3, 4}
       assert Nx.type(dataset.inputs) == {:s, 64}
       assert Nx.to_list(dataset.targets) == [1, 0, 1]
+    end
+
+    test "from_pairs accepts explicit classes and label_to_index for shared mappings" do
+      train = [{"good movie", "pos"}, {"bad movie", "neg"}]
+      assert {:ok, train_ds} = Text.from_pairs(train, max_length: 4)
+
+      assert {:ok, val_ds} =
+               Text.from_pairs([{"great film", "pos"}],
+                 vocab: train_ds.metadata.vocab,
+                 classes: train_ds.metadata.classes,
+                 max_length: 4
+               )
+
+      assert val_ds.metadata.classes == ["neg", "pos"]
+      assert Nx.to_list(val_ds.targets) == [1]
+
+      assert {:ok, mapped_ds} =
+               Text.from_pairs([{"meh", "negative"}, {"yay", "positive"}],
+                 label_to_index: %{"negative" => 0, "positive" => 1},
+                 max_length: 4
+               )
+
+      assert mapped_ds.metadata.classes == ["negative", "positive"]
+      assert Nx.to_list(mapped_ds.targets) == [0, 1]
+    end
+
+    test "from_pairs returns an error for unknown labels when classes are explicit" do
+      assert {:error, reason} =
+               Text.from_pairs([{"ok", "maybe"}], classes: ["neg", "pos"], max_length: 4)
+
+      assert reason =~ "unknown label"
+      assert reason =~ "maybe"
     end
 
     test "from_pairs accepts an explicit vocabulary (arity 2 and 3)" do

@@ -24,7 +24,7 @@ defmodule Dala.Ui.Renderer do
 
   @spec render(map() | Dala.Node.t() | nil, atom(), module() | atom(), atom(), pos_integer()) ::
           {:ok, :binary_tree} | {:error, term()}
-  def render(tree, platform, nif, transition, generation) do
+  def render(tree, _platform, nif, transition, generation) do
     {prepared, _registry, generation} = ensure_prepared(tree, generation)
     maybe_set_dispatcher(nif)
     nif.set_transition(transition)

@@ -6,6 +6,19 @@ defmodule Dala.Screen do
   """
 
   @doc """
+  Optional callback for canonical contract messages.
+
+  When a screen implements `handle_message/2`, canonical
+  `{:dala_message, %Dala.Message{}}` envelopes are delivered to this callback
+  (with the unwrapped `%Dala.Message{}` struct) instead of `handle_info/2`.
+  Screens that do not implement it keep existing `handle_info/2` delivery.
+  """
+  @callback handle_message(Dala.Message.t(), Dala.Socket.t()) ::
+              {:noreply, Dala.Socket.t()} | {:reply, term(), Dala.Socket.t()}
+
+  @optional_callbacks handle_message: 2
+
+  @doc """
   Defines a screen module.
 
   Options:
@@ -43,6 +56,50 @@ defmodule Dala.Screen do
   """
   @spec dispatch(pid(), String.t(), map()) :: :ok
   defdelegate dispatch(pid, event, params), to: Dala.Screen.Screen
+
+  @doc """
+  Send a raw term or canonical message to a screen via the screen manager.
+
+  `identifier` may be a screen pid, id, or registered name. Raw terms are
+  delivered unchanged; `%Dala.Message{}` structs and envelopes are validated
+  and delivered as `{:dala_message, message}`.
+  """
+  @spec dispatch(pid() | atom() | integer(), term()) :: :ok | {:error, term()}
+  defdelegate dispatch(identifier, message), to: Dala.Screen.Screen
+
+  @doc """
+  Build and send a validated `:dispatch` contract message to a screen.
+
+  The message source defaults to the calling screen's identity when called
+  from a screen process. Options:
+
+    * `:source` / `:source_id` / `:source_kind` - override the source identity
+    * `:channel` - topic (default `{:screen, :dispatch}`)
+    * `:meta` - metadata map
+    * `:reply_to` / `:correlation_id` - metadata conveniences
+
+  Returns `:ok`, a validation error, or a screen lookup error
+  (`:not_found` / `:dead_target`). Invalid messages are not delivered.
+  """
+  @spec send_message(pid() | atom() | integer(), atom(), term(), keyword()) ::
+          :ok | {:error, term()}
+  def send_message(identifier, event, payload \\ nil, opts \\ [])
+
+  def send_message(identifier, event, payload, opts) when is_list(opts) do
+    with {:ok, message} <-
+           Dala.Message.new(
+             kind: :dispatch,
+             source: Dala.Message.source_from_opts(opts),
+             channel: Keyword.get(opts, :channel) || {:screen, :dispatch},
+             event: event,
+             payload: payload,
+             meta: Dala.Message.build_meta(opts)
+           ) do
+      Dala.Screen.Manager.dispatch(identifier, message)
+    end
+  end
+
+  def send_message(_identifier, _event, _payload, _opts), do: {:error, :invalid_options}
 
   @doc """
   Return the current socket state of a running screen.

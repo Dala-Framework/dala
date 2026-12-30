@@ -34,6 +34,14 @@ Dala.Screen.Manager.unregister(pid)
 # Generate a unique screen ID
 Dala.Screen.Manager.next_id()
 
+# Resolve a screen identifier (pid, id, or name) to a live pid
+Dala.Screen.Manager.resolve(:home)
+# => {:ok, #PID<0.123.0>} | {:error, :not_found | :dead_target}
+
+# Look up registration info for a screen pid
+Dala.Screen.Manager.info(pid)
+# => {:ok, %{id: 0, name: :home, pid: #PID<0.123.0>, module: MyApp.HomeScreen}}
+
 # List all registered screens
 Dala.Screen.Manager.list()
 # => [%{id: 0, name: :home, pid: #PID<0.123.0>, module: MyApp.HomeScreen}]
@@ -58,22 +66,54 @@ Dala.Screen.Manager.dispatch(:home, message)
 ```
 
 For non-UI targets from a screen or service, use
-`Dala.Message.dispatch/2` with a pid, registered name, or
-`{:via, mod, key}`; `Dala.Message.emit/2` is the fire-and-forget log-and-drop
-variant. See [`message_bus.md`](message_bus.md) for the full contract.
+`Dala.Message.dispatch/2` with a pid, registered name,
+`{:via, mod, key}`, or `{:screen, identifier}`; `Dala.Message.emit/2` is the
+fire-and-forget log-and-drop variant. `Dala.Message.send/3-4` and
+`Dala.Message.reply/3-4` handle request/reply with `reply_to` /
+`correlation_id` metadata. See [`message_bus.md`](message_bus.md) for the full
+contract.
 
 #### `Dala.Screen`
 
 ```elixir
-# Send a message to any screen
-Dala.Screen.Screen.dispatch(:home, {:update, data})
-Dala.Screen.Screen.dispatch(0, {:update, data})
-Dala.Screen.Screen.dispatch(pid, {:update, data})
+# Send a raw term or validated message to any screen
+Dala.Screen.dispatch(:home, {:update, data})
+Dala.Screen.dispatch(0, {:update, data})
+Dala.Screen.dispatch(pid, {:update, data})
+
+# Ergonomic validated dispatch message (default channel {:screen, :dispatch})
+Dala.Screen.send_message(:home, :refresh, %{value: 42})
+Dala.Screen.send_message(0, :refresh, %{value: 42},
+  reply_to: self(),
+  correlation_id: "c-1"
+)
 
 # List all screens
 Dala.Screen.list()
 # => [%{id: 0, name: :home, pid: #PID<0.123.0>, module: MyApp.HomeScreen}]
 ```
+
+`Dala.Screen.send_message/3-4` defaults the source to the calling screen's
+registered `:ui` identity (falling back to the process/service identity) and
+returns `:ok` or a validation/lookup error (`:not_found` / `:dead_target`)
+without delivery.
+
+#### Screen `handle_message/2`
+
+Screens may implement the optional `handle_message/2` callback to receive
+canonical `%Dala.Message{}` structs directly:
+
+```elixir
+def handle_message(%Dala.Message{event: :refresh} = message, socket) do
+  {:noreply, Dala.Socket.assign(socket, :value, message.payload.value)}
+end
+```
+
+When exported, canonical `{:dala_message, %Dala.Message{}}` envelopes go to
+`handle_message/2` only and never also to `handle_info/2`. Screens without it
+keep existing `handle_info/2` delivery (including legacy mode raw tuples).
+Socket changes returned from `handle_message/2` run the normal navigation and
+render pipeline.
 
 ### Usage Example
 
@@ -89,8 +129,8 @@ defmodule MyApp.HomeScreen do
     end
   end
 
-  def handle_info({:update, data}, socket) do
-    # Handle messages from other screens
+  def handle_message(%Dala.Message{event: :update, payload: data}, socket) do
+    # Handle canonical messages from other screens
     {:noreply, Dala.Socket.assign(socket, :data, data)}
   end
 end
@@ -109,8 +149,8 @@ defmodule MyApp.OtherScreen do
   end
 
   def handle_event(:send_update, _params, socket) do
-    # Send message to home screen by name
-    Dala.Screen.Screen.dispatch(:home, {:update, %{value: 42}})
+    # Send a validated dispatch message to home screen by name
+    :ok = Dala.Screen.send_message(:home, :update, %{value: 42})
     {:noreply, socket}
   end
 end

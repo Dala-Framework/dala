@@ -234,6 +234,70 @@ defmodule Dala.ML.Unstructured.Test do
       assert Enum.at(row, 2) == 0.0
     end
 
+    test "transform_features/2 encodes feature rows without a target column" do
+      records = classification_records()
+      {:ok, encoder} = Encoder.fit(records, target: "label")
+
+      feature_records = [
+        %{"age" => 20, "city" => "NY"},
+        %{"age" => 30, "city" => "LA"},
+        %{"age" => 40, "city" => "NY"}
+      ]
+
+      assert {:ok, features} = Encoder.transform_features(encoder, feature_records)
+      assert Nx.shape(features) == {3, 3}
+      assert Nx.type(features) == {:f, 32}
+
+      assert {:ok, dataset} = Encoder.transform(encoder, records)
+      assert Nx.to_list(features) == Nx.to_list(dataset.inputs)
+    end
+
+    test "transform_features/2 imputes missing values and handles unseen categories" do
+      train = [
+        %{"age" => 10, "city" => "A", "label" => "x"},
+        %{"age" => 20, "city" => "B", "label" => "y"},
+        %{"age" => 30, "city" => "A", "label" => "x"}
+      ]
+
+      assert {:ok, encoder} =
+               Encoder.fit(train,
+                 target: "label",
+                 missing: :mean,
+                 numeric_scaling: :none,
+                 categorical_encoding: :label
+               )
+
+      assert {:ok, features} =
+               Encoder.transform_features(encoder, [%{"age" => nil, "city" => "unseen"}])
+
+      [row] = Nx.to_list(features)
+      assert_in_delta Enum.at(row, 0), 20.0, 1.0e-6
+      assert Enum.at(row, 1) == 2.0
+    end
+
+    test "transform_features/2 returns errors for missing values with :error or :drop" do
+      records = [
+        %{"age" => 10, "city" => "A", "label" => "x"},
+        %{"age" => 20, "city" => "B", "label" => "y"}
+      ]
+
+      for strategy <- [:error, :drop] do
+        assert {:ok, encoder} = Encoder.fit(records, target: "label", missing: strategy)
+
+        assert {:error, reason} =
+                 Encoder.transform_features(encoder, [%{"age" => nil, "city" => "A"}])
+
+        assert reason =~ "missing value"
+      end
+    end
+
+    test "transform_features/2 validates records and empty input" do
+      {:ok, encoder} = Encoder.fit(classification_records(), target: "label")
+
+      assert {:error, _} = Encoder.transform_features(encoder, [])
+      assert {:error, _} = Encoder.transform_features(encoder, [%{"age" => "bad"}])
+    end
+
     test "supports label encoding and unknown category bucket" do
       records = [
         %{"age" => 10, "city" => "A", "label" => "x"},

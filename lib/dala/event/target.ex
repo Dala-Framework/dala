@@ -75,10 +75,10 @@ defmodule Dala.Event.Target do
 
   def resolve(:screen, %{screen_pid: screen_pid}), do: {:ok, screen_pid}
 
-  def resolve({:component, id}, %{component_chain: chain}) do
+  def resolve({:component, id}, %{component_chain: chain} = scope) do
     case Enum.find(chain, fn {cid, _pid} -> cid == id end) do
       {_, pid} -> {:ok, pid}
-      nil -> {:error, {:component_not_in_ancestors, id}}
+      nil -> resolve_registered_component(id, scope)
     end
   end
 
@@ -101,6 +101,21 @@ defmodule Dala.Event.Target do
   end
 
   def resolve(other, _scope), do: {:error, {:invalid_target, other}}
+
+  defp resolve_registered_component(id, %{screen_pid: screen_pid}) when is_pid(screen_pid) do
+    if Process.alive?(screen_pid) and Dala.Ui.NativeView.Registry.running?() do
+      case Dala.ComponentRegistry.lookup_by_id(screen_pid, id) do
+        {:ok, pid} -> {:ok, pid}
+        {:error, :not_found} -> {:error, {:component_not_found, id}}
+        {:error, :dead_target} -> {:error, {:component_not_found, id}}
+      end
+    else
+      {:error, {:component_not_in_ancestors, id}}
+    end
+  end
+
+  defp resolve_registered_component(id, _scope),
+    do: {:error, {:component_not_in_ancestors, id}}
 
   @doc """
   Classify a target spec as `:in_tree` or `:external`.

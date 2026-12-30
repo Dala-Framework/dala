@@ -39,7 +39,12 @@ defmodule Dala.Ui.NativeView.Server do
     props = opts[:props]
     platform = opts[:platform]
 
-    socket = Dala.Socket.new(screen_module(module), platform: platform)
+    socket =
+      Dala.Socket.new(screen_module(module),
+        platform: platform,
+        screen_pid: screen_pid,
+        component_id: id
+      )
 
     case component_mount(module, props, socket) do
       {:ok, socket} ->
@@ -136,6 +141,26 @@ defmodule Dala.Ui.NativeView.Server do
     end
   end
 
+  defp component_canonical_event(module, address, event, payload, socket) do
+    try do
+      normalize_callback_result(module.handle_event(address, event, payload, socket))
+    rescue
+      error in [RuntimeError, FunctionClauseError] ->
+        message = Exception.message(error)
+
+        if is_struct(error, FunctionClauseError) or
+             String.starts_with?(message, "unhandled component event") do
+          Logger.warning(
+            "Dala.Ui.NativeView.Server: dropping unknown component event: #{message}"
+          )
+
+          socket
+        else
+          reraise error, __STACKTRACE__
+        end
+    end
+  end
+
   defp decode_component_payload(payload_json) when is_binary(payload_json) do
     case Jason.decode(payload_json) do
       {:ok, payload} when is_map(payload) -> {:ok, payload}
@@ -150,11 +175,32 @@ defmodule Dala.Ui.NativeView.Server do
     if plugin_component?(module) do
       socket
     else
-      case module.handle_info(message, socket) do
-        {:noreply, ns} -> ns
-        {:reply, _response, ns} -> ns
-      end
+      invoke_info_callback(module, message, socket)
     end
+  end
+
+  defp invoke_info_callback(
+         module,
+         {:dala_message, %Dala.Message{} = contract_message},
+         socket
+       ) do
+    if callback_exported?(module, :handle_message, 2) do
+      normalize_callback_result(module.handle_message(contract_message, socket))
+    else
+      normalize_callback_result(module.handle_info({:dala_message, contract_message}, socket))
+    end
+  end
+
+  defp invoke_info_callback(module, message, socket) do
+    normalize_callback_result(module.handle_info(message, socket))
+  end
+
+  defp normalize_callback_result({:noreply, ns}), do: ns
+  defp normalize_callback_result({:reply, _response, ns}), do: ns
+
+  defp callback_exported?(module, fun, arity) do
+    is_atom(module) and not is_nil(module) and Code.ensure_loaded?(module) and
+      function_exported?(module, fun, arity)
   end
 
   defp component_render(module, assigns, state) do
@@ -208,6 +254,21 @@ defmodule Dala.Ui.NativeView.Server do
 
         {:noreply, state}
     end
+  end
+
+  def handle_info(
+        {:dala_event, %Dala.Event.Address{} = address, event, payload},
+        %{module: module, socket: socket, screen_pid: screen_pid, id: id} = state
+      ) do
+    new_socket =
+      if callback_exported?(module, :handle_event, 4) do
+        component_canonical_event(module, address, event, payload, socket)
+      else
+        handle_info_message(module, {:dala_event, address, event, payload}, socket)
+      end
+
+    send(screen_pid, Dala.Message.Internal.component_changed(id, module))
+    {:noreply, %{state | socket: new_socket}}
   end
 
   def handle_info(

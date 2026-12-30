@@ -324,9 +324,60 @@ guarantees: render-id staleness check, auto-cleanup on widget unmount.
 External targets (registered atom, pid, `{:via, ...}`) are best-effort —
 the framework just sends the message and trusts the recipient exists.
 
-(Note: `target:` is currently in the design phase; the renderer landing in a
-follow-up batch will wire it up. Today, every widget's events go to the pid
-you put in `on_tap: {pid, ...}`.)
+`target: {:component, id}` resolves a named stateful ancestor first, then
+falls back to the active `Dala.Ui.NativeView` component with that `id` on the
+containing screen (looked up by `{screen_pid, id}` at render time). If that
+component is missing when the widget renders, the event binding is skipped; if
+the component unmounts before delivery, the event is dropped with a debug log
+and no process crashes.
+
+## Component handlers and component-targeted events
+
+`Dala.Ui.NativeView` components can receive both canonical UI events targeted
+at them and canonical `%Dala.Message{}` traffic:
+
+```elixir
+defmodule MyApp.ChartComponent do
+  use Dala.Ui.NativeView
+
+  def mount(props, socket) do
+    # Component context is available from mount onward.
+    screen_pid = Dala.Socket.screen_pid(socket)
+    id = Dala.Socket.component_id(socket)
+    {:ok, Dala.Socket.assign(socket, :parent, props[:parent])}
+  end
+
+  # Canonical UI event (e.g. widget with target: {:component, :chart}).
+  def handle_event(%Dala.Event.Address{} = address, event, payload, socket) do
+    {:noreply, Dala.Socket.assign(socket, :last_event, {address, event, payload})}
+  end
+
+  # Native component string event — unchanged legacy callback.
+  def handle_event("segment_tapped", payload, socket) do
+    {:noreply, Dala.Socket.assign(socket, :selected, payload["index"])}
+  end
+
+  # Canonical contract message from screen/other process, unwrapped.
+  def handle_message(%Dala.Message{} = message, socket) do
+    :ok = Dala.Component.emit(socket, :chart_updated, %{event: message.event})
+    {:noreply, Dala.Socket.assign(socket, :last_message, message)}
+  end
+end
+```
+
+- Widget `target: {:component, :chart}` invokes `handle_event/4` when exported.
+  Components without `handle_event/4` get
+  `{:dala_event, %Address{}, event, payload}` through `handle_info/2`.
+- Canonical `%Dala.Message{}` envelopes invoke `handle_message/2` when
+  exported and never also `handle_info/2`; components without it keep
+  `handle_info/2` delivery (including the existing `{:dala_message, message}`
+  shape). In `message_delivery: :legacy` mode, native/device inputs still use
+  their legacy tuple shapes and `handle_info/2`.
+- Any callback socket change notifies the owner screen via
+  `{:component_changed, id, module}` so native props refresh.
+- Use `Dala.Component.emit/3-4` (component → owner screen or explicit target)
+  and `Dala.Component.send_message/4-5` (screen → component by id). See
+  [`message_bus.md`](message_bus.md) for the canonical messaging contract.
 
 ## Stateful components own their subtree's events
 

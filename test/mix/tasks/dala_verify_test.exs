@@ -3,6 +3,17 @@ defmodule Mix.Tasks.Dala.VerifyTest do
 
   import ExUnit.CaptureIO
 
+  setup do
+    old_shell = Mix.shell()
+    Mix.shell(Mix.Shell.IO)
+
+    on_exit(fn ->
+      Mix.shell(old_shell)
+    end)
+
+    :ok
+  end
+
   defp run_task_and_capture(args) do
     capture_io(:stdio, fn ->
       Mix.Task.rerun("dala.verify", args)

@@ -1,0 +1,38 @@
+# Tasks
+
+## 1. Message contract helpers and screen targets
+
+- [x] 1.1 Add `Dala.Screen.Manager.resolve/1` (public lookup for pid/id/name returning `{:ok, pid} | {:error, :not_found | :dead_target}` with stale-entry cleanup) and a screen info lookup by pid for source identity; refactor `Manager.dispatch/2` to use them without changing raw/contract behavior. Verify with `mix test test/dala/screen/manager_test.exs test/dala/screen/dispatch_contract_test.exs`.
+- [x] 1.2 Add shared `Dala.Message` helpers for default source identity (registered screen `:ui` source, named service source, fallback process source) and metadata option merging for `reply_to:` / `correlation_id:`; add tests covering all default/override cases in `test/dala/message_test.exs` (or a new focused message test file).
+- [x] 1.3 Extend `Dala.Message.dispatch/2` and `emit/2` to accept `{:screen, identifier}` targets resolved through `Dala.Screen.Manager.resolve/1`, preserving `:not_found`/`:dead_target` errors and log-and-drop emit semantics; add unit tests for name/id/pid screen targets, missing/dead screens, and non-screen targets.
+- [x] 1.4 Add `Dala.Message.send/3-4` and `Dala.Message.reply/3-4` (unwrap/validate original, require `meta.reply_to`, preserve `correlation_id`, merge options meta, dispatch via existing dispatch path); add tests for request/reply between processes, replies through `{:screen, identifier}`, preserved correlation id, missing reply-to error, invalid payload metadata, and single trace per delivered message / zero traces on failure. Verify with targeted message tests and `mix test test/dala/message_test.exs test/dala/message`.
+
+## 2. Screen facade sending and handle_message callback
+
+- [x] 2.1 Expose `Dala.Screen.dispatch/2` (delegating to `Dala.Screen.Screen.dispatch/2`) and add `Dala.Screen.send_message/3-4` building a validated `:dispatch` message with default screen/service source, channel, and metadata options; add tests for screen→screen send by name/id/pid, raw dispatch compatibility, validation/target errors, source overrides, and trace-once behavior. Verify with targeted screen tests.
+- [x] 2.2 Add optional `handle_message/2` callback declaration to `Dala.Screen`; in `Dala.Screen.Screen` route `{:dala_message, %Dala.Message{}}` (explicit and ingress-classified paths) to `handle_message/2` only when implemented, otherwise preserve `handle_info/2` delivery; route results through existing `handle_info_result/5` so navigation/render runs. Add tests in `test/dala/screen/message_delivery_test.exs` (or new `handle_message_test.exs`) covering handle_message vs handle_info precedence, legacy mode, envelope mode, direct dispatch, reply, no-callback fallback, and re-render on assign change. Verify with `mix test test/dala/screen`.
+- [x] 2.3 Update `guides/message_bus.md` and `guides/screen_manager_pubsub.md` for `Dala.Screen.dispatch/2`, `send_message/3-4`, `{:screen, identifier}` targets, `Message.send`/`reply`, and screen `handle_message/2` precedence; verify examples match tests and run `mix format --check-formatted` on touched Elixir files.
+
+## 3. Component context and registry addressing
+
+- [x] 3.1 Add `screen_pid` and `component_id` fields to `Dala.Socket` defaults/construction plus `Dala.Socket.screen_pid/1` and `component_id/1` helpers; initialize them in `Dala.Ui.NativeView.Server.init/1` before `mount/2`. Add socket/component tests verifying context is available in mount and handlers (and nil/absent safe fallback). Verify with `mix test test/dala/socket_test.exs test/dala/ui/native_view_test.exs`.
+- [x] 3.2 Enforce one active component per `{screen_pid, id}` across modules in `Dala.Ui.NativeView.Registry.register/4`, add safe `lookup_by_id/2` (guard absent ETS table), and add dead-pid cleanup helper; add registry tests for duplicate id across modules raising, lookup by id, reconcile, and missing table/pid. Verify with `mix test test/dala/ui/native_view_test.exs test/dala/component_registry_test.exs` (and any existing component registry tests).
+- [x] 3.3 Document component id uniqueness and lookup behavior in `guides/event_model.md` or the relevant component guide; verify documented wording matches the raised error and test names.
+
+## 4. Bidirectional screen↔component messaging
+
+- [x] 4.1 Add `Dala.Component.emit/3-4` (socket context required, default owner-screen target, component source/channel, metadata options, canonical dispatch) and `Dala.Component.send_message/4-5` (resolve active component by screen+id, deterministic not-found/dead-target errors, component channel), plus `Dala.Component.lookup/2` if needed; add tests covering component→screen emit, screen→component send, explicit target, invalid message/event, missing/dead component, and trace-once behavior. Verify with targeted component tests.
+- [x] 4.2 Add optional `handle_message/2` callback to `Dala.Ui.NativeView` and route canonical `{:dala_message, %Dala.Message{}}` inbound payloads to it only when exported in `NativeView.Server`, falling back to `handle_info/2`; ensure component-changed notification still triggers screen refresh. Add component server tests for handle_message precedence, fallback, envelope-mode ingress, state-change notification, and plugin component unchanged behavior. Verify with `mix test test/dala/ui/native_view_test.exs test/dala/ui/native_view_event_test.exs test/dala/component_facade_test.exs`.
+- [x] 4.3 Update `guides/message_bus.md` and `guides/events.md` with screen↔component messaging examples and handler precedence; verify docs match tested API and run `mix format --check-formatted` on touched files.
+
+## 5. Component-targeted UI events and handle_event/4
+
+- [x] 5.1 Add optional `handle_event/4` callback to `Dala.Ui.NativeView` and handle canonical `{:dala_event, %Address{}, event, payload}` in `NativeView.Server` (call handle_event/4 when exported, else pass envelope to handle_info/2), updating socket and sending component-changed; keep native `handle_event/3` path unchanged. Add tests for handle_event/4 delivery, handle_info fallback, malformed/unknown envelope safety, and native handle_event/3 regression. Verify with targeted UI/event tests.
+- [x] 5.2 Extend `Dala.Event.Target.resolve({:component, id}, scope)` to fall back to active component lookup by `{screen_pid, id}` after ancestor-chain lookup, preserving errors for missing/unmounted components; update `Dala.Event` target tests and add an `EventRegistry`/screen render test showing a widget `target: {:component, id}` resolves to the component pid and delivers the canonical event. Verify with `mix test test/dala/event test/dala/screen test/dala/ui`.
+- [x] 5.3 Update `guides/event_model.md` (component target semantics, handle_event/4 vs handle_event/3, unmounted behavior) and `guides/events.md`; verify documented examples are represented by tests.
+
+## 6. Integration and quality verification
+
+- [x] 6.1 Add an end-to-end integration test exercising: screen A sends message to screen B via `send_message`, non-UI process dispatches to screen B via `{:screen, name}` and receives reply via `Message.reply`, screen sends to component by id, component emits to screen, widget targets component and invokes `handle_event/4`, with tracing asserting one trace per delivered message. Verify test passes.
+- [x] 6.2 Run `mix format` and `mix credo --strict`; verify both clean and no files under `priv/protocol`, `native/`, `ios/`, or `android/` changed in the implementation diff (`git status --short`). Verify with command output.
+- [x] 6.3 Run targeted + full test suite (`mix test`); verify all existing and new tests pass and summarize results.

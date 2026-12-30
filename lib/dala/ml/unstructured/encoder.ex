@@ -5,6 +5,13 @@ defmodule Dala.ML.Unstructured.Encoder do
   The encoder is fit on training records only and applies the same category
   vocabularies, normalization statistics, and imputation values when
   transforming validation or test records.
+
+  `transform_features/2` applies the stored feature plans without requiring a
+  target column or encoding targets. It returns a feature tensor suitable for
+  inference with a trained model. Missing values are imputed according to the
+  fitted strategy; `:error` and `:drop` strategies return an error when a
+  prediction record contains missing feature values. Unseen categories map to
+  the same deterministic unknown bucket used by `transform/2`.
   """
 
   alias Dala.ML.Dataset
@@ -93,6 +100,28 @@ defmodule Dala.ML.Unstructured.Encoder do
       else
         {:ok, build_dataset(rows, target_values, kept, encoder, dropped_count)}
       end
+    end
+  end
+
+  @doc """
+  Encodes feature values without requiring or encoding the target column.
+
+  Returns `{:ok, tensor}` with shape `{num_records, num_features}` and type
+  `:f32`, using the same feature-row encoding path as `transform/2`. Missing
+  values use the fitted imputation strategy; `:error` and `:drop` return an
+  error when a feature value is missing. Unknown categories map to the stored
+  unknown/zero-vector encoding.
+  """
+  @spec transform_features(t(), [map()]) :: {:ok, Nx.Tensor.t()} | {:error, term()}
+  def transform_features(%__MODULE__{} = encoder, records) do
+    with {:ok, normalized} <- Unstructured.from_maps(records),
+         {:ok, rows} <- encode_features(normalized, encoder) do
+      tensor =
+        rows
+        |> Nx.tensor(type: :f32)
+        |> Nx.reshape({length(rows), encoder.num_features})
+
+      {:ok, tensor}
     end
   end
 

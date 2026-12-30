@@ -165,18 +165,40 @@ end
 - Internal framework messages (below) are handled before user handlers in mode
   either way.
 
-Components opt in the same way with `use Dala.Ui.NativeView, message_delivery:
-:envelope`:
+Screens and components may also implement the optional `handle_message/2`
+callback. When exported, canonical `%Dala.Message{}` envelopes are delivered
+to `handle_message/2` (unwrapped) and never also to `handle_info/2`; callbacks
+without it keep `handle_info/2` delivery:
+
+```elixir
+def handle_message(%Dala.Message{event: :refresh} = message, socket) do
+  {:noreply, Dala.Socket.assign(socket, :last_message, message)}
+end
+```
+
+Components use the same callback contract. A component with
+`handle_message/2` receives canonical envelopes directly; one without it keeps
+`handle_info/2` delivery in both legacy and envelope modes:
 
 ```elixir
 defmodule MyApp.ChartComponent do
-  use Dala.Ui.NativeView, message_delivery: :envelope
+  use Dala.Ui.NativeView
 
-  def handle_info({:dala_message, %Dala.Message{} = message}, socket) do
+  def handle_message(%Dala.Message{event: :refresh} = message, socket) do
     {:noreply, Dala.Socket.assign(socket, :last_message, message)}
   end
+
+  # Native/device messages in legacy mode still arrive here as legacy tuples.
+  def handle_info(message, socket), do: {:noreply, socket}
 end
 ```
+
+In both callback paths, returning `{:noreply, socket}` or `{:reply, _, socket}`
+sends `{:component_changed, id, module}` to the owner screen so the component
+re-renders and native props refresh. Components with
+`use Dala.Ui.NativeView, message_delivery: :envelope` classify native/device
+inputs at ingress into canonical envelopes before choosing `handle_message/2`
+or `handle_info/2`.
 
 Device fan-out subscriptions also support opt-in envelope delivery alongside
 the existing raw tuples:
@@ -286,6 +308,115 @@ ETS entries are cleaned up best-effort), and validation errors (for example
 `{:error, {:invalid_event, nil}}`) without delivering. Terminated screens are
 unregistered and no longer addressable.
 
+The public facade is `Dala.Screen.dispatch/2` (delegating to
+`Dala.Screen.Screen.dispatch/2`), which accepts the same identifiers and raw
+terms or canonical messages. For ergonomic sending, use
+`Dala.Screen.send_message/3-4`:
+
+```elixir
+# From a screen process the source defaults to its registered :ui identity.
+:ok = Dala.Screen.send_message(:home, :refreshed, %{count: 3})
+:ok = Dala.Screen.send_message(0, :refreshed, %{count: 3}, channel: {:home, :updates})
+
+# Override source / metadata (reply_to and correlation_id merge over meta):
+:ok =
+  Dala.Screen.send_message(:home, :ping, %{n: 1},
+    source: [kind: :service, id: MyApp.Worker],
+    reply_to: self(),
+    correlation_id: "c-1"
+  )
+```
+
+`Dala.Screen.send_message/3-4` builds a `:dispatch` message whose channel
+defaults to `{:screen, :dispatch}` and returns `:ok` or a validation/lookup
+error (`{:error, :not_found}` / `{:error, :dead_target}`) without delivery.
+
+### Screen ↔ component targets
+
+Mounted `Dala.Ui.NativeView` components receive a `Dala.Socket` carrying their
+owner screen pid and component id. Read them with
+`Dala.Socket.screen_pid(socket)` and `Dala.Socket.component_id(socket)` (also
+present in `socket.__dala__`) in `mount/2` and any handler. Component ids must
+be unique per screen across component modules; duplicate registration raises
+`ArgumentError`.
+
+From a component, `Dala.Component.emit/3-4` dispatches a canonical message to
+the owner screen by default, or to `opts[:target]` (including
+`{:screen, identifier}`):
+
+```elixir
+def handle_message(%Dala.Message{event: :refresh} = message, socket) do
+  payload = message.payload
+
+  # defaults: source ui/component_id/self(), channel {:component, component_id},
+  # target = socket's owner screen_pid
+  :ok = Dala.Component.emit(socket, :chart_emitted, %{value: payload.value})
+
+  {:noreply, Dala.Socket.assign(socket, :last_value, payload.value)}
+end
+```
+
+From a screen (or any process that knows the screen pid), send a canonical
+message to an active component by id with
+`Dala.Component.send_message/4-5`:
+
+```elixir
+# Source defaults to the caller identity (screen -> :ui source).
+:ok = Dala.Component.send_message(screen_pid, :chart, :refresh, %{value: 7})
+:ok = Dala.Component.send_message(screen_pid, :chart, :refresh, %{value: 7},
+         channel: {:chart, :commands}, correlation_id: "c-2")
+```
+
+`Dala.Component.send_message/4-5` resolves the active component through
+`Dala.ComponentRegistry.lookup_by_id/2` and returns `{:error, :not_found}` for
+unknown ids or `{:error, :dead_target}` after cleaning up stale registrations.
+`Dala.Component.lookup(screen_pid, component_id)` exposes the same lookup.
+`Dala.Component.emit/3-4` returns `{:error, :missing_component_context}` when
+the socket lacks owner screen/component id context. Both APIs validate through
+`Dala.Message.new/1` and use the default component channel
+`{:component, component_id}`; component `handle_message/2` receives the
+unwrapped `%Dala.Message{}` and `handle_info/2` is not called when it is
+exported. See also [components.md](components.md) for component identity and
+duplicate-id behavior.
+
+### Request/reply
+
+`Dala.Message.send/3-4` builds and dispatches a `:dispatch` message with the
+same options as `Dala.Screen.send_message/3-4` (channel default
+`{:dispatch, :direct}`). `Dala.Message.reply/3-4` validates the original
+message, requires `meta.reply_to`, preserves `meta.correlation_id`, merges
+options metadata, and dispatches to the reply-to target (including
+`{:screen, identifier}`):
+
+```elixir
+# Request: options include reply_to and correlation_id.
+:ok = Dala.Message.send(worker, :ping, %{n: 1}, reply_to: self(), correlation_id: "c-1")
+
+# Worker receives {:dala_message, message} and replies.
+:ok = Dala.Message.reply(message, :pong, %{ok: true})
+# => {:dala_message, %Dala.Message{event: :pong, meta: %{correlation_id: "c-1"}}}
+```
+
+A message without `meta.reply_to` returns `{:error, :missing_reply_to}` and
+delivers nothing.
+
+### Screen targets in the message API
+
+`Dala.Message.dispatch/2` and `emit/2` also accept `{:screen, identifier}`
+where `identifier` is a screen pid, id, or name resolved through
+`Dala.Screen.Manager.resolve/1`:
+
+```elixir
+:ok = Dala.Message.dispatch({:screen, :home}, message)
+:ok = Dala.Message.emit({:screen, 0}, message)   # logs/drops failures
+```
+
+Missing screens return `{:error, :not_found}`; stale registered pids return
+`{:error, :dead_target}` and are cleaned up. `emit/2` logs and returns `:ok`
+without delivering. Each successfully delivered send, reply, or screen target
+dispatch emits at most one `Dala.Message.Trace` entry; validation and target
+failures emit none.
+
 ### Non-UI targets (UI → non-UI)
 
 Use `Dala.Message.dispatch/2` to send a contract message to a pid, registered
@@ -295,6 +426,8 @@ process name, or `{:via, mod, key}` tuple:
 :ok = Dala.Message.dispatch(MyApp.WorkerPid, message)
 :ok = Dala.Message.dispatch(MyApp.Worker, message)
 :ok = Dala.Message.dispatch({:via, Registry, {MyApp.Registry, :worker}}, message)
+# Screen target form (resolved through Dala.Screen.Manager):
+:ok = Dala.Message.dispatch({:screen, :home}, message)
 ```
 
 `dispatch/2` returns `:ok | {:error, reason}` and logs/drops invalid messages

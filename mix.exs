@@ -4,7 +4,7 @@ defmodule Dala.MixProject do
   def project do
     [
       app: :dala,
-      version: "0.14.0",
+      version: "0.15.0",
       elixir: "~> 1.18",
       erlang: ">= 27.0",
       start_permanent: Mix.env() == :prod,
@@ -154,6 +154,9 @@ defmodule Dala.MixProject do
           Dala.ML.Burn.Serving,
           Dala.ML.Dataset,
           Dala.ML.Training,
+          Dala.ML.Model,
+          Dala.ML.Pipeline,
+          Dala.ML.Inference,
           Dala.ML.Vision,
           Dala.ML.Text,
           Dala.ML.Text.Vocabulary,

@@ -213,9 +213,13 @@ cd native/onnxruntime-ios/
 
 ## Unified API
 
-`Dala.ML.predict/2` dispatches to the right backend based on model type:
+`Dala.ML.predict/2` / `predict/3` dispatch to the right backend based on model type:
 
 ```elixir
+# Trained portable model handle (raw tabular/text/vision input)
+{:ok, model} = Dala.ML.fit_tabular(records, target: "label")
+{:ok, pred} = Dala.ML.predict(model, %{"age" => 31, "plan" => "pro"})
+
 # CoreML model (string identifier on iOS)
 Dala.ML.predict("my_model", %{"input" => [1.0, 2.0, 3.0]})
 
@@ -224,6 +228,11 @@ Dala.ML.predict(session_id, input_binary)
 
 # Axon model ({model, params} tuple)
 Dala.ML.predict({axon_model, params}, input_tensor)
+
+# Backend handles
+{:ok, coreml} = Dala.ML.Model.load_coreml("model.mlmodelc")
+{:ok, result} = Dala.ML.predict(coreml, %{"x" => [1.0]})
+:ok = Dala.ML.release(coreml)
 ```
 
 ## Example: Simple Neural Network

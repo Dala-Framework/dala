@@ -387,32 +387,75 @@ defmodule Dala.ML do
   end
 
   @doc """
-  Runs inference using the best available backend.
-
-  Dispatches based on model type:
-  - Binary (string) on iOS → CoreML
-  - Integer → ONNX session
-  - Tuple → Axon model
+  Saves a trained `%Dala.ML.Model{}` handle to a portable artifact.
   """
-  @spec predict(term(), term()) :: {:ok, term()} | {:error, term()}
-  def predict(model, input) do
-    cond do
-      is_binary(model) and ios?() ->
-        Dala.ML.CoreML.predict(model, input)
+  @spec save(Dala.ML.Model.t(), Path.t()) :: :ok | {:error, term()}
+  def save(model, path), do: Dala.ML.Model.save(model, path)
 
-      is_integer(model) ->
-        Dala.ML.ONNX.run(model, input)
+  @doc """
+  Loads a trained `%Dala.ML.Model{}` handle from an artifact written by `save/2`.
+  """
+  @spec load(Path.t()) :: {:ok, Dala.ML.Model.t()} | {:error, term()}
+  def load(path), do: Dala.ML.Model.load(path)
 
-      is_tuple(model) ->
-        Dala.Ml.Nx.inference(elem(model, 0), elem(model, 1), input)
+  @doc """
+  Returns a summary map for a `%Dala.ML.Model{}` handle.
+  """
+  @spec info(term()) :: {:ok, map()} | {:error, term()}
+  def info(model), do: Dala.ML.Model.info(model)
 
-      is_struct(model, ExBurn.Model) ->
-        Dala.ML.Burn.predict(model, input)
+  @doc """
+  Trains a model from raw labeled data.
 
-      true ->
-        {:error, "Unsupported model type: #{inspect(model)}"}
-    end
-  rescue
-    e in UndefinedFunctionError -> {:error, "Dependency not available: #{inspect(e.module)}"}
+  Infers modality from data shape unless `:modality` is provided.
+  """
+  @spec fit(term(), keyword()) :: {:ok, Dala.ML.Model.t()} | {:error, term()}
+  def fit(data, opts \\ []), do: Dala.ML.Pipeline.fit(data, opts)
+
+  @spec fit_tabular(term(), keyword()) :: {:ok, Dala.ML.Model.t()} | {:error, term()}
+  def fit_tabular(source, opts \\ []), do: Dala.ML.Pipeline.fit_tabular(source, opts)
+
+  @spec fit_text(term(), keyword()) :: {:ok, Dala.ML.Model.t()} | {:error, term()}
+  def fit_text(source, opts \\ []), do: Dala.ML.Pipeline.fit_text(source, opts)
+
+  @spec fit_vision(term(), keyword()) :: {:ok, Dala.ML.Model.t()} | {:error, term()}
+  def fit_vision(source, opts \\ []), do: Dala.ML.Pipeline.fit_vision(source, opts)
+
+  @doc """
+  Evaluates a trained model on labeled raw data.
+  """
+  @spec evaluate(Dala.ML.Model.t(), term(), keyword()) :: {:ok, map()} | {:error, term()}
+  def evaluate(model, data, opts \\ []), do: Dala.ML.Pipeline.evaluate(model, data, opts)
+
+  @doc """
+  Runs inference using the unified model API.
+
+  Supports `%Dala.ML.Model{}` handles (trained and backend handles) and legacy
+  model values:
+  - Binary CoreML identifier + input map on iOS
+  - Integer ONNX session id + raw f32 binary
+  - `{axon_graph, params}` tuple + tensor/list input
+  - `%ExBurn.Model{}` + tensor/list input
+  """
+  @spec predict(term(), term(), keyword()) :: {:ok, term()} | {:error, term()}
+  def predict(model, input, opts \\ []) do
+    Dala.ML.Inference.predict(model, input, opts)
   end
+
+  @doc """
+  Runs inference over a list of inputs, preserving input order.
+
+  Returns `{:ok, predictions}` or `{:error, reason}`. An empty list returns
+  `{:ok, []}`.
+  """
+  @spec predict_batch(term(), list(), keyword()) :: {:ok, list()} | {:error, term()}
+  def predict_batch(model, inputs, opts \\ []) do
+    Dala.ML.Inference.predict_batch(model, inputs, opts)
+  end
+
+  @doc """
+  Releases native resources held by a model handle.
+  """
+  @spec release(term()) :: :ok | {:error, term()}
+  def release(model), do: Dala.ML.Inference.release(model)
 end

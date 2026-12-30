@@ -21,7 +21,9 @@ defmodule Dala.Socket do
             root_view: term(),
             view_tree: map(),
             nav_stack: list(),
-            nav_action: term()
+            nav_action: term(),
+            screen_pid: pid() | nil,
+            component_id: atom() | term() | nil
           }
         }
 
@@ -37,7 +39,9 @@ defmodule Dala.Socket do
               event_registry: %{},
               render_id: 0,
               # Track changed assigns - initialized here so pattern matching always works
-              changed: MapSet.new()
+              changed: MapSet.new(),
+              screen_pid: nil,
+              component_id: nil
             }
 
   @doc """
@@ -46,11 +50,15 @@ defmodule Dala.Socket do
   Options:
   - `:platform` — `:android` (default) or `:ios`
   - `:nif` — native bridge module (default `Dala.Platform.Native`)
+  - `:screen_pid` — owner screen pid for component sockets (default `nil`)
+  - `:component_id` — component id for component sockets (default `nil`)
   """
   @spec new(module(), keyword()) :: t()
   def new(screen, opts \\ []) do
     platform = Keyword.get(opts, :platform, :android)
     nif = Keyword.get(opts, :nif, Dala.Platform.Native)
+    screen_pid = Keyword.get(opts, :screen_pid)
+    component_id = Keyword.get(opts, :component_id)
 
     %__MODULE__{
       assigns: %{},
@@ -64,10 +72,27 @@ defmodule Dala.Socket do
         nav_action: nil,
         event_registry: %{},
         render_id: 0,
-        changed: MapSet.new()
+        changed: MapSet.new(),
+        screen_pid: screen_pid,
+        component_id: component_id
       }
     }
   end
+
+  @doc """
+  Return the owner screen pid stored on the socket, or `nil` when absent.
+
+  Component sockets expose the screen that owns them; plain screen sockets and
+  manually built sockets may return `nil`.
+  """
+  @spec screen_pid(t()) :: pid() | nil
+  def screen_pid(%__MODULE__{} = socket), do: get_dala(socket, :screen_pid)
+
+  @doc """
+  Return the component id stored on the socket, or `nil` when absent.
+  """
+  @spec component_id(t()) :: term() | nil
+  def component_id(%__MODULE__{} = socket), do: get_dala(socket, :component_id)
 
   @doc """
   Assign a single key/value pair into the socket's assigns.

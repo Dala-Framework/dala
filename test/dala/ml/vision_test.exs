@@ -28,6 +28,23 @@ defmodule Dala.ML.Vision.Test do
   end
 
   describe "from_directory/2" do
+    test "pairs_from_directory/2 resolves deterministic sorted pairs and classes" do
+      root = tmp_dir("pairs")
+      write_ppm(Path.join([root, "dog", "dog1.ppm"]), [0, 0, 255])
+      write_ppm(Path.join([root, "cat", "cat2.ppm"]), [128, 0, 0])
+      write_ppm(Path.join([root, "cat", "cat1.ppm"]), [255, 0, 0])
+
+      assert {:ok, pairs, classes} = Vision.pairs_from_directory(root)
+      assert classes == ["cat", "dog"]
+      assert Enum.map(pairs, fn {_path, class} -> class end) == ["cat", "cat", "dog"]
+
+      assert Enum.map(pairs, fn {path, _class} -> Path.basename(path) end) == [
+               "cat1.ppm",
+               "cat2.ppm",
+               "dog1.ppm"
+             ]
+    end
+
     test "discovers sorted class folders and files" do
       root = tmp_dir("classes")
       write_ppm(Path.join([root, "dog", "dog1.ppm"]), [0, 0, 255])
@@ -42,6 +59,10 @@ defmodule Dala.ML.Vision.Test do
       assert dataset.metadata.classes == ["cat", "dog"]
       assert dataset.metadata.label_to_index == %{"cat" => 0, "dog" => 1}
       assert dataset.metadata.source == root
+      assert dataset.metadata.image_shape == nil
+      assert dataset.metadata.size == {1, 1}
+      assert dataset.metadata.normalization == nil
+      assert dataset.metadata.channels == :last
       assert Nx.to_list(dataset.targets) == [0, 0, 1]
       assert Nx.shape(dataset.inputs) == {3, 1, 1, 3}
 

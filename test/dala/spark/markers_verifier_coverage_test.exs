@@ -128,11 +128,12 @@ defmodule Dala.SparkMarkersVerifierCoverageTest do
     end
     """)
 
+    mod = String.to_atom("Elixir.#{mod_name}")
+
     try do
       {output, exit_code} = System.cmd("elixirc", ["-o", tmp, source], stderr_to_stdout: true)
       assert exit_code == 0, output
       Code.prepend_path(tmp)
-      mod = String.to_atom("Elixir.#{mod_name}")
       assert {:module, ^mod} = Code.ensure_loaded(mod)
       handlers = DslVerifier.defined_handlers(mod)
       assert is_list(handlers)
@@ -143,6 +144,8 @@ defmodule Dala.SparkMarkersVerifierCoverageTest do
       report = DslVerifier.format_report(warnings)
       assert is_binary(report)
     after
+      _ = :code.purge(mod)
+      _ = :code.delete(mod)
       _ = Code.delete_path(tmp)
       File.rm_rf!(tmp)
     end

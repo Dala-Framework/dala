@@ -5,6 +5,53 @@ All notable changes to Dala are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.15.0]
+
+### Added
+
+- **Message bus ergonomics** — `Dala.Message.send/4` and `Dala.Message.reply/4`
+  for building and dispatching validated `:dispatch` contract messages with
+  source/channel/meta/reply_to/correlation_id options. `reply/4` preserves the
+  original correlation id and requires `meta.reply_to`. Added
+  `Dala.Message.default_source/0`, `source_from_opts/1`, `build_meta/1`, and
+  `merge_meta/2`. `Dala.Message.dispatch/2` and `emit/2` accept
+  `{:screen, identifier}` targets resolved through `Dala.Screen.Manager`.
+- **Screen messaging API** — `Dala.Screen.send_message/4`, `emit_message/4`,
+  and `dispatch/2` (by pid/id/name) for sending raw terms or canonical contract
+  messages to active screens. `Dala.Screen.Manager.resolve/1` and `info/1`
+  expose live screen lookup, and manager dispatch resolves by pid, registered
+  name, or integer id with stale-entry cleanup.
+- **Component messaging & lifecycle context** — `Dala.Component.emit/4`,
+  `send_message/5`, and `lookup/2` for validated screen↔component dispatch over
+  the message contract. `Dala.ComponentRegistry.lookup_by_id/2` and
+  `cleanup_dead/2` support id-based lookup/cleanup. `Dala.Socket` carries
+  `screen_pid`/`component_id` context (`screen_pid/1`, `component_id/1`) for
+  mounted component sockets.
+- **Canonical message/event callbacks** — screens and native-view components may
+  implement optional `handle_message/2` to receive unwrapped `%Dala.Message{}`
+  structs (with fallback to existing `handle_info/2` behaviour). Native-view
+  components may implement optional `handle_event/4` to receive canonical
+  `{:dala_event, %Dala.Event.Address{}, event, payload}` envelopes.
+- **Unified ML model workflow** — `Dala.ML.Model` is now a portable model handle
+  with versioned/checksummed `save/2`/`load/1` artifacts, `info/1`,
+  `unique_id/1`, and backend handle constructors. `Dala.ML` adds
+  `fit/fit_tabular/fit_text/fit_vision`, `evaluate/3`, unified `predict/3`,
+  `predict_batch/3`, `release/1`, and `save/load/info` delegations.
+
+### Changed
+
+- `Dala.Event.Target` resolves `{:component, id}` through `Dala.ComponentRegistry`
+  when a component is not present in the caller's ancestor chain, returning
+  deterministic not-found/dead-target errors.
+- Screen and native-view message handling normalizes callback results, preserves
+  legacy delivery for raw/device messages, and drops canonical UI events whose
+  target process is no longer alive instead of dispatching to a dead pid.
+- Screen manager ETS access is guarded for missing-table/safe-lookup cases and
+  stale dead registrations are cleaned up consistently.
+- ML model artifact loading validates magic/version/size/checksum and decodes
+  payloads in safe mode; inference/training APIs are unified around
+  `%Dala.ML.Model{}` handles while retaining legacy backend model inputs.
+
 ## [0.14.0]
 
 ### Breaking

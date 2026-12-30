@@ -511,7 +511,15 @@ defmodule Dala.Screen.Screen do
             )
 
           true ->
-            Dala.Event.dispatch(target_pid, address, kind, payload)
+            if Process.alive?(target_pid) do
+              Dala.Event.dispatch(target_pid, address, kind, payload)
+            else
+              Logger.debug(fn ->
+                "[Dala.Screen] dropping #{inspect(kind)} event for " <>
+                  "#{Dala.Event.Address.to_string(address)}: target process is not alive"
+              end)
+            end
+
             {:noreply, state}
         end
 
@@ -581,9 +589,29 @@ defmodule Dala.Screen.Screen do
 
       :passthrough ->
         payload = inbound_payload(module, message)
-        {:noreply, new_socket} = module.handle_info(payload, socket)
+        new_socket = invoke_inbound_callback(module, payload, socket)
         handle_info_result(module, new_socket, nav_history, render_mode, screen_id)
     end
+  end
+
+  defp invoke_inbound_callback(module, {:dala_message, %Dala.Message{} = message}, socket) do
+    if exports_handle_message?(module) do
+      callback_socket(module.handle_message(message, socket))
+    else
+      callback_socket(module.handle_info({:dala_message, message}, socket))
+    end
+  end
+
+  defp invoke_inbound_callback(module, payload, socket) do
+    callback_socket(module.handle_info(payload, socket))
+  end
+
+  defp callback_socket({:noreply, socket}), do: socket
+  defp callback_socket({:reply, _response, socket}), do: socket
+
+  defp exports_handle_message?(module) do
+    is_atom(module) and not is_nil(module) and Code.ensure_loaded?(module) and
+      function_exported?(module, :handle_message, 2)
   end
 
   defp inbound_payload(_module, {:dala_message, %Dala.Message{}} = envelope), do: envelope
@@ -778,7 +806,7 @@ defmodule Dala.Screen.Screen do
 
       :passthrough ->
         payload = inbound_payload(module, message)
-        {:noreply, new_socket} = module.handle_info(payload, socket)
+        new_socket = invoke_inbound_callback(module, payload, socket)
         handle_info_result(module, new_socket, nav_history, render_mode, screen_id)
     end
   end

@@ -11,10 +11,13 @@ renderers map onto it, and user code reads it.
 ## TL;DR
 
 - One canonical envelope: `{:dala_event, %Dala.Event.Address{}, event, payload}`
+  (screens and `Dala.Ui.NativeView` components receive it through
+  `handle_event/4` or the `handle_info/2` fallback)
 - Every event has a **target** — a pid the framework delivers to
 - Default target: nearest stateful ancestor (component or screen)
 - Override at registration with `target:` — accepts any pid, registered atom,
   `{:via, Registry, key}`, `:screen`, `:parent`, or `{:component, id}`
+  (named ancestor or active component on the containing screen)
 - Targets are **static at init**, never re-bound at runtime
 - Stateful components own events inside their subtree; stateless components
   are transparent to event routing
@@ -73,6 +76,33 @@ will leak until the BEAM hits the atom table limit (default 1,048,576) and
 crashes hard. Use binaries for data-derived IDs. The framework will lint for
 this in dev mode.
 
+### Component targets
+
+`target: {:component, id}` first searches the widget's stateful ancestor chain.
+If no ancestor has that id, it resolves the active component with `{screen_pid,
+id}` through `Dala.Ui.NativeView.Registry` at render time (active
+`Dala.Ui.NativeView` components on the containing screen; ids are unique per
+screen across modules). A missing component skips the event binding, and an
+unmounted target pid is dropped with a debug log instead of crashing the
+screen.
+
+Events addressed to a component are delivered as the same canonical envelope
+`{:dala_event, %Address{}, event, payload}`. `Dala.Ui.NativeView` components
+handle them through the optional `handle_event/4` callback:
+
+```elixir
+def handle_event(%Dala.Event.Address{} = address, event, payload, socket) do
+  {:noreply, socket}
+end
+```
+
+Components without `handle_event/4` receive the envelope through
+`handle_info/2`. Native component string events continue to use the existing
+`handle_event/3` callback (`handle_event("segment_tapped", payload, socket)`)
+and are unchanged by canonical event targeting. Any state update in either
+path sends `{:component_changed, id, module}` to the owner screen so the
+screen re-renders and native component props refresh.
+
 ## Stateful vs stateless components
 
 Inspired directly by Phoenix.LiveView's split:
@@ -117,7 +147,7 @@ button(label: "Sync", target: {:via, Registry, {:workers, "sync"}})
 |---|---|---|
 | `:parent` | Nearest stateful ancestor | Always (= default) |
 | `:screen` | The containing screen pid | Always |
-| `{:component, id}` | A named ancestor component | Must be in ancestor chain |
+| `{:component, id}` | Named ancestor component, else active component with `id` on the containing screen | Resolved at render time; missing/unmounted target is skipped |
 | atom | Registered process by that atom | Best-effort |
 | pid | That pid | Best-effort |
 | `{:via, mod, key}` | Whatever `mod` resolves it to | Best-effort |

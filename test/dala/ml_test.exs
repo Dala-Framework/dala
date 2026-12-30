@@ -214,10 +214,78 @@ defmodule Dala.ML.Test do
     end
   end
 
+  describe "save/2, load/1, and info/1 delegates" do
+    test "delegate model persistence and inspection to Dala.ML.Model" do
+      path =
+        Path.join(
+          System.tmp_dir!(),
+          "dala_ml_delegate_#{:erlang.unique_integer([:positive])}.dmlm"
+        )
+
+      model = %Dala.ML.Model{
+        id: "delegate_model",
+        kind: :trained,
+        modality: :tabular,
+        task: :classification,
+        backend: :axon,
+        classes: ["a", "b"],
+        metadata: %{source: :delegate}
+      }
+
+      assert :ok = Dala.ML.save(model, path)
+      assert {:ok, loaded} = Dala.ML.load(path)
+      assert loaded == model
+      assert {:ok, info} = Dala.ML.info(loaded)
+      assert info.id == "delegate_model"
+      assert info.modality == :tabular
+      File.rm(path)
+    end
+
+    test "propagates model errors without raising" do
+      assert {:error, _} = Dala.ML.info(:invalid)
+      assert {:error, _} = Dala.ML.load("/tmp/does-not-exist-dala-model.dmlm")
+      assert {:error, _} = Dala.ML.save(:invalid, "/tmp/unused.dmlm")
+    end
+  end
+
   describe "predict/2" do
     test "returns error for unsupported model type" do
       result = Dala.ML.predict(:unsupported, %{})
       assert match?({:error, "Unsupported model type: :unsupported"}, result)
+    end
+
+    test "supports Axon backend handles" do
+      graph = Axon.input("input", shape: {nil, 2}) |> Axon.dense(1)
+      {init_fn, _predict_fn} = Axon.build(graph)
+      params = init_fn.(Nx.template({1, 2}, :f32), Axon.ModelState.empty())
+
+      assert {:ok, handle} = Dala.ML.Model.from_axon({graph, params})
+      assert {:ok, output} = Dala.ML.predict(handle, [[1.0, 2.0]])
+      assert %Nx.Tensor{} = output
+      assert Nx.shape(output) == {1, 1}
+    end
+
+    test "predict_batch preserves order and reports failing index" do
+      graph = Axon.input("input", shape: {nil, 2}) |> Axon.dense(1)
+      {init_fn, _predict_fn} = Axon.build(graph)
+      params = init_fn.(Nx.template({1, 2}, :f32), Axon.ModelState.empty())
+      assert {:ok, handle} = Dala.ML.Model.from_axon({graph, params})
+
+      assert {:ok, outputs} = Dala.ML.predict_batch(handle, [[[1.0, 2.0]], [[2.0, 3.0]]])
+      assert length(outputs) == 2
+      assert Enum.all?(outputs, &match?(%Nx.Tensor{}, &1))
+
+      assert {:error, reason} = Dala.ML.predict_batch(handle, [[[1.0, 2.0]], "bad"])
+      assert reason =~ "index 1"
+    end
+
+    test "release is a no-op for pure BEAM handles and errors for invalid values" do
+      graph = Axon.input("input", shape: {nil, 2}) |> Axon.dense(1)
+      {init_fn, _predict_fn} = Axon.build(graph)
+      params = init_fn.(Nx.template({1, 2}, :f32), Axon.ModelState.empty())
+      assert {:ok, handle} = Dala.ML.Model.from_axon({graph, params})
+      assert :ok = Dala.ML.release(handle)
+      assert {:error, _} = Dala.ML.release(:nope)
     end
 
     test "returns error for string model on non-iOS" do

@@ -26,8 +26,20 @@ defmodule Dala.ComponentRegistry do
   @doc """
   Look up the component pid for a given key.
   """
-  @spec lookup(pid(), atom(), module()) :: {:ok, pid()} | {:error, :not_found}
+  @spec lookup(pid(), atom(), module()) :: {:ok, pid()} | {:error, :not_found | :dead_target}
   defdelegate lookup(screen_pid, id, module), to: Registry
+
+  @doc """
+  Look up an active component pid by `{screen_pid, id}` across modules.
+  """
+  @spec lookup_by_id(pid(), atom()) :: {:ok, pid()} | {:error, :not_found | :dead_target}
+  defdelegate lookup_by_id(screen_pid, id), to: Registry
+
+  @doc """
+  Remove any dead component registrations for `{screen_pid, id}`.
+  """
+  @spec cleanup_dead(pid(), atom()) :: :ok
+  defdelegate cleanup_dead(screen_pid, id), to: Registry
 
   @doc """
   Remove a component registration.

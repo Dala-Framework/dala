@@ -43,13 +43,13 @@ defmodule Dala.Protocol.Vectors do
     truncated_bin = binary_part(deep_wide_bin, 0, div(byte_size(deep_wide_bin), 2))
 
     vectors = [
-      {"full_tree_deep_wide_v5.bin", deep_wide_bin, tree_expectation(deep_wide_tree, 7)},
+      {"full_tree_deep_wide_v5.bin", deep_wide_bin, tree_expectation(deep_wide_tree)},
       {"full_tree_all_kinds_v5.bin", Encoder.encode_tree(all_kinds_tree, 7),
-       tree_expectation(all_kinds_tree, 7)},
+       tree_expectation(all_kinds_tree)},
       {"full_tree_all_props_v5.bin", Encoder.encode_tree(all_props_tree, 7),
-       tree_expectation(all_props_tree, 7)},
+       tree_expectation(all_props_tree)},
       {"full_tree_unknown_tag_v5.bin", unknown_tag_bin, unknown_tag_expectation()},
-      {"patch_ops_base_v5.bin", base_bin, tree_expectation(base_tree, 7)},
+      {"patch_ops_base_v5.bin", base_bin, tree_expectation(base_tree)},
       {"patch_ops_v5.bin", frame_bin, patch_expectation(patches)},
       {"malformed_wrong_version_v5.bin", wrong_version_bin,
        %{"message" => "malformed", "error_kind" => "unsupported_version", "version" => 4}},
@@ -282,7 +282,7 @@ defmodule Dala.Protocol.Vectors do
     node =
       %Dala.Node{id: "unknown_tag_node", type: :text, props: %{text: "Hi"}, children: []}
 
-    tree_expectation(node, 7)
+    tree_expectation(node)
   end
 
   defp malformed_unknown_kind_bin do

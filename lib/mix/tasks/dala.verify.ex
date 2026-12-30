@@ -272,28 +272,33 @@ defmodule Mix.Tasks.Dala.Verify do
 
     app = Mix.Project.config()[:app]
 
-    app_modules =
+    modules =
       case app do
         nil ->
-          []
+          loaded_modules()
 
         app_name ->
           _ = Application.load(app_name)
 
           case Application.spec(app_name, :modules) do
-            mods when is_list(mods) -> mods
-            _ -> []
+            mods when is_list(mods) and mods != [] ->
+              mods
+
+            _ ->
+              loaded_modules()
           end
       end
 
-    loaded_modules = :code.all_loaded() |> Enum.map(fn {mod, _} -> mod end)
-
-    (app_modules ++ loaded_modules)
+    modules
     |> Enum.uniq()
     |> Enum.filter(fn mod ->
       Code.ensure_loaded?(mod) and
         function_exported?(mod, :__spark_dsl__, 0)
     end)
     |> Enum.sort()
+  end
+
+  defp loaded_modules do
+    :code.all_loaded() |> Enum.map(fn {mod, _} -> mod end)
   end
 end
