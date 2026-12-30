@@ -12,7 +12,7 @@ defmodule Dala.MixProject do
       deps: deps(),
       description:
         "Dala is a native mobile framework for Elixir powered by the BEAM VM. Build iOS and Android apps with OTP, lightweight processes, fault tolerance, AI/ML.",
-      source_url: "https://github.com/manhvu/dala",
+      source_url: "https://github.com/Dala-Framework/dala",
       homepage_url: "https://hexdocs.pm/dala",
       package: package(),
       docs: docs(),
