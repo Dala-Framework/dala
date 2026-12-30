@@ -5,87 +5,39 @@
 
 # Dala
 
-Dala is a native mobile framework for Elixir powered by the BEAM VM.
+Dala is a native mobile framework for Elixir powered by the BEAM VM. Build iOS and Android apps with OTP, lightweight processes, and fault-tolerant actors — rendered through a Rust-powered native runtime instead of a WebView.
 
-It brings OTP, lightweight processes, fault tolerance, and the actor model to iOS and Android development while using a Rust-powered native runtime for rendering and platform integration.
+## Why
 
-Unlike WebView-based frameworks, Dala focuses on native execution, concurrent application architecture, and local-first intelligent applications.
-
-## Why Dala?
-
-Modern mobile applications are becoming increasingly complex:
-
-- AI/ML pipelines running on-device
-- realtime synchronization
-- local-first data systems
-- streaming workloads
-- background processing
-- highly concurrent state management
-
-These problems look more like distributed systems than traditional frontend applications.
-
-Dala uses the strengths of the BEAM ecosystem to solve them naturally.
-
-## Features
-
-- Native iOS and Android runtime
-- Real BEAM VM on mobile devices
-- OTP and actor-model concurrency
-- Rust-powered rendering and native integrations
-- Declarative UI API
-- Designed for local-first and AI-powered applications
-- High-concurrency architecture
-- Binary protocol bridge for low-overhead communication
-- Future-focused AOT experimentation inspired by HiPE concepts
+- **BEAM on device** — real Erlang node on iOS/Android: OTP supervision, processes, distribution, hot code reload.
+- **Native UI** — declarative Elixir UI rendered to SwiftUI/Jetpack Compose via a binary protocol bridge.
+- **Built for hard mobile problems** — on-device AI/ML, realtime sync, local-first data, and concurrent background work.
 
 ## Architecture
 
 ```text
 Elixir/Erlang
-        ↓
-     BEAM VM
-        ↓
+      ↓
+   BEAM VM
+      ↓
 Rust Native Runtime
-        ↓
+      ↓
 iOS / Android
 ```
 
-Dala keeps the BEAM runtime as the core execution engine while using Rust for performance-critical systems such as rendering, layout, native APIs, and ML integrations.
-
-## Vision
-
-Dala is not trying to be another web wrapper for mobile apps.
-
-The goal is to build an OTP-native runtime for modern mobile applications — especially apps that require:
-
-- concurrency
-- realtime coordination
-- offline-first architecture
-- resilient background systems
-- on-device AI/ML
-- complex local data flows
-
-## Status
-
-Dala is experimental and evolving rapidly.
-
-## Installation
-
-Add to `mix.exs`:
+## Install
 
 ```elixir
 def deps do
-  [{:dala, "~> 0.8"}]
+  [{:dala, "~> 0.16"}]
 end
 ```
 
-The `dala_new` package (separate) provides project generation, deployment tooling, and will import `dala_dev` which is a live dashboard. Install it as a Mix archive:
+Project generator (separate archive): `mix archive.install hex dala_new`
 
-```bash
-mix archive.install hex dala_new
-```
+## Quick start
 
-## A screen (Spark DSL - Recommended)
+### A screen (Spark DSL)
 
 ```elixir
 defmodule MyApp.CounterScreen do
@@ -96,8 +48,7 @@ defmodule MyApp.CounterScreen do
   end
 
   screen name: :counter do
-    column do
-      gap :space_sm
+    column gap: :space_sm, padding: :space_md do
       text "Count: @count", text_size: :xl
       button "Increment", on_tap: :increment
     end
@@ -109,34 +60,7 @@ defmodule MyApp.CounterScreen do
 end
 ```
 
-## A screen (Traditional - Alternative)
-
-```elixir
-defmodule MyApp.CounterScreen do
-  use Dala.Screen
-
-  def mount(_params, _session, socket) do
-    {:ok, Dala.Socket.assign(socket, :count, 0)}
-  end
-
-  def render(assigns) do
-    %{
-      type: :column,
-      props: %{padding: :space_md, gap: :space_md, background: :background},
-      children: [
-        %{type: :text,   props: %{text: "Count: #{assigns.count}", text_size: :xl, text_color: :on_background}, children: []},
-        %{type: :button, props: %{text: "Increment", on_tap: {self(), :increment}}, children: []}
-      ]
-    }
-  end
-
-  def handle_event("tap", %{"tag" => "increment"}, socket) do
-    {:noreply, Dala.Socket.assign(socket, :count, socket.assigns.count + 1)}
-  end
-end
-```
-
-## App entry point
+### App entry point
 
 ```elixir
 defmodule MyApp do
@@ -155,114 +79,26 @@ defmodule MyApp do
 end
 ```
 
-## Navigation
+## More
 
-```elixir
-# Push a new screen
-Dala.Socket.push_screen(socket, MyApp.DetailScreen, %{id: 42})
+- **Navigation:** `Dala.Socket.push_screen/3`, `pop_screen/1`, or a `tab_bar/1` layout in `navigation/1`.
+- **Theming:** `use Dala.App, theme: Dala.Theme.Obsidian` (built-ins: Obsidian, Citrus, Birch) or pass custom tokens.
+- **Device APIs:** `Dala.Hardware.*`, `Dala.Media.*`, `Dala.Platform.*`, `Dala.Connectivity.*`, `Dala.Storage.*` — async calls, results arrive in `handle_info/2`.
+- **Live dev:** `mix dala.connect` then inspect/drive with `Dala.Test.screen/1`, `Dala.Test.assigns/1`, `Dala.Test.tap/2`.
+- **Testing:** start a screen with `Dala.Screen.start_link/2`, dispatch events, assert on socket assigns.
 
-# Pop back
-Dala.Socket.pop_screen(socket)
-
-# Tab bar layout
-tab_bar([
-  stack(:home,    root: MyApp.HomeScreen,    title: "Home"),
-  stack(:profile, root: MyApp.ProfileScreen, title: "Profile")
-])
-```
-
-## Theming
-
-```elixir
-# Named theme
-use Dala.App, theme: Dala.Theme.Obsidian
-
-# Override individual tokens
-use Dala.App, theme: {Dala.Theme.Obsidian, primary: :rose_500}
-
-# From scratch
-use Dala.App, theme: [primary: :emerald_500, background: :gray_950]
-
-# Runtime switch (accessibility, user preference)
-Dala.Theme.set(Dala.Theme.Citrus)
-```
-
-Built-in themes: `Dala.Theme.Obsidian` (dark violet), `Dala.Theme.Citrus` (warm charcoal + lime), `Dala.Theme.Birch` (warm parchment).
-
-## Device APIs
-
-All async — call the function, handle the result in `handle_info/2`:
-
-```elixir
-# Haptic feedback (synchronous — no handle_info needed)
-Dala.Hardware.Haptic.trigger(socket, :success)
-
-# Camera
-Dala.Media.Camera.capture_photo(socket)
-def handle_info({:camera, :photo, %{path: path}}, socket), do: ...
-
-# Location
-Dala.Platform.Location.start(socket, accuracy: :high)
-def handle_info({:location, %{lat: lat, lon: lon}}, socket), do: ...
-
-# Push notifications
-Dala.Platform.Notify.register_push(socket)
-def handle_info({:push_token, :ios, token}, socket), do: ...
-```
-
-Also: `Dala.Platform.Clipboard`, `Dala.Platform.Share`, `Dala.Media.Photos`,
-`Dala.Storage.Files`, `Dala.Media.Audio`, `Dala.Ui.Sensor.Motion`,
-`Dala.Hardware.Biometric`, `Dala.Hardware.Scanner`, `Dala.Hardware.NFC`,
-`Dala.Ui.Scan`, `Dala.Permissions`.
-
-Additional APIs: `Dala.Hardware.Bluetooth` (BLE), `Dala.Connectivity.Wifi`, `Dala.Wakelock`,
-`Dala.Storage` (with `Dala.Storage.Storage` implementation compatibility), `Dala.Storage.Blob`, `Dala.Platform.Settings`, `Dala.Platform.State`,
-`Dala.Platform.Linking`, `Dala.Platform.Background`, `Dala.Ui.Feedback.Alert`, `Dala.Ui.Embedded.Webview`.
-
-## Live development
-
-```bash
-mix dala.connect          # tunnel + connect IEx to running device
-nl(MyApp.SomeScreen)     # hot-push new bytecode, no restart
-
-# In IEx:
-Dala.Test.screen(:"my_app_ios@127.0.0.1")  #=> MyApp.CounterScreen
-Dala.Test.assigns(:"my_app_ios@127.0.0.1") #=> %{count: 3, ...}
-Dala.Test.tap(:"my_app_ios@127.0.0.1", :increment)
-```
-
-## Testing
-
-```elixir
-test "increments count" do
-  {:ok, pid} = Dala.Screen.start_link(MyApp.CounterScreen, %{})
-  :ok = Dala.Screen.Screen.dispatch(pid, "tap", %{"tag" => "increment"})
-  assert Dala.Screen.Screen.get_socket(pid).assigns.count == 1
-end
-```
+See the guides for details: [Getting Started](https://hexdocs.pm/dala/getting_started.html) · [Screen Lifecycle](https://hexdocs.pm/dala/screen_lifecycle.html) · [Components](https://hexdocs.pm/dala/components.html) · [Navigation](https://hexdocs.pm/dala/navigation.html) · [Theming](https://hexdocs.pm/dala/theming.html) · [Device Capabilities](https://hexdocs.pm/dala/device_capabilities.html) · [Testing](https://hexdocs.pm/dala/testing.html)
 
 ## Related packages
 
 | Package | Purpose |
 |---------|---------|
-| [`dala_dev`](https://hex.pm/packages/dala_dev) | Dev tooling: `mix dala.new`, `mix dala.deploy`, `mix dala.connect`, live dashboard |
-| [`dala_new`](https://hex.pm/packages/dala_new) | Generator project tool |
-| [`dala_runtime`](https://github.com/manhvu/dala_runtime) | AOT compiler & runtime for BEAM, fix limitations of JIT  |
-
-
+| [`dala_dev`](https://hex.pm/packages/dala_dev) | Dev tooling: deploy, connect, live dashboard |
+| [`dala_new`](https://hex.pm/packages/dala_new) | Project generator (`mix dala.new`) |
 
 ## Documentation
 
-Full documentation at [hexdocs.pm/dala](https://hexdocs.pm/dala), including:
-
-- [Getting Started](https://hexdocs.pm/dala/getting_started.html)
-- [Architecture & Prior Art](https://hexdocs.pm/dala/architecture.html)
-- [Screen Lifecycle](https://hexdocs.pm/dala/screen_lifecycle.html)
-- [Components](https://hexdocs.pm/dala/components.html)
-- [Theming](https://hexdocs.pm/dala/theming.html)
-- [Navigation](https://hexdocs.pm/dala/navigation.html)
-- [Device Capabilities](https://hexdocs.pm/dala/device_capabilities.html)
-- [Testing](https://hexdocs.pm/dala/testing.html)
+Full docs: [hexdocs.pm/dala](https://hexdocs.pm/dala).
 
 ## License
 
