@@ -74,4 +74,14 @@ defmodule Dala.ML.BurnWrappersTest do
       :ok
     end
   end
+
+  test "nif helper wrappers are safe when ExBurn.NifHelper is unavailable" do
+    if Code.ensure_loaded?(ExBurn.NifHelper) do
+      assert Burn.nif_helper_gpu_available?() in [true, false]
+      assert byte_size(Burn.nif_helper_device_name()) > 0
+    else
+      assert Burn.nif_helper_gpu_available?() == false
+      assert Burn.nif_helper_device_name() == "unavailable"
+    end
+  end
 end

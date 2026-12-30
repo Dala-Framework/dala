@@ -882,14 +882,30 @@ defmodule Dala.ML.Burn do
   Delegates to `ExBurn.NifHelper.gpu_available/0`.
   """
   @spec nif_helper_gpu_available?() :: boolean()
-  def nif_helper_gpu_available?, do: ExBurn.NifHelper.gpu_available()
+  def nif_helper_gpu_available? do
+    if Code.ensure_loaded?(ExBurn.NifHelper) do
+      ExBurn.NifHelper.gpu_available()
+    else
+      false
+    end
+  rescue
+    _ -> false
+  end
 
   @doc """
   Returns the device name string via ExCubecl.
   Delegates to `ExBurn.NifHelper.device_name/0`.
   """
   @spec nif_helper_device_name() :: String.t()
-  def nif_helper_device_name, do: ExBurn.NifHelper.device_name()
+  def nif_helper_device_name do
+    if Code.ensure_loaded?(ExBurn.NifHelper) do
+      ExBurn.NifHelper.device_name()
+    else
+      "unavailable"
+    end
+  rescue
+    _ -> "unavailable"
+  end
 
   # ── Serving.Server (Nx.Serving behaviour) ────────────────────────
 

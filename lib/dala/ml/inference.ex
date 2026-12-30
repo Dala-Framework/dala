@@ -441,7 +441,7 @@ defmodule Dala.ML.Inference do
 
   defp output_shape(_), do: nil
 
-  defp to_tensor_input(%Nx.Tensor{} = tensor), do: {:ok, tensor}
+  defp to_tensor_input(tensor) when is_struct(tensor, Nx.Tensor), do: {:ok, tensor}
 
   defp to_tensor_input(input) do
     if Code.ensure_loaded?(Nx) do
@@ -455,7 +455,7 @@ defmodule Dala.ML.Inference do
 
   defp to_onnx_input(binary) when is_binary(binary), do: {:ok, binary}
 
-  defp to_onnx_input(%Nx.Tensor{} = tensor) do
+  defp to_onnx_input(tensor) when is_struct(tensor, Nx.Tensor) do
     {:ok, tensor |> Nx.as_type(:f32) |> Nx.to_binary()}
   rescue
     e -> {:error, "failed to convert tensor to ONNX input: #{Exception.message(e)}"}

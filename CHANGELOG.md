@@ -5,6 +5,19 @@ All notable changes to Dala are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.15.1]
+
+### Fixed
+
+- **Optional ML deps compile on Elixir 1.18** — fixed dependency compilation
+  failures when apps use `dala` without optional Nx/Axon/ExBurn/ExCubeCL
+  packages. Replaced compile-time optional-dep struct patterns that triggered
+  Elixir 1.18 type-check errors (`%ExBurn.Model{}` / `%Nx.Tensor{}` in
+  `Dala.ML.Pipeline`) with runtime `is_struct/2` guards, audited the same
+  pattern in `Dala.ML.Inference`, and guarded `Dala.ML.Burn` NifHelper wrappers
+  (`nif_helper_gpu_available?/0`, `nif_helper_device_name/0`) to return safe
+  fallbacks when `ExBurn.NifHelper` is unavailable.
+
 ## [0.15.0]
 
 ### Added

@@ -464,7 +464,7 @@ defmodule Dala.ML.Pipeline do
         with :ok <- ensure_exburn() do
           compiled =
             case model_spec do
-              %ExBurn.Model{} = m -> m
+              m when is_struct(m, ExBurn.Model) -> m
               graph -> Dala.ML.Burn.compile(graph, exburn_compile_opts(opts, task))
             end
 
@@ -903,7 +903,9 @@ defmodule Dala.ML.Pipeline do
   defp maybe_put(list, _key, nil), do: list
   defp maybe_put(list, key, value), do: Keyword.put(list, key, value)
 
-  defp to_number(%Nx.Tensor{} = tensor), do: tensor |> Nx.squeeze() |> Nx.to_number()
+  defp to_number(tensor) when is_struct(tensor, Nx.Tensor),
+    do: tensor |> Nx.squeeze() |> Nx.to_number()
+
   defp to_number(number) when is_number(number), do: number
 
   defp normalize_label(label) when is_binary(label), do: label
