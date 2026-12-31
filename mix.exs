@@ -215,7 +215,7 @@ defmodule Dala.MixProject do
         android ios assets
         guides
         mix.exs mix.lock
-        README.md LICENSE LICENSE-APACHE-2.0
+        README.md CHANGELOG.md LICENSE LICENSE-APACHE-2.0
       ),
       exclude_patterns: [
         "lib/dala_preview",
