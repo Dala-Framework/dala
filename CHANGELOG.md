@@ -5,6 +5,22 @@ All notable changes to Dala are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.18.0]
+
+### Added
+
+- **Distribution status API** — added `Dala.Connectivity.Dist.status/0` (delegated as `Dala.Dist.status/0`) to report resolved node/port/platform and startup outcome for Erlang distribution.
+
+### Changed
+
+- **Android distribution startup** — `Dala.Connectivity.Dist.ensure_started/1` now records startup status and waits for ADB-tunnelled EPMD readiness with configurable `:epmd_timeout`/`:epmd_poll` options before starting distribution (pinned dist port, `start_epmd: false`).
+- **iOS boot distribution config** — iOS boot honors `DALA_DIST_PORT`, `DALA_NODE_SUFFIX`, and `DALA_DIST_COOKIE`; defaults align with the shared dist-port contract and use a deterministic derived development cookie fallback when no cookie is provided (no hardcoded shared secret).
+
+### Fixed
+
+- **Android 16KB page-size compatibility** — Android Rust/JNI build paths now enforce 16 KB ELF alignment (`max-page-size`/`common-page-size=16384`) in build scripts and legacy `Android.mk`; verify-app Android build config/CMake checks were updated with clearer toolchain/JDK guidance for 16 KB-compatible builds.
+- **DSL handler verification** — `Dala.Spark.DslVerifier` recognizes canonical 4-arity `handle_event/4` handlers (`%Dala.Event.Address{id: ...}`) so handler warnings/verification include address-based handlers.
+
 ## [0.17.1]
 
 ### Fixed
