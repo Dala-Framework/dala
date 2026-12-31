@@ -105,6 +105,13 @@ defmodule Dala.Spark.DslVerifier do
           end)
           |> Enum.reject(&is_nil/1)
 
+        {:function, _anno, :handle_event, 4, clauses} ->
+          clauses
+          |> Enum.map(fn {:clause, _a2, args, _guards, _body} ->
+            event_name_from_arity4_pattern(args)
+          end)
+          |> Enum.reject(&is_nil/1)
+
         _ ->
           []
       end)
@@ -153,6 +160,26 @@ defmodule Dala.Spark.DslVerifier do
   end
 
   defp event_name_from_pattern(_), do: nil
+
+  # Canonical 4-arity: handle_event(%Address{id: :name}, kind, payload, socket)
+  defp event_name_from_arity4_pattern([addr_pattern | _rest]) do
+    event_name_from_address_pattern(addr_pattern)
+  end
+
+  defp event_name_from_arity4_pattern(_), do: nil
+
+  defp event_name_from_address_pattern({:map, _anno, fields}) when is_list(fields) do
+    Enum.find_value(fields, fn
+      {:map_field_exact, _, {:atom, _, :id}, {:atom, _, name}} when is_atom(name) -> name
+      _ -> nil
+    end)
+  end
+
+  defp event_name_from_address_pattern({:match, _, left, right}) do
+    event_name_from_address_pattern(left) || event_name_from_address_pattern(right)
+  end
+
+  defp event_name_from_address_pattern(_), do: nil
 
   # ── Attribute verification ──────────────────────────────────────────────────
 
