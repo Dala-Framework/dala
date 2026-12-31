@@ -226,7 +226,7 @@ If the download fails again (Nix curl SSL), download the tarball manually using
 the system curl:
 
 ```bash
-/usr/bin/curl -L https://github.com/GenericJam/dala/releases/download/otp-73ba6e0f/otp-ios-sim-73ba6e0f.tar.gz \
+/usr/bin/curl -L https://github.com/Dala-Framework/dala/releases/download/otp-73ba6e0f/otp-ios-sim-73ba6e0f.tar.gz \
   -o /tmp/otp-ios-sim.tar.gz
 
 mkdir -p ~/.dala/cache/otp-ios-sim-73ba6e0f

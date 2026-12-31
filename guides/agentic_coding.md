@@ -47,14 +47,14 @@ it; Claude Code reads it via the `CLAUDE.md` reference).
 
 Point your agent at the relevant `AGENTS.md` for the repo it's working in:
 
-- **[`dala/AGENTS.md`](https://github.com/GenericJam/dala/blob/main/AGENTS.md)** —
+- **[`dala/AGENTS.md`](https://github.com/Dala-Framework/dala/blob/main/AGENTS.md)** —
   runtime library. The "what is Dala", three-repo topology, and the full
   "driving apps from your session" reference (Dala.Test, MCP fallbacks,
   round-trip workflow).
-- **[`dala_dev/AGENTS.md`](https://github.com/GenericJam/dala_dev/blob/main/AGENTS.md)** —
+- **[`dala_dev/AGENTS.md`](https://github.com/Dala-Framework/dala_dev/blob/main/AGENTS.md)** —
   build/deploy/devices toolkit. TDD policy and the public-but-undocumented
   testing seams.
-- **[`dala_new/AGENTS.md`](https://github.com/GenericJam/dala_new/blob/main/AGENTS.md)** —
+- **[`dala_new/AGENTS.md`](https://github.com/Dala-Framework/dala_new/blob/main/AGENTS.md)** —
   project generator. Template gotchas and the LiveView phoenix-owned-files
   blocklist.
 

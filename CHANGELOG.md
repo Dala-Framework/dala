@@ -5,6 +5,16 @@ All notable changes to Dala are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.17.1]
+
+### Fixed
+
+- **OTP runtime release download references** — replaced stale GenericJam release URLs/links in `guides/troubleshooting.md` and `guides/agentic_coding.md` with the canonical `Dala-Framework/dala` location used by OTP runtime downloads.
+
+### Added
+
+- **OTP runtime distribution spec** — archived OpenSpec change/spec (`otp-runtime-distribution`) documenting the canonical pinned OTP runtime asset publication and verification requirements.
+
 ## [0.17.0]
 
 ### Added
