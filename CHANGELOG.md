@@ -5,6 +5,31 @@ All notable changes to Dala are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.17.0]
+
+### Added
+
+- **ExBurn 0.8.0 mobile runtime support** — `Dala.ML.Burn.Mobile` wraps
+  `ExBurn.Mobile` for runtime platform/architecture detection, mobile status,
+  canonical target-triple resolution (`EX_BURN_TARGET` /
+  `config :ex_burn, :mobile_target`), NIF load/diagnostics reporting,
+  capability flags, and recommended mobile serving options. Diagnostics and
+  inspection helpers return safe results/errors when ExBurn mobile runtime is
+  unavailable or target overrides are invalid.
+- **Mobile serving defaults passthrough** — `Dala.ML.Burn.Serving` documents and
+  passes through ExBurn 0.8.0's opt-in `:mobile` option (memory-conscious
+  defaults: `batch_size: 8`, `batch_timeout: 50`, `partitions: 1`,
+  `padding: false`) while preserving explicit-option precedence and existing
+  default behavior.
+
+### Changed
+
+- Bumped optional `ex_burn` dependency from `~> 0.7` to `~> 0.8` (lock updated to
+  `ex_burn 0.8.0`, including its `rustler_precompiled` dependency).
+- Updated ExBurn guide/AGENTS notes to reflect ExBurn 0.8.0 mobile support and
+  clarify quantization semantics: NIF tensor storage remains f32-only (value
+  rounding, not reduced-precision storage).
+
 ## [0.16.0]
 
 ### Added

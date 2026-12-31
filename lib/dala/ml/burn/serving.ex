@@ -31,6 +31,9 @@ defmodule Dala.ML.Burn.Serving do
   * `:batch_timeout` — Max milliseconds to wait for a full batch (default: 50)
   * `:partitions` — Number of serving partitions (default: scheduler count)
   * `:padding` — Whether to pad batches to full size (default: false)
+  * `:mobile` — Use ExBurn mobile memory-conscious defaults (`batch_size: 8`,
+    `batch_timeout: 50`, `partitions: 1`, `padding: false`). Explicit options
+    override these defaults. (ExBurn 0.8.0+)
   """
 
   @doc """

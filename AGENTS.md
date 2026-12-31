@@ -621,11 +621,12 @@ Dala supports machine learning via three paths:
   - Nesterov momentum for SGD optimizer
   - Accuracy tracking during training
   - Model export/import (Erlang terms + JSON formats)
+  - Mobile runtime diagnostics (ExBurn 0.8.0): `Dala.ML.Burn.Mobile` exposes platform/arch/target inspection, NIF diagnostics, capability flags, and mobile serving defaults
   - `ExBurn.NifHelper` — safe NIF wrappers with `{:ok, result}` tuples
   - `ExBurn.Serving.Server` — `Nx.Serving` behaviour for batched concurrent inference
   - `ExBurn.Application` — OTP application callback for NIF loading
-  - Access via `Dala.ML.Burn`, `Dala.ML.Burn.Training`, `Dala.ML.Burn.Serving`
-  - **Status**: v0.5.0 — Full Nx backend, defn compiler, training loop, serving, model management, NifHelper, Application. Uses Burn 0.21 with real Autodiff<CubeCL> gradients (not numerical).
+  - Access via `Dala.ML.Burn`, `Dala.ML.Burn.Training`, `Dala.ML.Burn.Serving`, `Dala.ML.Burn.Mobile`
+  - **Status**: v0.8.0 (via ex_burn 0.8.0) — Full Nx backend, defn compiler, training loop, serving, model management, NifHelper, Application. Mobile runtime/target diagnostics and mobile-serving defaults supported; NIF tensor storage remains f32-only (quantization is value rounding, not reduced-precision storage).
 
 **Not supported on iOS:** Emily (macOS-only), NxIREE, EXLA/XLA, Torchx.
 

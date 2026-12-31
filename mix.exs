@@ -4,7 +4,7 @@ defmodule Dala.MixProject do
   def project do
     [
       app: :dala,
-      version: "0.16.0",
+      version: "0.17.0",
       elixir: "~> 1.18",
       erlang: ">= 27.0",
       start_permanent: Mix.env() == :prod,
@@ -262,7 +262,7 @@ defmodule Dala.MixProject do
       {:ex_cubecl, "~> 0.9", optional: true},
 
       # Burn deep learning framework (Nx backend via Rust NIF) — optional
-      {:ex_burn, "~> 0.7", optional: true}
+      {:ex_burn, "~> 0.8", optional: true}
     ]
   end
 end

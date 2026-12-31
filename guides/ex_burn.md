@@ -6,7 +6,7 @@ Dala integrates [ExBurn](https://github.com/ohhi-vn/ex_burn), a bridge between N
 
 ## Status
 
-**v0.7.0** — Full Nx backend, defn compiler, training loop, serving, model management (via ex_burn 0.7.0 / Burn 0.21). Key improvements:
+**v0.8.0** — Full Nx backend, defn compiler, training loop, serving, model management (via ex_burn 0.8.0 / Burn 0.22.x). Key improvements:
 
 - **Autodiff gradients**: Burn Autodiff<CubeCL> backward pass for exact gradient computation (no numerical fallback needed)
 - **GPU forward pass**: `Nx.Defn.jit_apply` + `ExBurn.Defn.Compiler` for GPU-accelerated inference
@@ -19,6 +19,7 @@ Dala integrates [ExBurn](https://github.com/ohhi-vn/ex_burn), a bridge between N
 - **Accuracy tracking**: Classification accuracy during training
 - **Profile step**: Detailed timing for forward/backward/optimizer phases
 - **Callbacks**: Logging, EarlyStopping, Checkpoint, Warmup, ReduceLROnPlateau, History, Screen (LiveView)
+- **Mobile runtime (0.8.0)**: `Dala.ML.Burn.Mobile` wraps ExBurn mobile platform/target detection, NIF diagnostics, capability flags, and mobile serving defaults for iOS/Android
 
 ## Architecture
 
@@ -549,6 +550,46 @@ Dala.ML.benchmark(size: 100, iterations: 10)
 - Uses **Metal** (macOS) or **Vulkan** (Linux)
 - **CUDA** support available on NVIDIA hardware
 
+## Mobile Runtime (ExBurn 0.8.0)
+
+Use `Dala.ML.Burn.Mobile` to inspect mobile runtime readiness and choose memory-conscious serving defaults.
+
+```elixir
+alias Dala.ML.Burn.Mobile
+
+Mobile.available?()    # true when ExBurn.Mobile is loaded
+Mobile.platform()      # :ios | :android | :desktop | :other
+Mobile.arch()          # :aarch64 | :x86_64 | :x86 | :arm | :other
+Mobile.mobile?()       # true on iOS/Android
+
+# Canonical Rust target triple (supports EX_BURN_TARGET / config :ex_burn, :mobile_target)
+case Mobile.target_triple() do
+  {:ok, triple} -> triple
+  {:error, reason} -> reason
+end
+
+# Capability flags (NIF tensor storage is f32-only; quantization is value rounding only)
+Mobile.capabilities()
+
+# Recommended serving defaults for memory-constrained devices
+Mobile.serving_options()
+# [batch_size: 8, batch_timeout: 50, partitions: 1, padding: false]
+
+# Full diagnostics (never raises when NIF is unavailable or target resolution fails)
+Mobile.diagnostics()
+```
+
+`diagnostics/0` reports platform/arch, resolved target (or target error), NIF load status/source/path/error, device info (when loaded), capabilities, and serving options.
+
+For serving on mobile, opt into ExBurn's mobile defaults:
+
+```elixir
+serving = Dala.ML.Burn.Serving.build(model, mobile: true)
+
+# Explicit options override mobile defaults
+serving = Dala.ML.Burn.Serving.build(model, mobile: true, batch_size: 4)
+```
+
 ## Training on Mobile — Caveats
 
 Burn's Autodiff backend is memory-intensive. On iOS/Android with limited RAM:
@@ -559,6 +600,8 @@ Burn's Autodiff backend is memory-intensive. On iOS/Android with limited RAM:
 - Minimum recommended: 4GB RAM, A12+ chip (iOS) / Snapdragon 700+ (Android)
 
 The training loop in ExBurn uses **autodiff gradients** via Burn Autodiff<CubeCL> (exact, no numerical fallback). This provides exact gradient computation and is significantly faster than numerical methods.
+
+**Quantization note:** `Dala.ML.Burn.quantize/2` rounds parameter values (e.g. f16/bf16 precision intent) but ExBurn NIF tensor storage remains f32-only; it does not reduce model memory usage.
 
 ## Comparison with Other Dala ML Backends
 
@@ -584,9 +627,9 @@ raise ExBurn.Error,
 ## Troubleshooting
 
 ### `available?()` returns `false`
-- Ensure `ex_burn` is in your deps: `{:ex_burn, "~> 0.5"}`
+- Ensure `ex_burn` is in your deps: `{:ex_burn, "~> 0.8", optional: true}`
 - Run `mix deps.get && mix compile`
-- The Rust NIF will be compiled automatically via Rustler
+- The Rust NIF will be compiled automatically via Rustler (or resolved via precompiled artifacts when configured)
 
 ### `gpu?()` returns `false`
 - ExBurn checks ExCubecl availability for GPU detection

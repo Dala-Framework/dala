@@ -75,6 +75,39 @@ defmodule Dala.ML.BurnWrappersTest do
     end
   end
 
+  test "serving builder supports mobile defaults with explicit override precedence" do
+    if Burn.available?() and Code.ensure_loaded?(ExBurn.Serving) and
+         Code.ensure_loaded?(ExBurn.Model) do
+      model = Burn.new_model()
+
+      mobile = Burn.Serving.new(model, mobile: true)
+      assert is_struct(mobile, ExBurn.Serving)
+      mobile_status = Burn.Serving.status(mobile)
+      assert mobile_status.batch_size == 8
+      assert mobile_status.batch_timeout == 50
+      assert mobile_status.partitions == 1
+      assert mobile_status.padding == false
+
+      overridden = Burn.Serving.new(model, mobile: true, batch_size: 4, batch_timeout: 10)
+      overridden_status = Burn.Serving.status(overridden)
+      assert overridden_status.batch_size == 4
+      assert overridden_status.batch_timeout == 10
+      assert overridden_status.partitions == 1
+      assert overridden_status.padding == false
+
+      default = Burn.Serving.new(model, batch_size: 2, batch_timeout: 10)
+      default_status = Burn.Serving.status(default)
+      assert default_status.batch_size == 2
+      assert default_status.batch_timeout == 10
+
+      # build/2 also accepts mobile defaults (pass-through to ExBurn.Serving)
+      built = Burn.Serving.build(model, mobile: true, batch_size: 4)
+      assert %Nx.Serving{} = built
+    else
+      :ok
+    end
+  end
+
   test "nif helper wrappers are safe when ExBurn.NifHelper is unavailable" do
     if Code.ensure_loaded?(ExBurn.NifHelper) do
       assert Burn.nif_helper_gpu_available?() in [true, false]
