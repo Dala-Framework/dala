@@ -458,9 +458,20 @@ Node.ping(node)  # => :pong
 
 ### Distribution Ports
 
-- **EPMD**: 4369 (automatically started by Dala on device builds)
+- **EPMD**: 4369 (used for node name registration/discovery)
 - **Inet dist**: Configurable via `-kernel inet_dist_listen_min/max`
-- **Default**: 9101 (set via `DALA_DIST_PORT` env var)
+- **Default dist port**: `9100` (override with `DALA_DIST_PORT` or `Dala.Dist.ensure_started(dist_port: ...)`)
+
+### Android deferred startup contract
+
+On Android, `Dala.Connectivity.Dist.ensure_started/1` defers `Node.start/2` (to avoid the hwui boot race), waits for an external EPMD endpoint on `127.0.0.1:4369` (typically `adb reverse tcp:4369 tcp:4369` created by `mix dala.connect`), then starts distribution with `start_epmd: false` and a fixed dist port.
+
+Check runtime status from a connected node:
+
+```elixir
+Dala.Connectivity.Dist.status()
+# %{state: :started | :waiting_for_epmd | :skipped | :failed | :disabled, node: ..., dist_port: ..., reason: ...}
+```
 
 ---
 
@@ -485,9 +496,10 @@ Node.ping(node)  # => :pong
 **Symptoms**: `mix dala.connect` fails, `Node.ping/1` returns `:pang`.
 
 **Check**:
-1. **EPMD running**: Device builds start EPMD in-process; check logs for "EPMD started"
-2. **Port forwarding** (Android): `adb forward tcp:4369 tcp:4369`
-3. **Firewall**: Ensure port 4369 and distribution port (9101) are open
+1. **Dist status**: inspect `Dala.Connectivity.Dist.status()` (look for `:waiting_for_epmd`, `:epmd_timeout`, or `:failed`)
+2. **EPMD tunnel (Android)**: run `mix dala.connect` (sets up `adb reverse tcp:4369 tcp:4369`); do not run a local device EPMD on 4369
+3. **Dist port tunnel (Android)**: ensure the fixed dist port is forwarded (default `9100`)
+4. **Firewall**: ensure port 4369 and the configured dist port (default `9100`) are open
 
 ### Hot Reload Not Working
 

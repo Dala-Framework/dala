@@ -251,8 +251,8 @@ pub extern "C" fn dala_start_beam(app_module: *const c_char) {
         std::env::set_var("ERL_INETRC", &inetrc_path);
     }
 
-    // Distribution port
-    let dist_port = std::env::var("DALA_DIST_PORT").unwrap_or_else(|_| "9101".to_string());
+    // Distribution port (shared contract default: 9100)
+    let dist_port = std::env::var("DALA_DIST_PORT").unwrap_or_else(|_| "9100".to_string());
 
     // Determine node hostname
     #[cfg(feature = "dala_bundle_otp")]
@@ -272,15 +272,27 @@ pub extern "C" fn dala_start_beam(app_module: *const c_char) {
 
     let eval_expr = format!("{}:start().", module);
 
+    // Optional explicit suffix (shared contract). Falls back to simulator UDID suffix.
+    let explicit_suffix = std::env::var("DALA_NODE_SUFFIX")
+        .ok()
+        .or_else(|| std::env::var("dala_NODE_SUFFIX").ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
     #[cfg(feature = "dala_bundle_otp")]
     let node_name = {
         // Device: use IP-based name
-        format!("{}_ios@{}", module, host_ip)
+        let base = format!("{}_ios", module);
+        let name = match explicit_suffix.as_deref() {
+            Some(suffix) => format!("{}_{}@{}", base, suffix, host_ip),
+            None => format!("{}@{}", base, host_ip),
+        };
+        name
     };
 
     #[cfg(not(feature = "dala_bundle_otp"))]
     let node_name = {
-        // Simulator: include UDID suffix for uniqueness
+        // Simulator: explicit suffix wins; otherwise include UDID suffix for uniqueness.
         let sim_udid = std::env::var("SIMULATOR_UDID").unwrap_or_default();
         let sim_short: String = sim_udid
             .chars()
@@ -289,10 +301,15 @@ pub extern "C" fn dala_start_beam(app_module: *const c_char) {
             .collect::<String>()
             .to_lowercase();
 
-        if !sim_short.is_empty() {
-            format!("{}_ios_{}@{}", module, sim_short, host_ip)
-        } else {
-            format!("{}_ios@{}", module, host_ip)
+        let suffix = explicit_suffix
+            .as_deref()
+            .map(|s| s.to_string())
+            .or_else(|| if !sim_short.is_empty() { Some(sim_short) } else { None });
+
+        let base = format!("{}_ios", module);
+        match suffix {
+            Some(suffix) => format!("{}_{}@{}", base, suffix, host_ip),
+            None => format!("{}@{}", base, host_ip),
         }
     };
 
@@ -391,10 +408,25 @@ pub extern "C" fn dala_start_beam(app_module: *const c_char) {
     // Distribution flags (not for DALA_RELEASE)
     #[cfg(not(feature = "dala_release"))]
     {
+        let dist_cookie = std::env::var("DALA_DIST_COOKIE")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                logi!("DALA_DIST_COOKIE not set; using derived development cookie (not for production)");
+                // Deterministic non-secret fallback (dev only). Keeps contract aligned without embedding a shared secret literal.
+                let mut hash: u64 = 0xcbf29ce484222325;
+                for b in module.as_bytes() {
+                    hash ^= *b as u64;
+                    hash = hash.wrapping_mul(0x100000001b3);
+                }
+                format!("dala_dev_{:016x}", hash)
+            });
+
         args.push(CString::new("-name").expect("Failed to create CString"));
         args.push(CString::new(node_name.as_str()).expect("Failed to create node name CString"));
         args.push(CString::new("-setcookie").expect("Failed to create CString"));
-        args.push(CString::new("dala_secret").expect("Failed to create CString"));
+        args.push(CString::new(dist_cookie.as_str()).expect("Failed to create dist cookie CString"));
         args.push(CString::new("-kernel").expect("Failed to create CString"));
         args.push(CString::new("inet_dist_listen_min").expect("Failed to create CString"));
         args.push(CString::new(dist_port.as_str()).expect("Failed to create dist port CString"));

@@ -68,6 +68,12 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# 16 KB ELF page alignment (required for Android 15+ / Google Play 16 KB check).
+# Keep explicit so builds are reproducible without ambient RUSTFLAGS.
+: "${DALA_ANDROID_MAX_PAGE_SIZE:=16384}"
+RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-Wl,-z,max-page-size=${DALA_ANDROID_MAX_PAGE_SIZE} -C link-arg=-Wl,-z,common-page-size=${DALA_ANDROID_MAX_PAGE_SIZE}"
+export RUSTFLAGS
+
 # Build for each target
 for target in "${TARGETS[@]}"; do
     echo "Building for $target..."
@@ -87,7 +93,7 @@ for target in "${TARGETS[@]}"; do
         cargo build --target "$target" --release
     fi
 
-    echo "Built: $RUST_DIR/target/$target/release/libdala_beam.so"
+    echo "Built: $RUST_DIR/target/$target/release/libdala_beam.a"
 done
 
 echo ""

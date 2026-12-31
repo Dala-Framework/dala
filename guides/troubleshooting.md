@@ -264,14 +264,18 @@ In `dala.exs`:
 config :dala_dev, epmd_port: 4380
 ```
 
-In your app's `application.ex`, pass the port when starting distribution:
+In your app's `application.ex`, configure distribution startup:
 
 ```elixir
-Dala.Connectivity.Dist.ensure_started(
-  node:      :"my_app_android@127.0.0.1",
-  cookie:    :dala_secret,
-  epmd_port: Application.get_env(:dala_dev, :epmd_port, 4369)
+cookie = Dala.Dist.cookie_from_env("MY_APP_DIST_COOKIE", "my_app")
+
+Dala.Dist.ensure_started(
+  node: :"my_app_android@127.0.0.1",
+  cookie: cookie,
+  dist_port: 9100
 )
+
+Dala.Dist.status()
 ```
 
 `dala_dev` will update the `adb reverse` tunnel to use the configured port

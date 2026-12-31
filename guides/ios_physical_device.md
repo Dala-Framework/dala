@@ -251,6 +251,19 @@ reconnects without needing a restart.
 **If distribution isn't working:** force-quit the app and relaunch it so it picks
 up the current network state. `mix dala.connect` will find it automatically.
 
+### Distribution config (dev)
+
+- **Default dist port:** `9100` (override with `DALA_DIST_PORT`)
+- **Node suffix:** set `DALA_NODE_SUFFIX` to disambiguate multiple devices (same rule as Android)
+- **Cookie:** set `DALA_DIST_COOKIE` for iOS boot-time distribution; otherwise iOS uses a derived development-only fallback and logs a warning
+- **Release builds:** distribution is disabled (`DALA_RELEASE` / release build flags)
+
+Check status from Elixir (Android deferred startup reports runtime state):
+
+```elixir
+Dala.Connectivity.Dist.status()
+```
+
 ### USB (recommended for development)
 
 Plug in the cable. No configuration needed.

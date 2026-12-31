@@ -1,0 +1,40 @@
+# Spec Delta
+
+## Purpose
+
+Defines reliable, diagnosable Android native build behavior for Dala-generated projects and examples across supported Java/Android toolchains.
+
+## ADDED Requirements
+
+### Requirement: Android native build produces required ABI artifacts
+The Android native build for a Dala project SHALL produce the native artifacts required to link the app for each configured Android ABI, or it SHALL fail before linking with a clear error that names the missing artifact and target ABI.
+
+#### Scenario: Required native artifact is built
+- **WHEN** a user builds a generated Dala Android project for a configured ABI with required Rust and Android NDK prerequisites installed
+- **THEN** the build completes the native link step without a missing Dala native-library error for that ABI
+
+#### Scenario: Required native artifact is missing
+- **WHEN** a required Dala native artifact for the selected ABI is unavailable at link time
+- **THEN** the build fails with an actionable error that identifies the missing artifact and the ABI being built
+
+### Requirement: Android native build reports actionable toolchain prerequisites
+When Android native build prerequisites are missing or incompatible, the build or project diagnostics SHALL report which prerequisite failed (Java/JDK, Android SDK/NDK, Rust toolchain, or Android Rust target) and a next step to fix it.
+
+#### Scenario: Rust Android target is missing
+- **WHEN** a user builds a generated Dala Android project without the required Rust Android compilation target installed
+- **THEN** the build or diagnostic output names the missing Rust target and provides a concrete install/fix action
+
+#### Scenario: NDK or cargo prerequisite is unavailable
+- **WHEN** a user builds a generated Dala Android project without a usable cargo executable or required Android NDK toolchain
+- **THEN** the build or diagnostic output names the unavailable prerequisite and fails before producing an ambiguous link error
+
+### Requirement: Generated Android projects support documented OpenJDK toolchains
+Generated Dala Android projects SHALL document and support a defined set of OpenJDK LTS versions for Android Gradle builds, and SHALL fail with an actionable message when an unsupported Java runtime is used.
+
+#### Scenario: Supported OpenJDK is used
+- **WHEN** a user builds a generated Dala Android project with a documented supported OpenJDK version
+- **THEN** the Gradle build evaluates project configuration without a Java-toolchain incompatibility caused by Dala project templates
+
+#### Scenario: Unsupported Java runtime is used
+- **WHEN** a user builds a generated Dala Android project with an unsupported Java runtime version
+- **THEN** the build or project guidance provides an actionable message identifying the unsupported Java version and a supported OpenJDK version to use

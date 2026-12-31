@@ -40,3 +40,6 @@ priv/native/*.so
 priv/native/*.dylib
 priv/plts/
 _build/
+
+# Dala local build/deploy artifacts
+/examples/verify_app/.dala/
