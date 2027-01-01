@@ -32,7 +32,16 @@ ios/*.o
 # Rust binary artifacts
 /target/
 **/target/
-.cargo
+.cargo/
+# Allow repo-owned Android cross-compilation defaults (16KB alignment flags).
+!android/jni/rust/.cargo/
+!android/jni/rust/.cargo/config.toml
+!native/dala_nif/.cargo/
+!native/dala_nif/.cargo/config.toml
+!native/dala_onnx/.cargo/
+!native/dala_onnx/.cargo/config.toml
+!native/dala_gpu/.cargo/
+!native/dala_gpu/.cargo/config.toml
 .expert
 
 # Pre-compiled NIFs - built during mix compile

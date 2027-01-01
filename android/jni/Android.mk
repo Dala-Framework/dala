@@ -3,10 +3,9 @@
 # (priv/templates/dala.new/android/app/src/main/jni/CMakeLists.txt.eex),
 # which builds/links the Rust staticlibs into the app JNI shared library.
 #
-# This file is kept for manual/legacy ndk-build workflows. If you use it,
-# ensure the final linked shared library uses 16 KB ELF alignment:
-#   LOCAL_LDFLAGS += -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384
-# (required for Android 15+ 16 KB page-size compatibility).
+# This file is kept for manual/legacy ndk-build workflows.
+# 16 KB ELF alignment is required for Android 15+ page-size compatibility and
+# is exported to consumers so the final linked shared library is aligned.
 
 LOCAL_PATH := $(call my-dir)
 
@@ -24,6 +23,8 @@ LOCAL_ADDITIONAL_DEPENDENCIES := \
 
 LOCAL_EXPORT_C_INCLUDES := $(LOCAL_PATH)
 LOCAL_EXPORT_LDLIBS := -llog
+# 16 KB ELF page alignment for final linked shared libraries (Android 15+).
+LOCAL_EXPORT_LDFLAGS := -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384
 
 include $(PREBUILT_STATIC_LIBRARY)
 

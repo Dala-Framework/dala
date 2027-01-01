@@ -5,6 +5,12 @@ All notable changes to Dala are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.19.2]
+
+### Fixed
+
+- **Android 16 KB native build alignment (in-repo build paths)** — enforced 16 KB ELF alignment (`max-page-size=16384`, `common-page-size=16384`) across repo-owned Android native build entry points: `android/jni/Android.mk` now exports the link flags (no longer comment-only), the verify_app Android CMake passes both 16 KB Rust link args in `RUSTFLAGS`, and Android-target-scoped Cargo `rustflags` defaults were added for `android/jni/rust`, `native/dala_nif`, `native/dala_onnx`, and `native/dala_gpu` (no hardcoded NDK linker path).
+
 ## [0.19.1]
 
 ### Fixed

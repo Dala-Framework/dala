@@ -46,7 +46,8 @@ endif()
 
 # Keep Rust outputs in one explicit target dir so expected paths are stable.
 set(DALA_CARGO_TARGET_DIR "${DALA_DIR}/target")
-set(DALA_RUSTFLAGS "-C link-arg=-Wl,-z,max-page-size=16384")
+# 16 KB ELF page alignment (required for Android 15+ / Google Play 16 KB check).
+set(DALA_RUSTFLAGS "-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384")
 
 set(DALA_NIF_LIB "${DALA_CARGO_TARGET_DIR}/${RUST_TARGET}/release/libdala_nif.a")
 set(DALA_BEAM_LIB "${DALA_CARGO_TARGET_DIR}/${RUST_TARGET}/release/libdala_beam.a")
