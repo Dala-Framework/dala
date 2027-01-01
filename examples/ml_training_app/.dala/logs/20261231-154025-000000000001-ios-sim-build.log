@@ -1,0 +1,104 @@
+command: bash ios/build.sh
+exit_code: 1
+stage: :build_script
+---
+=== Target simulator: DAE36FDD-D7E9-4A87-B055-769F51B08B04 ===
+=== Compiling Erlang/Elixir ===
+==> dala_dev
+    warning: this clause of defp normalize_error/1 is never used (or it will always fail/warn when invoked)
+    │
+ 74 │   defp normalize_error(other), do: Result.error(other)
+    │        ~
+    │
+    └─ (dala_dev 0.11.0) lib/dala_dev/mcp/dispatcher.ex:74:8: DalaDev.MCP.Dispatcher.normalize_error/1
+
+    warning: this clause of defp requires_confirm?/2 is never used (or it will always fail/warn when invoked)
+    │
+ 90 │   defp requires_confirm?(_tool, _args), do: false
+    │        ~
+    │
+    └─ (dala_dev 0.11.0) lib/dala_dev/mcp/dispatcher.ex:90:8: DalaDev.MCP.Dispatcher.requires_confirm?/2
+
+     warning: the following clause will never match:
+
+         {:error, {:undef, _}} ->
+
+     because it attempts to match on the result of:
+
+         rpc_call_raw(node, Dala.Test, fun, [node | extra_args], timeout)
+
+     which has type:
+
+         dynamic({:error, binary() or {:badrpc, term()}} or {:ok, not {:badrpc, term()}})
+
+     type warning found at:
+     │
+ 607 │         {:error, {:undef, _}} ->
+     │         ~~~~~~~~~~~~~~~~~~~~~~~~
+     │
+     └─ (dala_dev 0.11.0) lib/dala_dev/mcp/catalog.ex:607: DalaDev.MCP.Catalog.test_call/3
+
+     warning: the following clause cannot match because the previous clauses already matched all possible values:
+
+         _ ->
+
+     it attempts to match on the result of:
+
+         DalaDev.OtpDownloader.status(:all)
+
+     which has the already matched type:
+
+         dynamic({:ok, term()})
+
+     type warning found at:
+     │
+ 248 │       _ ->
+     │         ~
+     │
+     └─ (dala_dev 0.11.0) lib/mix/tasks/dala.cache.ex:248:9: Mix.Tasks.Dala.Cache.print_otp_targets/0
+
+     warning: the following clause is redundant:
+
+         {:error, reason} ->
+
+     previous clauses have already matched on the following types:
+
+         {:error, %DalaDev.NativeBuild.Result{diagnostics: non_empty_list(term(), term())}}
+         {:error, binary()}
+
+     where "reason" was given the type:
+
+         # type: dynamic(%DalaDev.NativeBuild.Result{diagnostics: non_empty_list(term(), term())} or binary())
+         # from: lib/dala_dev/native_build.ex
+         {:error, reason}
+
+     type warning found at:
+     │
+ 949 │       {:error, reason} -> build_error_result(:ios, :physical, :config, reason)
+     │                        ~
+     │
+     └─ (dala_dev 0.11.0) lib/dala_dev/native_build.ex:949:24: DalaDev.NativeBuild.build_ios_physical/2
+
+    warning: the right-hand side of || will never be executed:
+
+        output || ...
+
+    because the left-hand side always evaluates to:
+
+        binary()
+
+    where "output" was given the type:
+
+        # type: binary()
+        # from: lib/dala_dev/evidence.ex:58:39
+        {:ok, {output, exit_code}} <- invoke(cmd, args, opts)
+
+    type warning found at:
+    │
+ 59 │         output = to_string(output || "")
+    │         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    │
+    └─ (dala_dev 0.11.0) lib/dala_dev/evidence.ex:59: DalaDev.Evidence.run/3
+
+=== Copying BEAM files to /Users/manhvu/.dala/cache/otp-ios-sim-73ba6e0f/otp/verify_app ===
+cp: _build/dev/lib/verify_app/ebin/*: No such file or directory

@@ -1,6 +1,6 @@
 # AGENTS.md — orientation for AI agents working on Dala
 
-You're in the **dala** repo, the runtime library for the Dala dalaile framework.
+You're in the **dala** repo, the runtime library for the Dala mobile framework.
 Read this in full before making changes — it's the 5-minute orientation that
 will keep you from re-deriving things the rest of the team has already learned
 (or learned the hard way).
@@ -14,7 +14,7 @@ Elixir GenServers (Dala UI apps), or a sidecar BEAM embedded in a normal native
 app to give agents and tests live access (Dala as test harness). The sidecar
 mode is the long-term bet. Both modes produce a real Erlang node you can `Node.connect/1` to.
 
-For the *why* (the BEAM-on-dalaile pitch), see `guides/why_beam.md`.
+For the *why* (the BEAM-on-mobile pitch), see `guides/architecture.md` and `guides/getting_started.md`.
 
 ## Repo topology
 
@@ -161,7 +161,7 @@ These are the things we've burned ourselves on. Following them isn't optional.
 
 8. **LV port 4200 is global per device.** Two installed Dala LV apps + one
    running = the second can't bind. Workaround for now: force-stop the squatter.
-   Real fix tracked in `issues.md` #4 (hash bundle id into port).
+   Real fix tracked in `docs/reference/issues.md` #4 (hash bundle id into port).
 
 9. **Compile-time `~r//` literals are unsafe on OTP 28.** They bake a
    `:re_exported_pattern` and call `:re.import/1` at runtime; OTP 28.0 removed
@@ -174,7 +174,7 @@ These are the things we've burned ourselves on. Following them isn't optional.
     bootstrap), `Logger` output goes to stderr and is invisible. Use
     `:dala_nif.log("message")` for diagnostics during early init.
 
-### 11. **UI render path: Elixir → Binary Protocol v5 → Rust NIF → native → SwiftUI/Compose.**
+## 11. **UI render path: Elixir → Binary Protocol v5 → Rust NIF → native → SwiftUI/Compose.**
     The render pipeline uses **binary protocol v5**, defined once in
     `priv/protocol/v5.json` and generated into Elixir/Rust/ObjC/Java constants
     with `mix dala.protocol.gen`:
@@ -210,7 +210,7 @@ These are the things we've burned ourselves on. Following them isn't optional.
     - See `guides/binary_protocol.md`, `guides/render_engine.md`, and
       `guides/event_model.md`.
 
-12. **Skip renders when nothing changed (Strategy 1).**
+## 12. **Skip renders when nothing changed (Strategy 1).**
     `Dala.Socket.assign/3` now tracks changed keys in `__dala__.changed`.
     `Dala.Socket` struct properly initializes `changed` in the struct definition
     (not just in `new/2`) so pattern matching always works.
@@ -222,7 +222,7 @@ These are the things we've burned ourselves on. Following them isn't optional.
     **Fixed 2025:** `do_render/3` now clears `changed` even when skipping
     render, preventing stale change tracking.
 
-13. **Struct fields used in guards/pattern-matching must be initialized.**
+## 13. **Struct fields used in guards/pattern-matching must be initialized.**
     If a struct defines a field but doesn't set a default, code that
     accesses it with `socket.__dala__.changed` (instead of `[:changed]`)
     will fail when the field is missing. Always initialize all fields
@@ -425,7 +425,7 @@ These are the things we've burned ourselves on. Following them isn't optional.
     
     **Testing:** `Dala.Diff` has comprehensive tests in `test/dala/diff_test.exs`.
 
-## 20. **Bluetooth and WiFi support.**
+## 19. **Bluetooth and WiFi support.**
     Dala provides full BLE and WiFi APIs via `Dala.Hardware.Bluetooth` and `Dala.Connectivity.Wifi`.
     
     **One-command setup:**
@@ -464,7 +464,7 @@ These are the things we've burned ourselves on. Following them isn't optional.
     **Setup scripts:** `scripts/ios_setup.sh`, `scripts/android_setup.sh`.
     **Full docs:** `docs/bluetooth_wifi_implementation.md`.
 
-## 21. **Plugin lifecycle and capability registration.**
+## 20. **Plugin lifecycle and capability registration.**
     Plugins now follow a full lifecycle with capability-based registration.
 
     **Lifecycle states:** `:registered` → `:initialized` → `:active` → `:registered` → `:unloaded`
@@ -539,11 +539,10 @@ These are the things we've burned ourselves on. Following them isn't optional.
 | Question | File |
 |---|---|
 | Round-trip workflow + MCP setup | `guides/agentic_coding.md` |
-| System architecture / native cocoon model | `CLAUDE.md` (top half), `ARCHITECTURE.md` |
+| System architecture / native cocoon model | `docs/reference/ARCHITECTURE.md`, `guides/architecture.md` |
 | "I hit error X — has this happened before?" | `common_fixes.md` |
-| "Does this user-facing setup issue ring a bell?" | `user_issues.md` |
-| Open known issues with diagnoses + fixes | `issues.md` |
-| Speculative ideas, longer-term plans | `future_developments.md`, `wire_tap.md`, `PLAN.md` |
+| Open known issues with diagnoses + fixes | `docs/reference/issues.md` |
+| Speculative ideas, longer-term plans | `docs/reference/future_developments.md` |
 | Per-feature deep dives (events, navigation, theming, ...) | `guides/*.md` |
 | Render engine deep dive (Elixir → native data transfer) | `guides/render_engine.md` |
 | UI design patterns (sigil vs DSL style) | `guides/ui_design.md` |
@@ -551,7 +550,7 @@ These are the things we've burned ourselves on. Following them isn't optional.
 | Dev runtime logs (buffer/level/remote query) | `lib/dala/dev/log_buffer.ex`, `Dala.Test.logs/2` |
 | Architecture decisions (one ADR per cross-cutting decision) | `docs/decisions/` |
 | iOS device deployment (provisioning, build chain, gotchas) | `guides/ios_physical_device.md` |
-| iOS ML support (Nx, Axon, EMLX, CoreML, ONNX) | `guides/ios_ml_support.md`, `lib/dala/ml/`, `dala/ML_INTEGRATION_SUMMARY.md` |
+| iOS ML support (Nx, Axon, EMLX, CoreML, ONNX) | `guides/ios_ml_support.md`, `lib/dala/ml/`, `docs/reference/ML_INTEGRATION_SUMMARY.md` |
 | Bluetooth/WiFi setup and API | `docs/bluetooth_wifi_implementation.md`, `lib/dala/hardware/bluetooth.ex`, `lib/dala/connectivity/wifi.ex` |
 | Bluetooth/WiFi setup scripts | `scripts/ios_setup.sh`, `scripts/android_setup.sh` |
 | iOS Bluetooth native code | `ios/DalaBluetoothManager.{h,m}`, `ios/DalaBluetoothCInterface.m` |
@@ -572,7 +571,7 @@ These are the things we've burned ourselves on. Following them isn't optional.
 | Distribution, Permissions | `lib/dala/connectivity/dist.ex`, `lib/dala/permissions.ex` |
 | **Media Runtime** (video, scene graph, clock, filters, subtitles, adaptive bitrate, GPU surface) | `guides/media_runtime.md`, `lib/dala/media/`, `lib/dala/gpu.ex`, `lib/dala/gpu/command.ex`, `native/dala_gpu/` |
 | **GPU Compute** (EXCubeCL, CubeCL kernels, buffer management, pipelines, ML inference, media processing) | `guides/gpu_compute.md`, `lib/dala/gpu/compute/`, `lib/dala/ml/gpu/`, `lib/dala/media/gpu/` |
-| **ExBurn (Burn)** (Nx backend, training loop, serving, GPU bridge) | `lib/dala/ml/burn.ex`, `lib/dala/ml/burn/`, `lib/dala/ml/burn.ex` (NifHelper, Application, Serving.Server) |
+| **ExBurn (Burn)** (Nx backend, training loop, serving, GPU bridge) | `lib/dala/ml/burn.ex`, `lib/dala/ml/burn/` |
 
 ## iOS ML Support (Nx ecosystem + CoreML + ONNX)
 
@@ -651,9 +650,9 @@ Key constraints:
 
 Helper modules: `Dala.ML`, `Dala.ML.EMLX`, `Dala.Ml.Nx`, `Dala.ML.CoreML`, `Dala.ML.ONNX` in `lib/dala/ml/`.
 Full guide: `guides/ios_ml_support.md`
-Summary: `dala/ML_INTEGRATION_SUMMARY.md`
+Summary: `docs/reference/ML_INTEGRATION_SUMMARY.md`
 
-## 22. **Dev-only UI preview and design tool.**
+## 21. **Dev-only UI preview and design tool.**
     `Dala.Designer` module (in `dev_tools/` directory) provides two modes:
 
     1. **Static preview** — generates standalone HTML with CSS that mimics Dala's styling.
@@ -704,7 +703,7 @@ Summary: `dala/ML_INTEGRATION_SUMMARY.md`
     - `Dala.Designer.Codegen.extract_handlers/1` — Extract event handler atoms from UI tree
     - Auto-generates `handle_event/3` stubs for all event handlers found in the tree
 
-## 24. **GPU compute via EXCubeCL (v0.7.0).**
+## 22. **GPU compute via EXCubeCL (v0.7.0).**
     Dala integrates EXCubeCL for GPU compute workloads (image processing, AI inference, realtime effects).
     
     **Key modules:**
@@ -787,7 +786,7 @@ Summary: `dala/ML_INTEGRATION_SUMMARY.md`
 ## Hex package contents
 
 The `package` function in `mix.exs` defines what goes into the Hex tarball.
-Currently: `lib/ native/ priv/ android/ ios/ assets/ mix.exs mix.lock README.md LICENSE`.
+Currently: `lib/ native/ priv/ android/ ios/ assets/ guides/ mix.exs mix.lock README.md CHANGELOG.md LICENSE LICENSE-APACHE-2.0`.
 
 ### What's included
 
@@ -796,10 +795,11 @@ Currently: `lib/ native/ priv/ android/ ios/ assets/ mix.exs mix.lock README.md 
 | `lib/` | Elixir source code |
 | `native/dala_nif/` | Rust NIF source (built by Rustler during `mix compile`) |
 | `native/dala_beam/` | Rust BEAM integration source (EPMD, driver tabs) |
-| `android/jni/` | Android NDK C bridge + Rust source for BEAM |
+| `android/` | Android NDK/C bridge, Rust source, and runtime assets |
 | `ios/` | iOS native files (.m, .h, .swift) + Rust source for BEAM |
-| `priv/tags/` | Platform tags for `Dala.Native` |
+| `priv/` | Protocol spec, tags, and runtime support files |
 | `assets/` | Logo and visual assets |
+| `guides/` | HexDocs guides |
 
 ### What's explicitly excluded (via `.gitignore` + disk cleanup)
 

@@ -144,6 +144,77 @@ end
 
 ---
 
+## 4. ML Training App (`ml_training_app/`) - **NEW**
+
+Full on-device ML pipeline example (train -> save -> load -> infer).
+
+### Features:
+- Generates synthetic/sample training data on-device (`y = 2*x1 - 0.5*x2 + 0.1`)
+- Trains a small Axon dense model via `Dala.ML.Training.train/3` with progress/metrics in the UI
+- Saves trained weights with `Dala.ML.Training.save_params/2` to an app-writable data path
+- Loads weights with `Dala.ML.Training.load_params/1`
+- Runs UI-driven inference with loaded/trained params and shows expected vs predicted output
+
+### Run it:
+
+```bash
+cd examples/ml_training_app
+mix deps.get
+mix dala.deploy --ios-sim    # iOS Simulator (BEAM push to an installed Dala runtime)
+# or
+mix dala.deploy --android-emu  # Android Emulator
+```
+
+If multiple devices are connected, target one explicitly (see `mix dala.devices`), e.g.:
+`mix dala.deploy --native --device <device-id>`
+
+## 5. State App (`state_app/`) - **NEW**
+
+Persistent app-state demo using Dala's built-in framework utility.
+
+### Features:
+- Uses only `Dala.Platform.State` (`get/2`, `put/2`, `delete/1`) — no CubDB dependency
+- Persists a counter and a list of items across app restarts
+- Demonstrates load-on-mount, save on every mutation, and key deletion (`clear all`)
+- Shows last saved value to make persistence visible in the UI
+
+### Run it:
+
+```bash
+cd examples/state_app
+mix deps.get
+mix dala.deploy --ios-sim    # iOS Simulator (BEAM push to an installed Dala runtime)
+# or
+mix dala.deploy --android-emu  # Android Emulator
+```
+
+If multiple devices are connected, target one explicitly (see `mix dala.devices`), e.g.:
+`mix dala.deploy --native --device <device-id>`
+
+## 6. Stocks Dashboard App (`stocks_dashboard_app/`) - **NEW**
+
+Simulated real-time stocks dashboard with configurable parameters.
+
+### Features:
+- Simulated random-walk stock prices (no external market API)
+- Configurable stock count and update interval from **config defaults** (`config/config.exs` / `Application.get_env`)
+- Runtime UI controls to change stock count and update interval immediately
+- Persists runtime config selections with `Dala.Platform.State` (restored on mount); prices remain simulated
+- Pause/resume updates and explicit save/apply config action
+
+### Run it:
+
+```bash
+cd examples/stocks_dashboard_app
+mix deps.get
+mix dala.deploy --ios-sim    # iOS Simulator (BEAM push to an installed Dala runtime)
+# or
+mix dala.deploy --android-emu  # Android Emulator
+```
+
+If multiple devices are connected, target one explicitly (see `mix dala.devices`), e.g.:
+`mix dala.deploy --native --device <device-id>`
+
 ## How It Works (Zero Config Magic)
 
 ### Simple App:
