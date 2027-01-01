@@ -193,7 +193,7 @@ defmodule Dala.Spark.Dsl do
           file: caller_env.file,
           line: caller_env.line,
           description:
-            "duplicate `screen` block in #{inspect(caller_module)} (first defined at line #{first_line})"
+            "duplicate `screen` block in #{inspect(caller_module)} (first defined at line #{first_line}). Hint: keep only one `screen do ... end` block per module."
     end
 
     validated_opts =
@@ -623,7 +623,7 @@ defmodule Dala.Spark.Dsl do
       dsl_error!(
         ctx.file,
         meta,
-        "leaf component :#{name} does not accept children — remove the do block or use a container"
+        "leaf component :#{name} does not accept children at screen in #{inspect(ctx.module)}. Hint: remove the do block or use a container component (column/row/box/scroll/etc.)."
       )
     end
 
@@ -880,8 +880,8 @@ defmodule Dala.Spark.Dsl do
           dsl_error!(
             ctx.file,
             meta,
-            "unknown prop :#{key} on #{inspect(component_name)}.#{hint} " <>
-              "Valid props: #{valid}#{suffix}"
+            "unknown prop :#{key} on :#{component_name} in #{inspect(ctx.module)}.#{hint} " <>
+              "Hint: use a valid prop. Valid props: #{valid}#{suffix}"
           )
         end
 

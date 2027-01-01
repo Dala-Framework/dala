@@ -176,27 +176,54 @@ defmodule Dala.Spark.DslCompileHook do
     # runtime verification instead (see DslVerifier.defined_handlers/1).
     warnings =
       Dala.Spark.DslVerifier.verify_from_raw(module, entities, attributes, :not_available)
+      |> Enum.map(fn w ->
+        w
+        |> Map.put_new(:file, env.file)
+        |> Map.put(:file, w[:file] || env.file)
+        |> Map.put_new(:screen, infer_screen_name(module))
+      end)
 
     if warnings != [] do
-      file = env.file
-      line = 1
-
       Enum.each(warnings, fn w ->
-        w_line = if w.line > 0, do: w.line, else: line
+        w = Map.put(w, :file, w[:file] || env.file)
+        w_line = if w.line > 0, do: w.line, else: env.line
+        severity = if w.type == :error, do: "error", else: "warning"
+        location = "#{w[:file] || env.file}:#{w_line}"
+        path = if w[:path], do: "\n  path: #{w[:path]}", else: ""
+        hint = if w[:hint], do: "\n  hint: #{w[:hint]}", else: ""
+        screen = if w[:screen], do: " screen=#{inspect(w[:screen])}", else: ""
 
-        # Emit a compiler diagnostic on stderr (same shape as Elixir's own
-        # "warning:" output) so editors surface it inline. Errors raise so
-        # broken screens fail the build instead of silently rendering an
-        # empty/partial UI.
-        IO.write(:standard_error, "warning: #{w.message}\n  #{file}:#{w_line}\n")
+        IO.write(
+          :standard_error,
+          "#{severity}: [Dala DSL] #{w.message}#{path}#{hint}\n  module: #{inspect(module)}#{screen}\n  #{location}\n"
+        )
 
         if w.type == :error do
           raise CompileError,
-            file: file,
+            file: w[:file] || env.file,
             line: w_line,
-            description: w.message
+            description: format_compile_error_description(w)
         end
       end)
     end
+  end
+
+  defp format_compile_error_description(w) do
+    base = w.message
+    parts = [base]
+    parts = if w[:path], do: parts ++ ["Path: #{w[:path]}"], else: parts
+    parts = if w[:hint], do: parts ++ ["Hint: #{w[:hint]}"], else: parts
+    Enum.join(parts, "\n")
+  end
+
+  defp infer_screen_name(module) when is_atom(module) do
+    module
+    |> Module.split()
+    |> List.last()
+    |> String.replace(~r/(Screen|View|Page)$/, "")
+    |> Macro.underscore()
+    |> String.to_atom()
+  rescue
+    _ -> nil
   end
 end

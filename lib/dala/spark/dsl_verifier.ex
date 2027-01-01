@@ -16,10 +16,15 @@ defmodule Dala.Spark.DslVerifier do
   """
 
   @type warning :: %{
-          type: :error | :warning | :info,
-          module: atom(),
-          line: non_neg_integer(),
-          message: String.t()
+          required(:type) => :error | :warning | :info,
+          required(:module) => atom(),
+          required(:line) => non_neg_integer(),
+          required(:message) => String.t(),
+          optional(:file) => String.t() | nil,
+          optional(:screen) => atom() | nil,
+          optional(:path) => String.t() | nil,
+          optional(:hint) => String.t() | nil,
+          optional(:construct) => String.t() | nil
         }
 
   @doc """
@@ -68,9 +73,11 @@ defmodule Dala.Spark.DslVerifier do
     handlers =
       if beam_available?(module), do: defined_handlers(module), else: :not_available
 
-    attr_warnings = verify_attributes(module, attributes)
-    entity_warnings = verify_entities(module, entities)
-    handler_warnings = verify_handlers(module, entities, handlers)
+    ctx = diagnostic_context(module)
+
+    attr_warnings = verify_attributes(module, attributes, ctx)
+    entity_warnings = verify_entities(module, entities, ctx)
+    handler_warnings = verify_handlers(module, entities, handlers, ctx)
 
     attr_warnings ++ entity_warnings ++ handler_warnings
   end
@@ -80,6 +87,69 @@ defmodule Dala.Spark.DslVerifier do
       path when is_list(path) -> File.exists?(List.to_string(path))
       _ -> false
     end
+  end
+
+  defp diagnostic_context(module) do
+    %{
+      module: module,
+      screen: screen_name(module),
+      file: module_source(module),
+      path: nil
+    }
+  end
+
+  defp module_source(module) when is_atom(module) do
+    with true <- function_exported?(module, :module_info, 1),
+         info when is_list(info) <- module.module_info(:compile),
+         source when not is_nil(source) <- Keyword.get(info, :source) do
+      List.to_string(source)
+    else
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  end
+
+  defp module_source(_), do: nil
+
+  defp screen_name(module) when is_atom(module) do
+    cond do
+      function_exported?(module, :__dala_screen_name__, 0) ->
+        module.__dala_screen_name__()
+
+      function_exported?(module, :spark_dsl_config, 0) ->
+        Spark.Dsl.Extension.get_persisted(module, :__dala_dsl_screen_name, nil) ||
+          Spark.Dsl.Extension.get_opt(module, [:screen], :name, nil)
+
+      true ->
+        nil
+    end
+  rescue
+    _ -> nil
+  end
+
+  defp screen_name(_), do: nil
+
+  @doc false
+  @spec enrich_warning(warning(), map()) :: warning()
+  def enrich_warning(warning, ctx) when is_map(warning) and is_map(ctx) do
+    warning
+    |> Map.put_new(:module, Map.get(ctx, :module))
+    |> Map.put_new(:screen, Map.get(ctx, :screen))
+    |> Map.put_new(:file, Map.get(ctx, :file))
+    |> Map.put_new(:path, Map.get(ctx, :path))
+    |> Map.put_new(:hint, nil)
+    |> Map.put_new(:construct, nil)
+  end
+
+  def enrich_warning(warning, _ctx), do: warning
+
+  defp diag(attrs, ctx) when is_map(attrs) and is_map(ctx) do
+    ctx
+    |> Map.merge(%{type: :warning, line: 0, message: ""})
+    |> Map.merge(attrs)
+    |> Map.put_new(:hint, nil)
+    |> Map.put_new(:construct, nil)
   end
 
   @doc """
@@ -185,7 +255,8 @@ defmodule Dala.Spark.DslVerifier do
 
   @valid_attr_types [:integer, :string, :boolean, :float, :atom, :list, :map]
 
-  defp verify_attributes(module, attributes) do
+  defp verify_attributes(module, attributes, ctx) do
+    ctx = ctx || diagnostic_context(module)
     valid_types = @valid_attr_types
 
     Enum.flat_map(attributes, fn attr ->
@@ -199,23 +270,35 @@ defmodule Dala.Spark.DslVerifier do
 
         type == nil ->
           [
-            %{
-              type: :error,
-              module: module,
-              line: line,
-              message: "Attribute :#{name} is missing a type declaration"
-            }
+            diag(
+              %{
+                type: :error,
+                module: module,
+                line: line,
+                path: "attribute #{inspect(name)}",
+                construct: "attribute #{inspect(name)}",
+                hint: "Declare a type, e.g. `attribute #{inspect(name)}, :string`.",
+                message: "Attribute #{inspect(name)} is missing a type declaration"
+              },
+              ctx
+            )
           ]
 
         type not in valid_types ->
           [
-            %{
-              type: :error,
-              module: module,
-              line: line,
-              message:
-                "Attribute :#{name} has invalid type #{inspect(type)}. Valid types: #{Enum.map_join(valid_types, ", ", &inspect/1)}"
-            }
+            diag(
+              %{
+                type: :error,
+                module: module,
+                line: line,
+                path: "attribute #{inspect(name)}",
+                construct: "attribute #{inspect(name)} type #{inspect(type)}",
+                hint: "Use one of: #{Enum.map_join(valid_types, ", ", &inspect/1)}.",
+                message:
+                  "Attribute #{inspect(name)} has invalid type #{inspect(type)}. Valid types: #{Enum.map_join(valid_types, ", ", &inspect/1)}"
+              },
+              ctx
+            )
           ]
 
         true ->
@@ -226,8 +309,15 @@ defmodule Dala.Spark.DslVerifier do
 
   # ── Entity (component) verification ─────────────────────────────────────────
 
-  defp verify_entities(module, entities) do
-    Enum.flat_map(entities, &verify_entity(module, &1))
+  defp verify_entities(module, entities, ctx, path \\ "screen") do
+    ctx = ctx || diagnostic_context(module)
+
+    entities
+    |> List.wrap()
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {entity, idx} ->
+      verify_entity(module, entity, ctx, path, idx)
+    end)
   end
 
   # Extract type, props, children, and line from an entity.
@@ -277,8 +367,9 @@ defmodule Dala.Spark.DslVerifier do
   defp extract_line(%{__spark_metadata__: %{line: line}}) when is_integer(line), do: line
   defp extract_line(_), do: 0
 
-  defp verify_entity(module, entity) do
+  defp verify_entity(module, entity, ctx, parent_path, idx) do
     {type, props, children, line} = extract_entity_info(entity)
+    here = entity_path(parent_path, type, idx, props)
 
     component = Dala.Ui.Component.get(type)
 
@@ -286,12 +377,13 @@ defmodule Dala.Spark.DslVerifier do
       # Pseudo-entities with no registry entry to check. `:component` (defui)
       # bodies are verified where they are parsed, not here.
       type in [:conditional, :list_render, :for, :component] ->
-        child_warnings = verify_entities(module, children)
+        child_warnings = verify_entities(module, children, ctx, here)
 
         branch_warnings =
           case entity do
             %{then_children: then_c, else_children: else_c} ->
-              verify_entities(module, then_c) ++ verify_entities(module, else_c)
+              verify_entities(module, then_c, ctx, here <> " > then") ++
+                verify_entities(module, else_c, ctx, here <> " > else")
 
             _ ->
               []
@@ -302,44 +394,87 @@ defmodule Dala.Spark.DslVerifier do
         prop_warnings ++ child_warnings ++ branch_warnings
 
       type == :unknown_component ->
+        name = props[:name]
+        suggestion = closest_match(name, known_component_names())
+
         [
-          %{
-            type: :error,
-            module: module,
-            line: line,
-            message:
-              "Unknown component :#{props[:name]}. Run `mix dala.verify --components` to see all available components."
-          }
+          diag(
+            %{
+              type: :error,
+              module: module,
+              line: line,
+              path: here,
+              construct: "component #{inspect(name)}",
+              hint: unknown_component_hint(suggestion),
+              message:
+                "Unknown component #{inspect(name)} at #{here}.#{suggestion_suffix(suggestion)} Run `mix dala.verify --components` to see all available components."
+            },
+            ctx
+          )
         ]
 
       component == nil ->
+        suggestion = closest_match(type, known_component_names())
+
         [
-          %{
-            type: :error,
-            module: module,
-            line: line,
-            message:
-              "Unknown component type :#{type}. Run `mix dala.verify --components` to see all available components."
-          }
+          diag(
+            %{
+              type: :error,
+              module: module,
+              line: line,
+              path: here,
+              construct: "component :#{type}",
+              hint: unknown_component_hint(suggestion),
+              message:
+                "Unknown component type :#{type} at #{here}.#{suggestion_suffix(suggestion)} Run `mix dala.verify --components` to see all available components."
+            },
+            ctx
+          )
         ]
 
       component.category == :leaf and children != [] ->
         [
-          %{
-            type: :error,
-            module: module,
-            line: line,
-            message:
-              "Leaf component :#{type} does not accept children. Remove nested content or use a container component."
-          }
+          diag(
+            %{
+              type: :error,
+              module: module,
+              line: line,
+              path: here,
+              construct: "leaf component :#{type} with children",
+              hint:
+                "Remove nested content or use a container component (column/row/box/scroll/etc.).",
+              message:
+                "Leaf component :#{type} at #{here} does not accept children. Remove nested content or use a container component."
+            },
+            ctx
+          )
         ]
 
       true ->
-        prop_warnings = verify_props(module, type, props, component, line)
-        child_warnings = verify_entities(module, children)
+        prop_warnings = verify_props(module, type, props, component, line, ctx, here)
+        child_warnings = verify_entities(module, children, ctx, here)
         prop_warnings ++ child_warnings
     end
   end
+
+  defp entity_path(parent_path, type, _idx, _props) when is_binary(parent_path) do
+    label = entity_label(type)
+    if parent_path == "screen", do: "screen > #{label}", else: parent_path <> " > " <> label
+  end
+
+  defp entity_label(:unknown_component), do: "unknown_component"
+  defp entity_label(type) when is_atom(type), do: "#{type}"
+  defp entity_label(type), do: inspect(type)
+
+  defp known_component_names, do: Dala.Ui.Component.components() |> Map.keys()
+  defp suggestion_suffix(nil), do: ""
+  defp suggestion_suffix(s), do: " Did you mean :#{s}?"
+
+  defp unknown_component_hint(nil),
+    do: "Run `mix dala.verify --components` to list valid components."
+
+  defp unknown_component_hint(s),
+    do: "Did you mean :#{s}? Run `mix dala.verify --components` to list valid components."
 
   @event_handler_props [
     :on_tap,
@@ -379,7 +514,7 @@ defmodule Dala.Spark.DslVerifier do
   @spec valid_attribute_types() :: [atom()]
   def valid_attribute_types, do: @valid_attr_types
 
-  defp verify_props(module, type, props, component, line) do
+  defp verify_props(module, type, props, component, line, ctx, path) do
     valid_props = component.props
 
     unknown =
@@ -389,28 +524,44 @@ defmodule Dala.Spark.DslVerifier do
             []
           else
             suggestion = find_closest_match(key, valid_props)
-            hint = if suggestion, do: " Did you mean :#{suggestion}?", else: ""
+
+            hint =
+              if suggestion,
+                do: "Did you mean :#{suggestion}?",
+                else: "Valid props: #{Enum.map_join(valid_props, ", ", &inspect/1)}"
 
             [
-              %{
-                type: :warning,
-                module: module,
-                line: line,
-                message:
-                  "Unknown prop :#{key} on :#{type}.#{hint} Valid props: #{Enum.map_join(Enum.take(valid_props, 8), ", ", &inspect/1)}..."
-              }
+              diag(
+                %{
+                  type: :warning,
+                  module: module,
+                  line: line,
+                  path: path,
+                  construct: ":#{type} prop #{inspect(key)}",
+                  hint: hint,
+                  message:
+                    "Unknown prop #{inspect(key)} on :#{type} at #{path}.#{if(suggestion, do: " Did you mean :#{suggestion}?", else: "")} Valid props: #{Enum.map_join(valid_props, ", ", &inspect/1)}"
+                },
+                ctx
+              )
             ]
           end
 
         {key, _value} ->
           [
-            %{
-              type: :warning,
-              module: module,
-              line: line,
-              message:
-                "Prop key #{inspect(key)} on :#{type} should be an atom, got: #{inspect(key)}"
-            }
+            diag(
+              %{
+                type: :warning,
+                module: module,
+                line: line,
+                path: path,
+                construct: ":#{type} prop key #{inspect(key)}",
+                hint: "Use atom keys for component props.",
+                message:
+                  "Prop key #{inspect(key)} on :#{type} at #{path} should be an atom, got: #{inspect(key)}"
+              },
+              ctx
+            )
           ]
       end)
 
@@ -421,13 +572,20 @@ defmodule Dala.Spark.DslVerifier do
             []
           else
             [
-              %{
-                type: :error,
-                module: module,
-                line: line,
-                message:
-                  "Event handler :#{key} on :#{type} must be an atom (e.g. :my_handler) or a {pid, :tag} tuple, got: #{inspect(value)}"
-              }
+              diag(
+                %{
+                  type: :error,
+                  module: module,
+                  line: line,
+                  path: path,
+                  construct: ":#{type} #{inspect(key)} handler",
+                  hint:
+                    "Use an atom handler name like #{inspect(key)}: :my_handler, or a {pid, :tag} tuple.",
+                  message:
+                    "Event handler #{inspect(key)} on :#{type} at #{path} must be an atom (e.g. :my_handler) or a {pid, :tag} tuple, got: #{inspect(value)}"
+                },
+                ctx
+              )
             ]
           end
 
@@ -435,12 +593,12 @@ defmodule Dala.Spark.DslVerifier do
           []
       end)
 
-    variant_warnings = verify_variant(module, type, props, component, line)
+    variant_warnings = verify_variant(module, type, props, component, line, ctx, path)
 
     unknown ++ event_errors ++ variant_warnings
   end
 
-  defp verify_variant(module, :text, props, _component, line) do
+  defp verify_variant(module, :text, props, _component, line, ctx, path) do
     case Map.get(props, :variant) do
       nil ->
         []
@@ -452,29 +610,41 @@ defmodule Dala.Spark.DslVerifier do
           []
         else
           [
-            %{
-              type: :warning,
-              module: module,
-              line: line,
-              message:
-                "Invalid variant :#{variant} on :text. Valid variants: #{Enum.map_join(valid, ", ", &inspect/1)}"
-            }
+            diag(
+              %{
+                type: :warning,
+                module: module,
+                line: line,
+                path: path,
+                construct: ":text variant #{inspect(variant)}",
+                hint: "Use one of: #{Enum.map_join(valid, ", ", &inspect/1)}.",
+                message:
+                  "Invalid variant #{inspect(variant)} on :text at #{path}. Valid variants: #{Enum.map_join(valid, ", ", &inspect/1)}"
+              },
+              ctx
+            )
           ]
         end
 
       variant ->
         [
-          %{
-            type: :error,
-            module: module,
-            line: line,
-            message: "Variant on :text must be an atom, got: #{inspect(variant)}"
-          }
+          diag(
+            %{
+              type: :error,
+              module: module,
+              line: line,
+              path: path,
+              construct: ":text variant",
+              hint: "Use an atom variant, e.g. variant: :heading.",
+              message: "Variant on :text at #{path} must be an atom, got: #{inspect(variant)}"
+            },
+            ctx
+          )
         ]
     end
   end
 
-  defp verify_variant(_module, _, _, _, _), do: []
+  defp verify_variant(_module, _, _, _, _line, _ctx, _path), do: []
 
   # Valid text variants come straight from the Widgets variant presets so this
   # never drifts from the runtime implementation.
@@ -498,20 +668,21 @@ defmodule Dala.Spark.DslVerifier do
          true <- beam_available?(module) do
       info = module.__spark_dsl__()
       entities = Map.get(info, :entities, [])
-      verify_handlers(module, entities, defined_handlers(module))
+      verify_handlers(module, entities, defined_handlers(module), diagnostic_context(module))
     else
       _ -> []
     end
   end
 
-  defp verify_handlers(module, entities, defined_handlers)
+  defp verify_handlers(module, entities, defined_handlers, ctx)
 
   # Compile-time hook passes :not_available — handle_event clause heads aren't
   # knowable mid-compilation, so neither missing nor unused checks can run.
   # They run at runtime verification (`mix dala.verify`, verify_module/1).
-  defp verify_handlers(_module, _entities, :not_available), do: []
+  defp verify_handlers(_module, _entities, :not_available, _ctx), do: []
 
-  defp verify_handlers(module, entities, defined_handlers) do
+  defp verify_handlers(module, entities, defined_handlers, ctx) do
+    ctx = ctx || diagnostic_context(module)
     declared = collect_all_handler_refs(module, entities)
 
     undeclared =
@@ -525,13 +696,28 @@ defmodule Dala.Spark.DslVerifier do
 
     missing_warnings =
       Enum.map(undeclared, fn {handler, line} ->
-        %{
-          type: :warning,
-          module: module,
-          line: line,
-          message:
-            "Event handler :#{handler} is referenced in the UI tree but no handle_event(:#{handler}, _, _) clause is defined in #{inspect(module)}"
-        }
+        refs = handler_reference_paths(entities, handler)
+
+        location_hint =
+          case refs do
+            [] -> ""
+            paths -> " Referenced at: " <> Enum.join(paths, "; ") <> "."
+          end
+
+        diag(
+          %{
+            type: :warning,
+            module: module,
+            line: line,
+            path: List.first(refs),
+            construct: "event handler #{inspect(handler)}",
+            hint:
+              "Add `def handle_event(#{inspect(handler)}, _params, socket)` (or 4-arity) in #{inspect(module)}.",
+            message:
+              "Event handler #{inspect(handler)} is referenced in the UI tree but no handle_event(#{inspect(handler)}, _, _) clause is defined in #{inspect(module)}.#{location_hint}"
+          },
+          ctx
+        )
       end)
 
     # Inverse check: handlers defined but never referenced from the tree are
@@ -550,18 +736,50 @@ defmodule Dala.Spark.DslVerifier do
         end)
         |> Enum.reject(&(&1 in referenced_names))
         |> Enum.map(fn handler ->
-          %{
-            type: :info,
-            module: module,
-            line: 0,
-            message:
-              "handle_event(:#{handler}, _, _) is defined in #{inspect(module)} but never referenced from the UI tree"
-          }
+          diag(
+            %{
+              type: :info,
+              module: module,
+              line: 0,
+              construct: "event handler #{inspect(handler)}",
+              hint:
+                "Remove the unused handler or reference #{inspect(handler)} from a DSL event prop.",
+              message:
+                "handle_event(#{inspect(handler)}, _, _) is defined in #{inspect(module)} but never referenced from the UI tree"
+            },
+            ctx
+          )
         end)
       end
 
     missing_warnings ++ unused_warnings
   end
+
+  defp handler_reference_paths(entities, handler) do
+    entities
+    |> collect_handler_reference_paths("screen", handler)
+    |> Enum.uniq()
+  end
+
+  defp collect_handler_reference_paths(entities, parent_path, handler) when is_list(entities) do
+    entities
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {entity, idx} ->
+      {type, props, _children, _line} = extract_entity_info(entity)
+      here = entity_path(parent_path, type, idx, props)
+
+      local =
+        if Enum.any?(collect_entity_event_handlers(entity), fn {h, _line} -> h == handler end) do
+          [here]
+        else
+          []
+        end
+
+      local ++ collect_handler_reference_paths(entity_children(entity), here, handler)
+    end)
+  end
+
+  defp collect_handler_reference_paths(_entities, _parent_path, _handler), do: []
 
   @doc """
   Collect `{handler_atom, line}` references from a parsed DSL entity tree.
@@ -777,14 +995,38 @@ defmodule Dala.Spark.DslVerifier do
   """
   @spec verify_from_raw(module(), [map()], [map()], [map()]) :: [warning()]
   def verify_from_raw(module, entities, attributes, handlers) do
-    attr_warnings = verify_attributes(module, attributes)
-    entity_warnings = verify_entities(module, entities)
-    handler_warnings = verify_handlers(module, entities, handlers)
+    ctx = diagnostic_context(module)
+    attr_warnings = verify_attributes(module, attributes, ctx)
+    entity_warnings = verify_entities(module, entities, ctx)
+    handler_warnings = verify_handlers(module, entities, handlers, ctx)
 
     attr_warnings ++ entity_warnings ++ handler_warnings
   end
 
   # ── Formatting ──────────────────────────────────────────────────────────────
+
+  @doc """
+  Format a single diagnostic as actionable human-readable text.
+  """
+  @spec format_diagnostic(warning()) :: String.t()
+  def format_diagnostic(w) do
+    severity = severity_label(w.type)
+    location = format_location(w)
+    screen = if w[:screen], do: "screen #{inspect(w[:screen])}", else: nil
+    module = if w[:module], do: "module #{inspect(w[:module])}", else: nil
+    header_bits = Enum.reject([severity, module, screen, location], &is_nil/1)
+
+    details =
+      [
+        if(w[:path], do: "path: #{w[:path]}"),
+        "message: #{w.message}",
+        if(w[:hint], do: "hint: #{w[:hint]}")
+      ]
+      |> Enum.reject(&is_nil/1)
+      |> Enum.join("\n  ")
+
+    Enum.join(header_bits, " | ") <> "\n  " <> details
+  end
 
   @doc """
   Format a list of warnings into a human-readable report.
@@ -806,9 +1048,9 @@ defmodule Dala.Spark.DslVerifier do
 
     sections =
       [
-        format_section("Errors", errors, :red),
-        format_section("Warnings", warns, :yellow),
-        format_section("Info", infos, :blue)
+        format_section("Errors", errors),
+        format_section("Warnings", warns),
+        format_section("Info", infos)
       ]
       |> Enum.reject(&is_nil/1)
 
@@ -819,20 +1061,34 @@ defmodule Dala.Spark.DslVerifier do
     end
   end
 
-  defp format_section(_title, [], _color), do: nil
+  defp format_section(_title, []), do: nil
 
-  defp format_section(title, items, _color) do
+  defp format_section(title, items) do
     formatted =
       items
-      |> Enum.sort_by(&{&1.module, &1.line})
-      |> Enum.map(fn w ->
-        line_info = if w.line > 0, do: "line #{w.line}", else: ""
-
-        "  [#{String.pad_trailing(title, 7)}] #{inspect(w.module)} #{line_info}\n    → #{w.message}"
+      |> Enum.sort_by(&{inspect(&1.module), &1[:file] || "", &1.line || 0, &1[:path] || ""})
+      |> Enum.map_join("\n\n", fn w ->
+        "  " <> String.replace(format_diagnostic(w), "\n", "\n  ")
       end)
-      |> Enum.join("\n")
 
-    "\n  #{String.pad_leading("#{length(items)} #{title}", 30)}\n\n#{formatted}"
+    "\n  #{title} (#{length(items)})\n\n#{formatted}"
+  end
+
+  defp severity_label(:error), do: "ERROR"
+  defp severity_label(:warning), do: "WARNING"
+  defp severity_label(:info), do: "INFO"
+  defp severity_label(_), do: "ISSUE"
+
+  defp format_location(w) do
+    file = w[:file]
+    line = w[:line] || 0
+
+    cond do
+      is_binary(file) and line > 0 -> "#{file}:#{line}"
+      is_binary(file) -> file
+      line > 0 -> "line #{line}"
+      true -> "location unknown"
+    end
   end
 
   @doc """
@@ -851,8 +1107,14 @@ defmodule Dala.Spark.DslVerifier do
           :info -> "  ℹ "
         end
 
-      line_info = if w.line > 0, do: " (line #{w.line})", else: ""
-      Mix.shell().info("#{prefix}#{inspect(w.module)}#{line_info}: #{w.message}")
+      location = format_location(w)
+      screen = if w[:screen], do: " screen=#{inspect(w[:screen])}", else: ""
+      path = if w[:path], do: " path=#{w[:path]}", else: ""
+      hint = if w[:hint], do: "\n    hint: #{w[:hint]}", else: ""
+
+      Mix.shell().info(
+        "#{prefix}[#{severity_label(w.type)}] #{inspect(w.module)}#{screen} (#{location})#{path}\n    #{w.message}#{hint}"
+      )
     end)
 
     if length(errors) > 0 do
@@ -862,7 +1124,7 @@ defmodule Dala.Spark.DslVerifier do
     end
 
     if length(warns) > 0 do
-      Mix.shell().info("\n  #{warns |> length()} DSL warning(s) found.")
+      Mix.shell().info("\n  #{length(warns)} DSL warning(s) found.")
     end
 
     :ok

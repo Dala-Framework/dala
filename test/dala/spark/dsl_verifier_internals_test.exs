@@ -91,6 +91,238 @@ defmodule Dala.Spark.DslVerifierInternalsTest do
     end
   end
 
+  describe "diagnostic envelope (build diagnostics)" do
+    test "nested component diagnostics include component path and hint" do
+      warnings =
+        Dala.Spark.DslVerifier.verify_from_raw(
+          SomeModule,
+          [
+            %{
+              type: :column,
+              props: %{},
+              children: [
+                %{
+                  type: :row,
+                  props: %{},
+                  children: [
+                    %{type: :text, props: %{wight: "bold", text: "x"}, children: [], line: 7}
+                  ],
+                  line: 2
+                }
+              ],
+              line: 1
+            }
+          ],
+          [],
+          []
+        )
+
+      assert [w] = Enum.filter(warnings, &String.contains?(&1.message, "Unknown prop"))
+      assert w.type == :warning
+      assert w.line == 7
+      assert w.path =~ "screen > column > row > text"
+      assert w.hint =~ "font_weight"
+    end
+
+    test "unknown component diagnostic includes path and suggestion hint" do
+      warnings =
+        Dala.Spark.DslVerifier.verify_from_raw(
+          SomeModule,
+          [
+            %{
+              type: :column,
+              props: %{},
+              children: [%{type: :unknown_component, name: :colum, line: 4}],
+              line: 1
+            }
+          ],
+          [],
+          []
+        )
+
+      assert [w] =
+               Enum.filter(
+                 warnings,
+                 &(&1.type == :error and String.contains?(&1.message, "Unknown component"))
+               )
+
+      assert w.path =~ "screen > column > unknown_component"
+      assert w.hint =~ "Did you mean :column"
+      assert w.message =~ "screen > column > unknown_component"
+    end
+
+    test "leaf component with children diagnostic includes path and fix hint" do
+      warnings =
+        Dala.Spark.DslVerifier.verify_from_raw(
+          SomeModule,
+          [
+            %{
+              type: :column,
+              props: %{},
+              children: [
+                %{
+                  type: :text,
+                  props: %{text: "parent"},
+                  children: [%{type: :text, props: %{text: "child"}, children: [], line: 8}],
+                  line: 6
+                }
+              ],
+              line: 1
+            }
+          ],
+          [],
+          []
+        )
+
+      assert [w] =
+               Enum.filter(warnings, &String.contains?(&1.message, "does not accept children"))
+
+      assert w.type == :error
+      assert w.path == "screen > column > text"
+      assert w.hint =~ "container component"
+      assert w.line == 6
+    end
+
+    test "invalid event handler diagnostic includes path and fix hint" do
+      warnings =
+        Dala.Spark.DslVerifier.verify_from_raw(
+          SomeModule,
+          [
+            %{
+              type: :column,
+              props: %{},
+              children: [
+                %{type: :button, props: %{text: "Go", on_tap: "oops"}, children: [], line: 12}
+              ],
+              line: 1
+            }
+          ],
+          [],
+          []
+        )
+
+      assert [w] = Enum.filter(warnings, &String.contains?(&1.message, "Event handler"))
+      assert w.type == :error
+      assert w.path == "screen > column > button"
+      assert w.hint =~ "atom handler name"
+      assert w.message =~ "screen > column > button"
+    end
+
+    test "missing handler diagnostic includes fix hint and reference path" do
+      warnings =
+        Dala.Spark.DslVerifier.verify_from_raw(
+          SomeModule,
+          [
+            %{
+              type: :button,
+              props: %{text: "Save", on_tap: :save_missing},
+              children: [],
+              line: 9
+            }
+          ],
+          [],
+          []
+        )
+
+      assert [w] = Enum.filter(warnings, &String.contains?(&1.message, "save_missing"))
+      assert w.type == :warning
+      assert w.hint =~ "def handle_event(:save_missing"
+      assert w.path =~ "screen > button"
+      formatted = Dala.Spark.DslVerifier.format_diagnostic(w)
+      assert formatted =~ "path: screen > button"
+      assert formatted =~ "hint:"
+    end
+
+    test "missing handler diagnostic includes multiple reference paths" do
+      warnings =
+        Dala.Spark.DslVerifier.verify_from_raw(
+          SomeModule,
+          [
+            %{type: :button, props: %{text: "A", on_tap: :save_missing}, children: [], line: 2},
+            %{
+              type: :row,
+              props: %{},
+              children: [
+                %{
+                  type: :button,
+                  props: %{text: "B", on_tap: :save_missing},
+                  children: [],
+                  line: 5
+                }
+              ],
+              line: 3
+            }
+          ],
+          [],
+          []
+        )
+
+      missing = Enum.filter(warnings, &String.contains?(&1.message, "save_missing"))
+      assert missing != []
+      assert Enum.any?(missing, &(&1.message =~ "Referenced at:"))
+      assert Enum.any?(missing, &(&1.message =~ "screen > button"))
+      assert Enum.any?(missing, &(&1.message =~ "screen > row > button"))
+    end
+
+    test "invalid attribute type diagnostic includes path and hint" do
+      warnings =
+        Dala.Spark.DslVerifier.verify_from_raw(
+          SomeModule,
+          [],
+          [%{name: :count, type: :decimal, default: nil, line: 4}],
+          []
+        )
+
+      assert [w] = Enum.filter(warnings, &String.contains?(&1.message, "invalid type"))
+      assert w.type == :error
+      assert w.path =~ "attribute :count"
+      assert w.hint =~ ":integer"
+      assert w.line == 4
+    end
+
+    test "format_diagnostic handles missing optional fields" do
+      formatted =
+        Dala.Spark.DslVerifier.format_diagnostic(%{
+          type: :warning,
+          module: SomeModule,
+          line: 0,
+          message: "Something happened"
+        })
+
+      assert formatted =~ "WARNING"
+      assert formatted =~ "SomeModule"
+      assert formatted =~ "location unknown"
+      assert formatted =~ "Something happened"
+      refute formatted =~ "path:"
+      refute formatted =~ "hint:"
+    end
+
+    test "format_report includes locations and hints" do
+      report =
+        Dala.Spark.DslVerifier.format_report([
+          %{
+            type: :error,
+            module: SomeModule,
+            line: 3,
+            file: "lib/my_screen.ex",
+            path: "screen > column > text",
+            hint: "Did you mean :font_weight?",
+            message: "Unknown prop :wight on :text."
+          }
+        ])
+
+      assert report =~ "lib/my_screen.ex:3"
+      assert report =~ "screen > column > text"
+      assert report =~ "Did you mean :font_weight?"
+      assert report =~ "ERROR"
+    end
+
+    test "format_report for empty warnings is clean" do
+      report = Dala.Spark.DslVerifier.format_report([])
+      assert report =~ "No issues found"
+    end
+  end
+
   describe "fuzzy prop-name suggestions (via verify_from_raw)" do
     defp verify_prop(key) do
       Dala.Spark.DslVerifier.verify_from_raw(

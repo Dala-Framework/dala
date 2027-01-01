@@ -752,7 +752,7 @@ See `guides/message_bus.md` for the canonical envelope contract.
 | `on_tap: :nope` with no clause | missing-handler message after compile | Warning |
 | `handle_event(:x)` never referenced from UI | unused-handler info | Info |
 
-Line numbers point at the offending line. `mix dala.verify --dsl` re-runs
+Line numbers point at the offending line. Diagnostics include module/screen context, source `file:line` when available, component path (e.g. `screen > column > text`), and a fix hint when one can be determined. `mix dala.verify --dsl` re-runs
 everything post-compile (`--strict` fails CI on warnings);
 `mix dala.verify --components` prints the catalogue.
 

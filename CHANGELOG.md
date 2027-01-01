@@ -5,6 +5,12 @@ All notable changes to Dala are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.20.0]
+
+### Changed
+
+- **DSL build/verify diagnostics** — `Dala.Spark.DslVerifier`, `Dala.Spark.DslCompileHook`, `Dala.Spark.Dsl`, and `mix dala.verify --dsl` now report actionable diagnostics with consistent severity, module/screen context, source `file:line` when available, nested component path breadcrumbs (e.g. `screen > column > row > text`), and fix hints. Compile-time verification no longer labels error-level issues as warnings before raising.
+
 ## [0.19.2]
 
 ### Fixed
