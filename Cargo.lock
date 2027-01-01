@@ -120,6 +120,7 @@ dependencies = [
 name = "dala_nif"
 version = "0.1.0"
 dependencies = [
+ "block",
  "core-foundation",
  "jni",
  "jni-sys 0.4.1",

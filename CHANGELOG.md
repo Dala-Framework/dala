@@ -5,6 +5,20 @@ All notable changes to Dala are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.19.0]
+
+### Changed
+
+- **BREAKING: Background execution API** — removed `Dala.Platform.Background.keep_alive/0,1` and `stop/0,1` (silent iOS audio-session keep-alive; returned `:ok` from no-op NIFs) and replaced them with lease-based `acquire/1,2` and `release/1,2`.
+  - `acquire/2` returns `{:ok, %{id: lease_id, mode: :finite_task | :foreground_service}}` or `{:error, :invalid_request | :unsupported | :not_configured | :permission_denied | :unavailable}`. Missing/unloaded native implementation returns `{:error, :unsupported}` (no crash, no fake success).
+  - `release/2` is idempotent (`:ok` for expired/already-released/unknown lease ids).
+  - **iOS:** finite `UIApplication` background task (`beginBackgroundTaskWithName:expirationHandler:`). Expiration ends the task and delivers `{:background, :expired, lease_id}` to the acquiring process. Dala does **not** start a silent audio session and does **not** add `UIBackgroundModes` `audio`.
+  - **Android:** app-declared foreground service with an ongoing notification and declared `dataSync` type/permissions. Missing config/permission/start rejection returns structured errors; last active lease stops the service/notification.
+  - Native NIF contract: `background_acquire/4` / `background_release/1`.
+  - Generated `dala_new` iOS projects and bundled examples no longer declare `UIBackgroundModes` `audio` by default; Android bridge/service templates updated to the lease contract.
+  - `dala_dev` battery bench/preflight updated to use the public lease contract (no silent-audio keep-alive / no removed NIF export checks).
+  - **Migration:** replace `keep_alive()/stop()` with `acquire/1` + `release/1`, handle `{:background, :expired, lease_id}` / `{:background, :failed, lease_id, reason}`, and keep `UIBackgroundModes` `audio` only for apps that genuinely play background audio.
+
 ## [0.18.0]
 
 ### Added

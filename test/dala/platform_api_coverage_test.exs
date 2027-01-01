@@ -96,17 +96,17 @@ defmodule Dala.PlatformApiCoverageTest do
     def linking_can_open(_url), do: Process.get({__MODULE__, :can_open}, true)
     def linking_initial_url, do: Process.get({__MODULE__, :initial_url}, nil)
 
-    def background_keep_alive,
+    def background_acquire(name, title, body, owner_pid),
       do:
         (
-          Process.put({__MODULE__, :bg}, :keep_alive)
-          :ok
+          Process.put({__MODULE__, :bg}, {:acquire, name, title, body, owner_pid})
+          {:ok, 7, :finite_task}
         )
 
-    def background_stop,
+    def background_release(lease_id),
       do:
         (
-          Process.put({__MODULE__, :bg}, :stop)
+          Process.put({__MODULE__, :bg}, {:release, lease_id})
           :ok
         )
 
@@ -250,8 +250,10 @@ defmodule Dala.PlatformApiCoverageTest do
   test "background/clipboard/linking/location/share wrappers" do
     socket = %{}
 
-    assert :ok == Background.keep_alive(Native)
-    assert :ok == Background.stop(Native)
+    assert {:ok, %{id: 7, mode: :finite_task}} == Background.acquire([], Native)
+    assert Process.get({Native, :bg}) == {:acquire, "Dala background task", "", "", self()}
+    assert :ok == Background.release(7, Native)
+    assert Process.get({Native, :bg}) == {:release, 7}
 
     assert Clipboard.put(socket, "hi", Native) == socket
     assert {:clipboard, _} = Clipboard.get(socket, Native)

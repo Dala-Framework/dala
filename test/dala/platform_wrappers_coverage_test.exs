@@ -101,8 +101,14 @@ defmodule Dala.PlatformWrappersCoverageTest do
     assert Dala.Platform.Share.text(socket, "hello", NativeStub) == socket
     assert Process.get({NativeStub, :shared}) == "hello"
 
-    assert Dala.Platform.Background.keep_alive(NativeStub) == :ok
-    assert Dala.Platform.Background.stop(NativeStub) == :ok
+    assert Dala.Platform.Background.acquire([], NativeStub) ==
+             {:ok, %{id: 1, mode: :foreground_service}}
+
+    assert Process.get({NativeStub, :background}) ==
+             {:acquire, "Dala background task", "", "", self()}
+
+    assert Dala.Platform.Background.release(1, NativeStub) == :ok
+    assert Process.get({NativeStub, :background}) == {:release, 1}
 
     assert Dala.Platform.Linking.open_url(socket, "https://x.test", NativeStub) == socket
     assert Dala.Platform.Linking.can_open?("https://x.test", NativeStub) == true

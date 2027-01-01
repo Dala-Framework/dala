@@ -823,14 +823,36 @@ def handle_info({:linking, :url, url}, socket), do: ...
 
 ## Background Execution
 
-`Dala.Platform.Background` keeps the app alive when the screen locks.
+`Dala.Platform.Background` requests platform-sanctioned background execution and returns a lease.
 
 ```elixir
-Dala.Platform.Background.keep_alive()  # start keep-alive
-Dala.Platform.Background.stop()        # allow suspension
+case Dala.Platform.Background.acquire(
+       name: "upload",
+       notification: %{title: "Uploading", body: "Syncing photos"}
+     ) do
+  {:ok, %{id: lease_id, mode: :finite_task}} ->
+    # iOS: bounded UIApplication background task. Handle expiration:
+    # {:background, :expired, ^lease_id} -> checkpoint and stop work
+    lease_id
+
+  {:ok, %{id: lease_id, mode: :foreground_service}} ->
+    # Android: foreground service with an ongoing notification.
+    lease_id
+
+  {:error, reason} ->
+    # :unsupported | :not_configured | :permission_denied | :unavailable | :invalid_request
+    reason
+end
+
+# Release when done (idempotent for expired/unknown ids)
+Dala.Platform.Background.release(lease_id)
 ```
 
-iOS: silent audio session. Android: foreground service with notification.
+- **iOS**: finite `UIApplication` background task (`beginBackgroundTaskWithName:expirationHandler:`). The OS limits runtime; when it expires Dala ends the task and sends `{:background, :expired, lease_id}` to the acquiring process. Dala does **not** play silent audio and does **not** add `UIBackgroundModes` `audio`.
+- **Android**: app-declared foreground service (`dataSync` by default in generated projects) with required manifest permissions and an ongoing notification. Android 12+ may reject background starts (`:unavailable`/`:permission_denied`); missing service/context/configuration returns `:not_configured`.
+- **Genuine background audio/location/etc.** remain app-owned. Configure and operate those platform APIs yourself; do not use `Background` as a silent keep-alive.
+
+Migration from removed `keep_alive/stop`: replace with `acquire/1` + `release/1`, handle expiration/failure events, and remove default `audio` from `UIBackgroundModes` unless your app genuinely plays background audio.
 
 ## Blob Storage
 

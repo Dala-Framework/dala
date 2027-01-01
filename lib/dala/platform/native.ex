@@ -250,8 +250,10 @@ defmodule Dala.Platform.Native do
   def storage_external_files_dir(_type), do: :erlang.nif_error(:nif_not_loaded)
 
   # Background execution
-  def background_keep_alive, do: :erlang.nif_error(:nif_not_loaded)
-  def background_stop, do: :erlang.nif_error(:nif_not_loaded)
+  def background_acquire(_name, _title, _body, _owner_pid),
+    do: :erlang.nif_error(:nif_not_loaded)
+
+  def background_release(_lease_id), do: :erlang.nif_error(:nif_not_loaded)
 
   # Alerts/overlays
   def alert_show(_title, _message, _buttons_json), do: :erlang.nif_error(:nif_not_loaded)

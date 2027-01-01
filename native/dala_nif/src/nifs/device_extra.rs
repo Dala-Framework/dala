@@ -121,12 +121,28 @@ fn color_scheme<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
 }
 
 #[rustler::nif(schedule = "DirtyCpu")]
-fn background_keep_alive<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
-    ok(env)
+fn background_acquire<'a>(
+    env: Env<'a>,
+    name: Term<'a>,
+    title: Term<'a>,
+    body: Term<'a>,
+    owner_pid: Term<'a>,
+) -> NifResult<Term<'a>> {
+    let name: String = name.decode()?;
+    let title: String = title.decode()?;
+    let body: String = body.decode()?;
+    let owner: rustler::types::LocalPid = owner_pid.decode()?;
+
+    match crate::background::acquire(&name, &title, &body, owner) {
+        Ok((id, mode)) => Ok((atom(env, "ok"), id, atom(env, mode.as_atom())).encode(env)),
+        Err(reason) => Ok((atom(env, "error"), atom(env, reason)).encode(env)),
+    }
 }
 
 #[rustler::nif(schedule = "DirtyCpu")]
-fn background_stop<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
+fn background_release<'a>(env: Env<'a>, lease_id: Term<'a>) -> NifResult<Term<'a>> {
+    let lease_id: u64 = lease_id.decode()?;
+    crate::background::release(lease_id);
     ok(env)
 }
 

@@ -757,7 +757,7 @@ Summary: `docs/reference/ML_INTEGRATION_SUMMARY.md`
     - `Dala.Event.Throttle` — Event throttling/debouncing
     - `Dala.Event.Trace` — Event tracing for debugging
     - `Dala.Ui.NativeView` — Stateful Elixir processes paired with platform-native views
-    - `Dala.Platform.Background` — Background execution keep-alive
+    - `Dala.Platform.Background` — Background execution leases (finite iOS task / Android foreground service)
     - `Dala.Platform.Linking` — Open URLs, deep links
     - `Dala.Platform.Settings` — Persistent settings (UserDefaults/SharedPreferences)
     - `Dala.Platform.State` — DETS-backed persistent key-value store

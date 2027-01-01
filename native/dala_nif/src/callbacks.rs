@@ -4,12 +4,9 @@
 // They store the dispatcher's LocalPid and build each message in a fresh
 // Rustler OwnedEnv, which is cleared immediately after delivery.
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
 use crate::atom;
-#[cfg(any(target_os = "ios", target_os = "android"))]
 use rustler::env::OwnedEnv;
 use rustler::types::LocalPid;
-#[cfg(any(target_os = "ios", target_os = "android"))]
 use rustler::{Encoder, Env, Term};
 use std::sync::Mutex;
 
@@ -32,6 +29,11 @@ pub enum CallbackMessage {
         error: String,
     },
     BluetoothDisconnected(String),
+    BackgroundExpired(u64),
+    BackgroundFailed {
+        lease_id: u64,
+        reason: String,
+    },
 }
 
 pub fn set_dispatcher(pid: LocalPid) {
@@ -50,12 +52,16 @@ pub fn deliver(message: CallbackMessage) {
         Some(pid) => pid,
         None => return,
     };
+    deliver_to_pid(pid, message);
+}
 
+#[allow(dead_code)]
+pub fn deliver_to_pid(pid: LocalPid, message: CallbackMessage) {
     let mut env = OwnedEnv::new();
     let _ = env.send_and_clear(&pid, |env| encode_message(env, &message));
 }
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[allow(dead_code)]
 fn message_map<'a>(env: Env<'a>, pairs: Vec<(Term<'a>, Term<'a>)>) -> Term<'a> {
     let keys: Vec<Term<'a>> = pairs.iter().map(|(key, _)| *key).collect();
     let values: Vec<Term<'a>> = pairs.iter().map(|(_, value)| *value).collect();
@@ -63,7 +69,7 @@ fn message_map<'a>(env: Env<'a>, pairs: Vec<(Term<'a>, Term<'a>)>) -> Term<'a> {
     Term::map_from_term_arrays(env, &keys, &values).unwrap_or_else(|_| Term::map_new(env))
 }
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[allow(dead_code)]
 fn encode_message<'a>(env: Env<'a>, message: &CallbackMessage) -> Term<'a> {
     match message {
         CallbackMessage::WebviewEvalResult(json) => {
@@ -118,6 +124,23 @@ fn encode_message<'a>(env: Env<'a>, message: &CallbackMessage) -> Term<'a> {
                 atom(env, "bluetooth"),
                 atom(env, "device_disconnected"),
                 payload,
+            )
+                .encode(env)
+        }
+        CallbackMessage::BackgroundExpired(lease_id) => {
+            (
+                atom(env, "background"),
+                atom(env, "expired"),
+                (*lease_id as u64).encode(env),
+            )
+                .encode(env)
+        }
+        CallbackMessage::BackgroundFailed { lease_id, reason } => {
+            (
+                atom(env, "background"),
+                atom(env, "failed"),
+                (*lease_id as u64).encode(env),
+                reason.as_str().encode(env),
             )
                 .encode(env)
         }

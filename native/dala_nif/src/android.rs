@@ -486,6 +486,84 @@ pub fn share_text(text: &str) {
 }
 
 // ============================================================================
+// Background execution (foreground service)
+// ============================================================================
+
+pub fn background_start_service(name: &str, title: &str, body: &str) -> Result<(), &'static str> {
+    unsafe {
+        let mut env = get_jni_env().ok_or("not_configured")?;
+        let class = get_bridge_class(&mut env).ok_or("not_configured")?;
+
+        let jname = to_jstring(&mut env, name).ok_or("invalid_request")?;
+        let jtitle = to_jstring(&mut env, title).ok_or("invalid_request")?;
+        let jbody = to_jstring(&mut env, body).ok_or("invalid_request")?;
+
+        let j_name = JObject::from(jname);
+        let j_title = JObject::from(jtitle);
+        let j_body = JObject::from(jbody);
+        let args = [
+            JValue::Object(&j_name),
+            JValue::Object(&j_title),
+            JValue::Object(&j_body),
+        ];
+
+        let result = env
+            .call_static_method(
+                class,
+                "backgroundAcquire",
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                &args,
+            )
+            .map_err(|_| "not_configured")?;
+
+        let obj = result.l().map_err(|_| "unavailable")?;
+        if obj.is_null() {
+            return Err("unavailable");
+        }
+        let jstr: JString = obj.into();
+        let value = env
+            .get_string(&jstr)
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|_| "error:unavailable".to_string());
+
+        match value.as_str() {
+            "ok" => Ok(()),
+            "error:permission_denied" => Err("permission_denied"),
+            "error:not_configured" => Err("not_configured"),
+            "error:invalid_request" => Err("invalid_request"),
+            "error:unsupported" => Err("unsupported"),
+            _ => Err("unavailable"),
+        }
+    }
+}
+
+pub fn background_stop_service() -> Result<(), &'static str> {
+    unsafe {
+        let mut env = get_jni_env().ok_or("not_configured")?;
+        let class = get_bridge_class(&mut env).ok_or("not_configured")?;
+
+        let result = env
+            .call_static_method(class, "backgroundRelease", "()Ljava/lang/String;", &[])
+            .map_err(|_| "not_configured")?;
+        let obj = result.l().map_err(|_| "unavailable")?;
+        if obj.is_null() {
+            return Ok(());
+        }
+        let jstr: JString = obj.into();
+        let value = env
+            .get_string(&jstr)
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|_| "ok".to_string());
+        match value.as_str() {
+            "ok" => Ok(()),
+            "error:not_configured" => Err("not_configured"),
+            "error:permission_denied" => Err("permission_denied"),
+            _ => Err("unavailable"),
+        }
+    }
+}
+
+// ============================================================================
 // Wakelock
 // ============================================================================
 

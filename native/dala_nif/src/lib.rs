@@ -3,6 +3,7 @@ use std::sync::Mutex;
 
 #[cfg(target_os = "android")]
 mod android;
+mod background;
 mod callbacks;
 mod common;
 mod ffi;

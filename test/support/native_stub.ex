@@ -32,19 +32,15 @@ defmodule Dala.Test.NativeStub do
 
   def settings_watch(key), do: Process.put({__MODULE__, :watched}, key) && :ok
 
-  def background_keep_alive,
-    do:
-      (
-        Process.put({__MODULE__, :background}, :keep_alive)
-        :ok
-      )
+  def background_acquire(name, title, body, owner_pid) do
+    Process.put({__MODULE__, :background}, {:acquire, name, title, body, owner_pid})
+    Process.get({__MODULE__, :background_acquire_result}, {:ok, 1, :foreground_service})
+  end
 
-  def background_stop,
-    do:
-      (
-        Process.put({__MODULE__, :background}, :stop)
-        :ok
-      )
+  def background_release(lease_id) do
+    Process.put({__MODULE__, :background}, {:release, lease_id})
+    Process.get({__MODULE__, :background_release_result}, :ok)
+  end
 
   def wakelock_enable,
     do:

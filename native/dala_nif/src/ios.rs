@@ -484,6 +484,66 @@ pub fn share_text(text: &str) {
 }
 
 // ============================================================================
+// Background execution (finite UIApplication background task)
+// ============================================================================
+
+#[cfg(target_os = "ios")]
+pub fn background_begin_task(name: &str, lease_id: u64, _owner: rustler::types::LocalPid) -> Result<u64, &'static str> {
+    use block::ConcreteBlock;
+    use std::sync::{Arc, Mutex};
+
+    let name = name.to_string();
+    let result = Arc::new(Mutex::new(Err("unavailable")));
+    let result2 = result.clone();
+
+    unsafe {
+        run_on_main_thread(Box::new(move || {
+            let app: *mut Object = msg_send![class!(UIApplication), sharedApplication];
+            if app.is_null() {
+                if let Ok(mut guard) = result2.lock() {
+                    *guard = Err("unavailable");
+                }
+                return;
+            }
+
+            let ns_name = ns_string_from_str(&name);
+            let handler = ConcreteBlock::new(move || {
+                crate::background::handle_ios_expiration(lease_id);
+            });
+            let handler = handler.copy();
+            let task_id: u64 = msg_send![app, beginBackgroundTaskWithName: ns_name expirationHandler: &*handler];
+            // UIBackgroundTaskInvalid is NSUIntegerMax
+            let invalid: u64 = u64::MAX;
+            if let Ok(mut guard) = result2.lock() {
+                if task_id == invalid {
+                    *guard = Err("unavailable");
+                } else {
+                    *guard = Ok(task_id);
+                }
+            }
+        }));
+    }
+
+    let guard = result.lock();
+    match guard {
+        Ok(value) => *value,
+        Err(_) => Err("unavailable"),
+    }
+}
+
+#[cfg(target_os = "ios")]
+pub fn background_end_task(task_id: u64) {
+    unsafe {
+        run_on_main_thread(Box::new(move || {
+            let app: *mut Object = msg_send![class!(UIApplication), sharedApplication];
+            if !app.is_null() {
+                let _: () = msg_send![app, endBackgroundTask: task_id];
+            }
+        }));
+    }
+}
+
+// ============================================================================
 // Wakelock
 // ============================================================================
 

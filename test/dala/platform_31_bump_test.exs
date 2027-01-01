@@ -2,8 +2,10 @@ defmodule Dala.Platform31BumpTest do
   use ExUnit.Case, async: false
 
   defmodule Stub do
-    def background_keep_alive, do: :ok
-    def background_stop, do: :ok
+    def background_acquire(_name, _title, _body, _owner_pid),
+      do: {:ok, 31, :foreground_service}
+
+    def background_release(_lease_id), do: :ok
     def clipboard_put(_t), do: :ok
     def clipboard_get, do: {:ok, "hi"}
     def share_text(_t), do: :ok
@@ -38,8 +40,11 @@ defmodule Dala.Platform31BumpTest do
 
   test "background/clipboard/share/linking" do
     socket = %{}
-    assert Dala.Platform.Background.keep_alive() == :ok
-    assert Dala.Platform.Background.stop() == :ok
+
+    assert Dala.Platform.Background.acquire() ==
+             {:ok, %{id: 31, mode: :foreground_service}}
+
+    assert Dala.Platform.Background.release(31) == :ok
     assert Dala.Platform.Clipboard.put(socket, "a") == socket
     assert Dala.Platform.Clipboard.get(socket) == {:clipboard, :ok, "hi"}
     assert Dala.Platform.Share.text(socket, "s") == socket
