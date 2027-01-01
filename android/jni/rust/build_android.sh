@@ -74,6 +74,37 @@ done
 RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-Wl,-z,max-page-size=${DALA_ANDROID_MAX_PAGE_SIZE} -C link-arg=-Wl,-z,common-page-size=${DALA_ANDROID_MAX_PAGE_SIZE}"
 export RUSTFLAGS
 
+# NDK clang binary prefix differs from the Rust target triple for 32-bit ARM.
+ndk_clang_prefix() {
+    case "$1" in
+        armv7-linux-androideabi) echo "armv7a-linux-androideabi" ;;
+        *) echo "$1" ;;
+    esac
+}
+
+# Resolve versioned NDK clang linker (NDK r23+ names binaries like <prefix>21-clang).
+ndk_linker() {
+    local target="$1"
+    local prefix
+    prefix="$(ndk_clang_prefix "$target")"
+    local bin_dir="${ANDROID_NDK}/toolchains/llvm/prebuilt/${NDK_HOST}/bin"
+    local exact="${bin_dir}/${prefix}-clang"
+    if [ -f "$exact" ]; then
+        echo "$exact"
+        return
+    fi
+
+    local found
+    found=$( (ls "${bin_dir}/${prefix}"*-clang 2>/dev/null || true) | grep -E "/${prefix}[0-9]+-clang$" | sort | tail -n 1)
+    if [ -n "$found" ]; then
+        echo "$found"
+        return
+    fi
+
+    echo "Error: Android NDK linker not found for ${target} (looked for ${prefix}<api>-clang in ${bin_dir})" >&2
+    exit 1
+}
+
 # Build for each target
 for target in "${TARGETS[@]}"; do
     echo "Building for $target..."
@@ -81,7 +112,7 @@ for target in "${TARGETS[@]}"; do
     # Set up cargo config for this target
     # Convert target name to uppercase with underscores for env var
     TARGET_UPPER=$(echo "$target" | tr '[:lower:]-' '[:upper:]_')
-    TARGET_LINKER="${ANDROID_NDK}/toolchains/llvm/prebuilt/${NDK_HOST}/bin/${target}-clang"
+    TARGET_LINKER="$(ndk_linker "$target")"
 
     export "CARGO_TARGET_${TARGET_UPPER}_LINKER=$TARGET_LINKER"
 

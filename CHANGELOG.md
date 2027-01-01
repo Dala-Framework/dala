@@ -5,6 +5,12 @@ All notable changes to Dala are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.19.1]
+
+### Fixed
+
+- **Fix build for Android bridge**.
+
 ## [0.19.0]
 
 ### Changed
