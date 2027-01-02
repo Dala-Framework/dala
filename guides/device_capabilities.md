@@ -342,6 +342,12 @@ Supported barcode formats: `:qr`, `:ean13`, `:ean8`, `:code128`, `:code39`, `:up
 
 ## NFC tag reading
 
+Native NFC tag events are normalized at `Dala.Message.Ingress`: `{:nfc, :tag, %{tech: ..., raw: ...}}`
+is enriched with `parsed` (`Dala.Ui.Scan.parse(raw)`). NFC scan failures arrive as
+`{:nfc, :error, %{reason: ...}}`. Bluetooth/WiFi service errors are delivered as canonical
+platform events too (for example `{:bluetooth, :operation_error, %{id, operation, error}}`
+and `{:wifi, :scan_error, %{error: ...}}`).
+
 `Dala.Hardware.NFC` reads NDEF tags via the device's NFC reader.
 Requires NFC entitlement (iOS) or `android.permission.NFC` (Android).
 

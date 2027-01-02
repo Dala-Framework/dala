@@ -15,6 +15,37 @@ DALA_DIR="${DALA_DIR:?DALA_DIR not set — configure dala.exs}"
 ELIXIR_LIB="${DALA_ELIXIR_LIB:?DALA_ELIXIR_LIB not set — configure dala.exs}"
 OTP_ROOT="${DALA_IOS_OTP_ROOT:?DALA_IOS_OTP_ROOT not set — run mix dala.install to download OTP}"
 
+BUILD_ENV="${DALA_BUILD_ENV:-ios-simulator}"
+case "$BUILD_ENV" in
+  ios-simulator) ;;
+  *) echo "ERROR: examples/verify_app/ios/build.sh supports ios-simulator only (got $BUILD_ENV)"; exit 1 ;;
+esac
+
+SIM_ARCH="${DALA_IOS_SIM_ARCH:-auto}"
+if [ "$SIM_ARCH" = "auto" ]; then
+  case "$(uname -m)" in
+    arm64|aarch64) SIM_ARCH="arm64" ;;
+    x86_64|amd64) SIM_ARCH="x86_64" ;;
+    *) echo "ERROR: Unsupported host arch $(uname -m); set DALA_IOS_SIM_ARCH=arm64|x86_64"; exit 1 ;;
+  esac
+fi
+case "$SIM_ARCH" in
+  arm64)
+    RUST_SIM_TARGET="aarch64-apple-ios-sim"
+    OTP_SIM_TRIPLE="aarch64-apple-iossimulator"
+    SWIFT_SIM_TRIPLE="arm64-apple-ios17.0-simulator"
+    CLANG_ARCH="arm64"
+    ;;
+  x86_64)
+    RUST_SIM_TARGET="x86_64-apple-ios"
+    OTP_SIM_TRIPLE="x86_64-apple-iossimulator"
+    SWIFT_SIM_TRIPLE="x86_64-apple-ios17.0-simulator"
+    CLANG_ARCH="x86_64"
+    ;;
+  *)
+    echo "ERROR: Unsupported DALA_IOS_SIM_ARCH '$SIM_ARCH' (expected arm64|x86_64|auto)"; exit 1 ;;
+esac
+
 # Auto-detect ERTS version from the OTP runtime root.
 ERTS_VSN=$(ls "$OTP_ROOT" | grep '^erts-' | sort -V | tail -1)
 if [ -z "$ERTS_VSN" ]; then
@@ -23,12 +54,17 @@ if [ -z "$ERTS_VSN" ]; then
     exit 1
 fi
 
+if [ ! -d "$OTP_ROOT/$ERTS_VSN/include/$OTP_SIM_TRIPLE" ]; then
+    echo "ERROR: OTP simulator headers not found for arch $SIM_ARCH: $OTP_ROOT/$ERTS_VSN/include/$OTP_SIM_TRIPLE" >&2
+    exit 1
+fi
+
 BEAMS_DIR="$OTP_ROOT/otp/verify_app"
 SDKROOT=$(xcrun -sdk iphonesimulator --show-sdk-path)
-CC="xcrun -sdk iphonesimulator cc -arch arm64 -mios-simulator-version-min=17.0 -isysroot $SDKROOT"
+CC="xcrun -sdk iphonesimulator cc -arch $CLANG_ARCH -mios-simulator-version-min=17.0 -isysroot $SDKROOT"
 
 IFLAGS="-I$OTP_ROOT/$ERTS_VSN/include \
-        -I$OTP_ROOT/$ERTS_VSN/include/aarch64-apple-iossimulator \
+        -I$OTP_ROOT/$ERTS_VSN/include/$OTP_SIM_TRIPLE \
         -I$DALA_DIR/ios"
 
 LIBS="
@@ -111,14 +147,14 @@ cp "$ELIXIR_LIB/logger/ebin/"*.beam  "$OTP_ROOT/lib/logger/ebin/"
 cp "$ELIXIR_LIB/logger/ebin/logger.app" "$OTP_ROOT/lib/logger/ebin/"
 
 echo "=== Copying EEx stdlib ==="
-# EEx is part of Elixir but not added to the code path by dala_beam.m.
+# EEx is part of Elixir but not added to the code path by the Dala Rust launcher.
 # Copy its beams + app into the flat BEAMS_DIR so code:where_is_file("eex.app")
 # resolves correctly when app code needs EEx.
 cp -f "$ELIXIR_LIB/eex/ebin/"*.beam  "$BEAMS_DIR/"
 cp -f "$ELIXIR_LIB/eex/ebin/eex.app" "$BEAMS_DIR/"
 
 # ── Sync OTP runtime to the simulator's runtime dir ──────────────────────────
-# dala_beam.m reads DALA_SIM_RUNTIME_DIR (passed by `mix dala.deploy` via
+# The Dala Rust launcher reads DALA_SIM_RUNTIME_DIR (passed by `mix dala.deploy` via
 # simctl's SIMCTL_CHILD_* mechanism) to find the OTP runtime at startup.
 # Default lives under ~/.dala/runtime/ios-sim so `mix dala.cache` can list and
 # clean it. Override with DALA_SIM_RUNTIME_DIR in the calling environment.
@@ -161,7 +197,7 @@ $CC -fobjc-arc -fmodules $IFLAGS \
         -c "$DALA_DIR/ios/DalaBinaryProtocol.m" -o "$BUILD_DIR/DalaBinaryProtocol.o"
 
 xcrun -sdk iphonesimulator swiftc \
-    -target arm64-apple-ios17.0-simulator \
+    -target "$SWIFT_SIM_TRIPLE" \
     -module-name VerifyApp \
     -emit-objc-header -emit-objc-header-path "$BUILD_DIR/DalaApp-Swift.h" \
     -import-objc-header "$SWIFT_BRIDGING" \
@@ -175,12 +211,16 @@ xcrun -sdk iphonesimulator swiftc \
 # Build the iOS Rust static libraries (BEAM launcher + NIF/FFI bridge symbols).
 RUST_IOS_LIB=""
 if [ -d "$DALA_DIR/ios/rust" ]; then
-    echo "=== Building iOS Rust staticlib ==="
-    (cd "$DALA_DIR/ios/rust" && cargo build --release --target aarch64-apple-ios-sim --lib 2>/dev/null || cargo build --release --lib)
-    RUST_IOS_LIB=$(ls "$DALA_DIR/ios/rust/target/aarch64-apple-ios-sim/release/libdala_beam_ios.a" \
+    echo "=== Building iOS Rust staticlib ($RUST_SIM_TARGET) ==="
+    (cd "$DALA_DIR/ios/rust" && cargo build --release --target "$RUST_SIM_TARGET" --lib 2>/dev/null || cargo build --release --lib)
+    RUST_IOS_LIB=$(ls "$DALA_DIR/ios/rust/target/$RUST_SIM_TARGET/release/libdala_beam_ios.a" \
         "$DALA_DIR/ios/rust/target/release/libdala_beam_ios.a" 2>/dev/null | head -1 || true)
 fi
-RUST_NIF_TARGET="aarch64-apple-ios-sim"
+if [ -z "$RUST_IOS_LIB" ] || [ ! -f "$RUST_IOS_LIB" ]; then
+    echo "ERROR: Missing required Rust staticlib libdala_beam_ios.a for target $RUST_SIM_TARGET (expected under $DALA_DIR/ios/rust/target/...)" >&2
+    exit 1
+fi
+RUST_NIF_TARGET="$RUST_SIM_TARGET"
 RUST_NIF_CRATE_LOCAL="$DALA_DIR/native/dala_nif/target/$RUST_NIF_TARGET/release/libdala_nif.a"
 RUST_NIF_WORKSPACE="$DALA_DIR/target/$RUST_NIF_TARGET/release/libdala_nif.a"
 RUST_NIF_LIB=""
@@ -244,7 +284,7 @@ if [ -n "$RUST_NIF_LIB" ] && [ -f "$RUST_NIF_LIB" ]; then
     NIF_FORCE_LOAD_ARGS="-Xlinker -force_load -Xlinker $RUST_NIF_LIB"
 fi
 xcrun -sdk iphonesimulator swiftc \
-    -target arm64-apple-ios17.0-simulator \
+    -target "$SWIFT_SIM_TRIPLE" \
     "$BUILD_DIR/DalaNode.o" \
     "$BUILD_DIR/DalaBinaryProtocol.o" \
     "$BUILD_DIR/swift_dala.o" \

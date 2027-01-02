@@ -2,31 +2,83 @@ cmake_minimum_required(VERSION 3.22.1)
 project(verifyapp)
 
 # Paths injected by build.gradle (read from android/local.properties or env vars).
-# OTP_RELEASE (arm64), OTP_RELEASE_ARM32, ERTS_VSN, DALA_DIR are set via -D flags.
+# OTP_RELEASE (arm64), OTP_RELEASE_ARM32, OTP_RELEASE_X86_64, OTP_RELEASE_X86,
+# ERTS_VSN, DALA_DIR are set via -D flags.
 
 # Select OTP path and Rust target based on target ABI.
-if(ANDROID_ABI STREQUAL "armeabi-v7a")
-    set(OTP_DIR "${OTP_RELEASE_ARM32}")
-    set(RUST_TARGET "armv7-linux-androideabi")
-    set(RUST_TARGET_ENV "ARMV7_LINUX_ANDROIDEABI")
-    set(RUST_LINKER_CLANG "armv7a-linux-androideabi28-clang")
-else()
+if(ANDROID_ABI STREQUAL "arm64-v8a")
     set(OTP_DIR "${OTP_RELEASE}")
     set(RUST_TARGET "aarch64-linux-android")
     set(RUST_TARGET_ENV "AARCH64_LINUX_ANDROID")
     set(RUST_LINKER_CLANG "aarch64-linux-android28-clang")
+elseif(ANDROID_ABI STREQUAL "armeabi-v7a")
+    set(OTP_DIR "${OTP_RELEASE_ARM32}")
+    set(RUST_TARGET "armv7-linux-androideabi")
+    set(RUST_TARGET_ENV "ARMV7_LINUX_ANDROIDEABI")
+    set(RUST_LINKER_CLANG "armv7a-linux-androideabi28-clang")
+elseif(ANDROID_ABI STREQUAL "x86_64")
+    set(OTP_DIR "${OTP_RELEASE_X86_64}")
+    set(RUST_TARGET "x86_64-linux-android")
+    set(RUST_TARGET_ENV "X86_64_LINUX_ANDROID")
+    set(RUST_LINKER_CLANG "x86_64-linux-android28-clang")
+elseif(ANDROID_ABI STREQUAL "x86")
+    set(OTP_DIR "${OTP_RELEASE_X86}")
+    set(RUST_TARGET "i686-linux-android")
+    set(RUST_TARGET_ENV "I686_LINUX_ANDROID")
+    set(RUST_LINKER_CLANG "i686-linux-android28-clang")
+else()
+    message(FATAL_ERROR
+        "Dala Android build: unsupported ABI '${ANDROID_ABI}'.\n"
+        "  Supported: arm64-v8a, armeabi-v7a, x86_64, x86\n"
+        "Fix: set DALA_ANDROID_ABIS/dala.android_abis to a supported ABI.")
+endif()
+
+if(NOT OTP_DIR OR OTP_DIR STREQUAL "")
+    message(FATAL_ERROR
+        "Dala Android build: OTP runtime path is not set for ABI ${ANDROID_ABI}.\n"
+        "  arm64-v8a  -> OTP_RELEASE / DALA_ANDROID_OTP_RELEASE\n"
+        "  armeabi-v7a -> OTP_RELEASE_ARM32 / DALA_ANDROID_OTP_RELEASE_ARM32\n"
+        "  x86_64     -> OTP_RELEASE_X86_64 / DALA_ANDROID_OTP_RELEASE_X86_64\n"
+        "  x86        -> OTP_RELEASE_X86 / DALA_ANDROID_OTP_RELEASE_X86\n"
+        "Fix: configure the matching OTP runtime path for the selected ABI.")
 endif()
 
 # ── Rust native bridge (BEAM launcher + NIFs) ─────────────────────────────
 # Cross-compile the Rust static libs for the current ABI at CMake configure
 # time, then link them into the JNI shared library below.
+
+# NDK host prebuilt discovery (supports non-hardcoded host dirs).
+set(_DALA_NDK_PREBUILT_ROOT "${CMAKE_ANDROID_NDK}/toolchains/llvm/prebuilt")
+set(_DALA_NDK_HOST_CANDIDATES "")
 if(CMAKE_HOST_APPLE)
-    set(NDK_HOST "darwin-x86_64")
+    list(APPEND _DALA_NDK_HOST_CANDIDATES "darwin-x86_64")
+elseif(CMAKE_HOST_WIN32)
+    list(APPEND _DALA_NDK_HOST_CANDIDATES "windows-x86_64")
 else()
-    set(NDK_HOST "linux-x86_64")
+    list(APPEND _DALA_NDK_HOST_CANDIDATES "linux-x86_64")
 endif()
-set(NDK_BIN_DIR "${CMAKE_ANDROID_NDK}/toolchains/llvm/prebuilt/${NDK_HOST}/bin")
-set(RUST_LINKER "${NDK_BIN_DIR}/${RUST_LINKER_CLANG}")
+if(EXISTS "${_DALA_NDK_PREBUILT_ROOT}")
+    file(GLOB _DALA_NDK_HOST_DIRS LIST_DIRECTORIES true "${_DALA_NDK_PREBUILT_ROOT}/*")
+    foreach(_host_dir ${_DALA_NDK_HOST_DIRS})
+        if(IS_DIRECTORY "${_host_dir}/bin")
+            get_filename_component(_host_name "${_host_dir}" NAME)
+            list(APPEND _DALA_NDK_HOST_CANDIDATES "${_host_name}")
+        endif()
+    endforeach()
+endif()
+list(REMOVE_DUPLICATES _DALA_NDK_HOST_CANDIDATES)
+
+set(NDK_BIN_DIR "")
+set(RUST_LINKER "")
+foreach(_host ${_DALA_NDK_HOST_CANDIDATES})
+    set(_bin_dir "${_DALA_NDK_PREBUILT_ROOT}/${_host}/bin")
+    set(_linker "${_bin_dir}/${RUST_LINKER_CLANG}")
+    if(EXISTS "${_linker}")
+        set(NDK_BIN_DIR "${_bin_dir}")
+        set(RUST_LINKER "${_linker}")
+        break()
+    endif()
+endforeach()
 
 find_program(CARGO_EXECUTABLE cargo HINTS "$ENV{HOME}/.cargo/bin")
 if(NOT CARGO_EXECUTABLE)
@@ -39,7 +91,9 @@ endif()
 if(NOT EXISTS "${RUST_LINKER}")
     message(FATAL_ERROR
         "Dala Android build: Android NDK linker not found for ABI ${ANDROID_ABI}.\n"
-        "  Expected: ${RUST_LINKER}\n"
+        "  Expected linker name: ${RUST_LINKER_CLANG}\n"
+        "  Searched NDK prebuilt root: ${_DALA_NDK_PREBUILT_ROOT}\n"
+        "  Candidate hosts: ${_DALA_NDK_HOST_CANDIDATES}\n"
         "  NDK: ${CMAKE_ANDROID_NDK}\n"
         "Fix: install Android NDK (via Android SDK Manager) and ensure CMAKE_ANDROID_NDK is set by Gradle.")
 endif()

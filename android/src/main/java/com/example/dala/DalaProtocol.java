@@ -142,6 +142,11 @@ public final class DalaProtocol {
     public static final int EVENT_DISMISS = 26;
     public static final int EVENT_BINDING_SIZE = 9;
 
+    public static final int SCALAR_MARKER_STRING = 0x01;
+    public static final int SCALAR_MARKER_BOOL = 0x02;
+    public static final int SCALAR_MARKER_INT64 = 0x03;
+    public static final int SCALAR_MARKER_FLOAT64 = 0x04;
+
     public static final int MAX_CHILDREN_PER_NODE = 100000;
     public static final int MAX_EVENTS_PAYLOAD = 65535;
     public static final int MAX_EVENTS_PER_NODE = 1024;
@@ -280,6 +285,27 @@ public final class DalaProtocol {
             case 130: return "color_interned";
             case 131: return "background_interned";
             default: return null;
+        }
+    }
+
+    public static String scalarTypeName(int marker) {
+        switch (marker) {
+            case 0x01: return "string";
+            case 0x02: return "bool";
+            case 0x03: return "int64";
+            case 0x04: return "float64";
+            default: return null;
+        }
+    }
+
+    public static int scalarMarkerFor(String type) {
+        if (type == null) return 0;
+        switch (type) {
+            case "string": return 0x01;
+            case "bool": return 0x02;
+            case "int64": return 0x03;
+            case "float64": return 0x04;
+            default: return 0;
         }
     }
 }

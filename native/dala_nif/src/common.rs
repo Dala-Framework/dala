@@ -981,15 +981,24 @@ pub fn platform_wifi_current_network<'a>(env: Env<'a>) -> Term<'a> {
     return atom(env, "unknown");
 }
 
-pub fn platform_wifi_scan() {
+pub fn platform_wifi_scan() -> Result<(), &'static str> {
     #[cfg(target_os = "ios")]
-    ios::wifi_scan();
+    {
+        ios::wifi_scan();
+        return Err("unsupported");
+    }
 
     #[cfg(target_os = "android")]
-    android::wifi_scan();
+    {
+        android::wifi_scan();
+        return Ok(());
+    }
 
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    println!("[Dala] wifi_scan stub");
+    {
+        println!("[Dala] wifi_scan stub");
+        return Err("unsupported");
+    }
 }
 
 pub fn platform_wifi_enable() {

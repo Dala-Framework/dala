@@ -1,0 +1,122 @@
+{
+  "generation": 7,
+  "message": "full_tree",
+  "nodes": [
+    {
+      "children": [],
+      "events": [],
+      "id": 3047613484219234941,
+      "kind": "dropdown_select",
+      "layout_hash": 3881509909873147408,
+      "parent": 14836213308451390135,
+      "props": {
+        "value": ""
+      },
+      "scalar_kinds": {
+        "value": "string"
+      }
+    },
+    {
+      "children": [],
+      "events": [],
+      "id": 9653592392798997660,
+      "kind": "toggle",
+      "layout_hash": 786989964928655572,
+      "parent": 14836213308451390135,
+      "props": {
+        "value": true
+      },
+      "scalar_kinds": {
+        "value": "bool"
+      }
+    },
+    {
+      "children": [],
+      "events": [],
+      "id": 10690024342666497617,
+      "kind": "toggle",
+      "layout_hash": 786989964928655572,
+      "parent": 14836213308451390135,
+      "props": {
+        "value": false
+      },
+      "scalar_kinds": {
+        "value": "bool"
+      }
+    },
+    {
+      "children": [],
+      "events": [],
+      "id": 11666708010382813197,
+      "kind": "slider",
+      "layout_hash": 14712329717178868834,
+      "parent": 14836213308451390135,
+      "props": {
+        "value": -42
+      },
+      "scalar_kinds": {
+        "value": "int64"
+      }
+    },
+    {
+      "children": [],
+      "events": [],
+      "id": 14709097320289701055,
+      "kind": "dropdown_select",
+      "layout_hash": 3881509909873147408,
+      "parent": 14836213308451390135,
+      "props": {
+        "value": "héllo ✓"
+      },
+      "scalar_kinds": {
+        "value": "string"
+      }
+    },
+    {
+      "children": [
+        3047613484219234941,
+        14709097320289701055,
+        9653592392798997660,
+        10690024342666497617,
+        11666708010382813197,
+        16513752332678515337,
+        18012731866625371595
+      ],
+      "events": [],
+      "id": 14836213308451390135,
+      "kind": "column",
+      "layout_hash": 5285848846622389806,
+      "parent": null,
+      "props": {}
+    },
+    {
+      "children": [],
+      "events": [],
+      "id": 16513752332678515337,
+      "kind": "slider",
+      "layout_hash": 14712329717178868834,
+      "parent": 14836213308451390135,
+      "props": {
+        "value": 5000000000
+      },
+      "scalar_kinds": {
+        "value": "int64"
+      }
+    },
+    {
+      "children": [],
+      "events": [],
+      "id": 18012731866625371595,
+      "kind": "slider",
+      "layout_hash": 14712329717178868834,
+      "parent": 14836213308451390135,
+      "props": {
+        "value": 2.5
+      },
+      "scalar_kinds": {
+        "value": "float64"
+      }
+    }
+  ],
+  "root_id": 14836213308451390135
+}

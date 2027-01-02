@@ -39,6 +39,10 @@ void DalaBluetoothSetCharacteristicNotifiedCallback(DalaBLECharacteristicNotifie
     [[DalaBluetoothManager sharedManager] setCharacteristicNotifiedCallback:callback];
 }
 
+void DalaBluetoothSetStateChangedCallback(DalaBLEStateChangedCallback callback) {
+    [[DalaBluetoothManager sharedManager] setStateChangedCallback:callback];
+}
+
 const char *DalaBluetoothGetState() {
     return [[[DalaBluetoothManager sharedManager] bluetoothState] UTF8String];
 }

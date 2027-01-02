@@ -23,6 +23,20 @@ defmodule Dala.Protocol.GuideTest do
     for tag <- schema["property_tags"], tag["tag"] <= 64 do
       assert guide =~ "| #{tag["tag"]} | #{tag["name"]}",
              "guide missing property tag #{tag["tag"]} #{tag["name"]}"
+
+      if tag["type"] == "scalar" do
+        assert guide =~
+                 "| #{tag["tag"]} | #{tag["name"]} (alias selected_value) | scalar envelope"
+      end
+    end
+
+    for {type, marker} <- schema["scalar_markers"] do
+      hex =
+        "0x" <> (marker |> Integer.to_string(16) |> String.pad_leading(2, "0") |> String.upcase())
+
+      assert guide =~ "| #{hex} | #{type} |", "guide missing scalar marker #{type}=#{hex}"
+      assert Protocol.scalar_marker(String.to_atom(type)) == marker
+      assert Protocol.scalar_type(marker) == String.to_atom(type)
     end
 
     for kind <- schema["event_kinds"] do

@@ -84,6 +84,12 @@ defmodule Dala.Message.Ingress do
     decode_file_result(event, sub, json)
   end
 
+  def legacy_message({:nfc, :tag, %{} = payload}) do
+    raw = Map.get(payload, :raw) || Map.get(payload, "raw") || ""
+    parsed = Dala.Ui.Scan.parse(to_string(raw))
+    {:nfc, :tag, Map.put(payload, :parsed, parsed)}
+  end
+
   def legacy_message(message), do: message
 
   defp classify_legacy({:dala_device, event}) when is_atom(event) and not is_nil(event) do

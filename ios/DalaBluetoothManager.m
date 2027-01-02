@@ -16,6 +16,7 @@
 @property (nonatomic, strong) NSMutableDictionary<NSString *, CBPeripheral *> *connectedPeripherals;
 @property (nonatomic, strong) dispatch_queue_t bleQueue;
 @property (nonatomic, assign) BOOL scanning;
+@property (nonatomic, assign) long long scanGeneration;
 
 // Callback function pointers
 @property (nonatomic, assign) DalaBLEDeviceFoundCallback deviceFoundCallback;
@@ -26,6 +27,7 @@
 @property (nonatomic, assign) DalaBLECharacteristicReadCallback characteristicReadCallback;
 @property (nonatomic, assign) DalaBLECharacteristicWrittenCallback characteristicWrittenCallback;
 @property (nonatomic, assign) DalaBLECharacteristicNotifiedCallback characteristicNotifiedCallback;
+@property (nonatomic, assign) DalaBLEStateChangedCallback stateChangedCallback;
 
 @end
 
@@ -47,6 +49,7 @@
         _discoveredDevices = [NSMutableDictionary dictionary];
         _connectedPeripherals = [NSMutableDictionary dictionary];
         _scanning = NO;
+        _scanGeneration = 0;
         _deviceFoundCallback = NULL;
         _deviceConnectedCallback = NULL;
         _deviceConnectFailedCallback = NULL;
@@ -55,6 +58,7 @@
         _characteristicReadCallback = NULL;
         _characteristicWrittenCallback = NULL;
         _characteristicNotifiedCallback = NULL;
+        _stateChangedCallback = NULL;
     }
     return self;
 }
@@ -92,28 +96,24 @@
     self.characteristicNotifiedCallback = callback;
 }
 
+- (void)setStateChangedCallback:(DalaBLEStateChangedCallback)callback {
+    self.stateChangedCallback = callback;
+}
+
 #pragma mark - State
 
 - (NSString *)bluetoothState {
     if (!self.centralManager) {
         return @"unsupported";
     }
-
     switch (self.centralManager.state) {
-        case CBManagerStatePoweredOn:
-            return @"powered_on";
-        case CBManagerStatePoweredOff:
-            return @"powered_off";
-        case CBManagerStateResetting:
-            return @"resetting";
-        case CBManagerStateUnauthorized:
-            return @"unauthorized";
+        case CBManagerStatePoweredOn: return @"powered_on";
+        case CBManagerStatePoweredOff: return @"powered_off";
+        case CBManagerStateUnauthorized: return @"unauthorized";
+        case CBManagerStateUnsupported: return @"unsupported";
+        case CBManagerStateResetting: return @"resetting";
         case CBManagerStateUnknown:
-            return @"unknown";
-        case CBManagerStateUnsupported:
-            return @"unsupported";
-        default:
-            return @"unknown";
+        default: return @"unknown";
     }
 }
 
@@ -125,12 +125,20 @@
         return;
     }
 
+    if (self.scanning) {
+        [self stopScan];
+    }
     [self.discoveredDevices removeAllObjects];
 
     NSMutableArray *uuids = nil;
     if (serviceUUIDs && serviceUUIDs.count > 0) {
         uuids = [NSMutableArray array];
         for (NSString *uuidStr in serviceUUIDs) {
+            NSUUID *tmpUuid = [[NSUUID alloc] initWithUUIDString:uuidStr];
+            if (!tmpUuid) {
+                NSLog(@"[Dala BLE] Ignoring invalid scan service UUID: %@", uuidStr);
+                continue;
+            }
             CBUUID *uuid = [CBUUID UUIDWithString:uuidStr];
             if (uuid) {
                 [uuids addObject:uuid];
@@ -138,6 +146,8 @@
         }
     }
 
+    self.scanGeneration += 1;
+    long long generation = self.scanGeneration;
     NSLog(@"[Dala BLE] Starting scan for services: %@", uuids);
     [self.centralManager scanForPeripheralsWithServices:uuids options:@{
         CBCentralManagerScanOptionAllowDuplicatesKey: @NO
@@ -146,7 +156,7 @@
 
     if (timeoutMs > 0) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeoutMs * NSEC_PER_MSEC)), self.bleQueue, ^{
-            if (self.scanning) {
+            if (self.scanGeneration == generation && self.scanning) {
                 NSLog(@"[Dala BLE] Scan timeout, stopping");
                 [self stopScan];
             }
@@ -159,6 +169,7 @@
         NSLog(@"[Dala BLE] Stopping scan");
         [self.centralManager stopScan];
         self.scanning = NO;
+        self.scanGeneration += 1;
     }
 }
 
@@ -169,9 +180,17 @@
 #pragma mark - Connection
 
 - (void)connectDeviceWithIdentifier:(NSString *)identifier {
+    NSString *trimmed = [identifier isKindOfClass:[NSString class]] ? [identifier stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
+    if (trimmed.length < 4 || trimmed.length > 128) {
+        NSLog(@"[Dala BLE] Invalid device identifier");
+        return;
+    }
     DalaBluetoothDevice *device = self.discoveredDevices[identifier];
     if (!device || !device.peripheral) {
         NSLog(@"[Dala BLE] Cannot connect: device not found for identifier %@", identifier);
+        if (self.deviceConnectFailedCallback) {
+            self.deviceConnectFailedCallback(identifier.UTF8String ?: "", "not_found");
+        }
         return;
     }
 
@@ -312,7 +331,20 @@
 #pragma mark - CBCentralManagerDelegate
 
 - (void)centralManagerDidUpdateState:(CBCentralManager *)central {
-    NSLog(@"[Dala BLE] Central manager state updated: %ld", (long)central.state);
+    NSString *state = @"unknown";
+    switch (central.state) {
+        case CBManagerStatePoweredOn: state = @"powered_on"; break;
+        case CBManagerStatePoweredOff: state = @"powered_off"; break;
+        case CBManagerStateUnauthorized: state = @"unauthorized"; break;
+        case CBManagerStateUnsupported: state = @"unsupported"; break;
+        case CBManagerStateResetting: state = @"resetting"; break;
+        case CBManagerStateUnknown:
+        default: state = @"unknown"; break;
+    }
+    NSLog(@"[Dala BLE] Central manager state updated: %@ (%ld)", state, (long)central.state);
+    if (self.stateChangedCallback) {
+        self.stateChangedCallback(state.UTF8String ?: "unknown");
+    }
 }
 
 - (void)centralManager:(CBCentralManager *)central

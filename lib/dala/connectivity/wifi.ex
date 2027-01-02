@@ -35,7 +35,19 @@ defmodule Dala.Connectivity.Wifi do
   @spec current_network() :: map()
   @spec current_network(module()) :: map()
   def current_network(native \\ default_native()) do
-    native.wifi_current_network()
+    case native.wifi_current_network() do
+      %{connected: connected} = info ->
+        %{
+          connected: !!connected,
+          ssid: Map.get(info, :ssid),
+          bssid: Map.get(info, :bssid),
+          ip: Map.get(info, :ip),
+          rssi: Map.get(info, :rssi)
+        }
+
+      _ ->
+        %{connected: false, ssid: nil, bssid: nil, ip: nil, rssi: nil}
+    end
   end
 
   @doc """
@@ -60,8 +72,11 @@ defmodule Dala.Connectivity.Wifi do
   @spec scan(Dala.Socket.t()) :: Dala.Socket.t()
   @spec scan(Dala.Socket.t(), module()) :: Dala.Socket.t()
   def scan(socket, native \\ default_native()) do
-    native.wifi_start_scan()
-    socket
+    case native.wifi_start_scan() do
+      :ok -> {:ok, socket}
+      {:error, reason} -> {:error, reason}
+      other -> other
+    end
   end
 
   @doc """

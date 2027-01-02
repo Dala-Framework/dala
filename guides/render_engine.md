@@ -132,6 +132,25 @@ For complete details and tables see [Binary Protocol](binary_protocol.md).
 
 Patch frames carry exactly `op_count` opcodes (0x01–0x0A) with no begin/end markers; `UPDATE_EVENTS` replaces a node's bindings. `PATCH_NODE` uses a 64-bit field mask with bit `tag - 1`. Unknown property tags are skipped by TLV length. Stale/equal `render_gen` frames are rejected. See the protocol guide for the property/event/opcode tables and limits.
 
+## Native Renderer Support and Fallbacks
+
+Both native renderers consume the same v5 protocol node tree and typed tag-25 scalar values (`string`/`bool`/`int64`/`float64`).
+
+- **iOS (`ios/DalaNode`, `ios/DalaRootView.swift`)**: authoritative node equality covers rendered props, stable protocol id, event kind/reg-id signature, node kind, and ordered children. Unknown node kinds render a safe fallback (`DalaUnknownNodeView`) instead of crashing. Controlled widgets (text field, toggle, slider, checkbox, radio, dropdown, segmented, pager, date/time picker, search) sync from node props; focused text/search drafts are preserved and unfocused fields sync programmatic values. Disabled controls do not emit interaction events; value changes emit once per user action with typed payloads.
+- **Android (`DalaComposeModel.java`, `DalaComposeRenderer.kt`)**: `DalaComposeModel` is the typed prop/options/event/render-spec resolver. Every catalog kind has explicit render metadata: supported kinds render through Compose mappings, camera preview is an explicit fallback (`Camera preview requires platform camera capability.`), and unknown kinds use explicit unsupported fallback UI. Controlled inputs sync from node props (text draft preserved while focused), disabled controls are gated, and user actions emit canonical typed events once with matching values.
+
+Host verification (no device/hardware):
+
+```bash
+mix test test/dala/protocol test/dala/ui/renderer_scalar_test.exs test/dala/ui/renderer_encoder_test.exs
+bash ios/tests/run_node_harness.sh
+bash ios/tests/run_swift_typecheck.sh
+bash android/tests/run_protocol_harness.sh
+bash android/tests/run_compose_compile_check.sh
+```
+
+`run_compose_compile_check.sh` runs the Android JVM harnesses and runs Gradle Kotlin/Compose compile when `gradle`/`gradlew` is available; otherwise it reports the skip.
+
 ## Performance Considerations
 
 ### Zero-Copy at BEAM↔Rust Boundary

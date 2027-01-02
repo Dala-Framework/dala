@@ -481,7 +481,9 @@ pub extern "C" fn dala_start_beam(app_module: *const c_char) {
             let mut argv: Vec<*mut c_char> =
                 args.iter().map(|s| s.as_ptr() as *mut c_char).collect();
             argv.push(ptr::null_mut());
-            epmd_ios_main(1, argv.as_mut_ptr());
+            unsafe {
+                epmd_ios_main(1, argv.as_mut_ptr());
+            }
         });
         std::thread::sleep(Duration::from_millis(300));
     }

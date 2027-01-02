@@ -2,10 +2,13 @@
 // No UIKit/SwiftUI dependency so golden vectors can run in a host harness.
 
 #import <Foundation/Foundation.h>
+#import "DalaScalar.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
 extern NSErrorDomain const DalaBinaryProtocolErrorDomain;
+/// Structured error kind string stored in NSError.userInfo for protocol validation failures.
+extern NSErrorUserInfoKey const DalaBinaryProtocolErrorKindKey;
 
 @interface DalaBinaryProtocol : NSObject
 

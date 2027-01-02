@@ -1,8 +1,12 @@
 defmodule Dala.Ui.Renderer.Encoder do
   @moduledoc false
 
+  alias Dala.Ui.Renderer.EncodeError
   alias Dala.Ui.Renderer.Protocol
   alias Dala.Ui.Renderer.Tokens
+
+  @int64_min -9_223_372_036_854_775_808
+  @int64_max 9_223_372_036_854_775_807
 
   @prop_key_aliases %{
     text_color: :color,
@@ -255,7 +259,51 @@ defmodule Dala.Ui.Renderer.Encoder do
     end
   end
 
+  defp encode_typed_prop(tag, "scalar", value), do: {tag, encode_scalar(tag, value)}
+
   defp encode_typed_prop(_tag, _type, _value), do: nil
+
+  defp encode_scalar(tag, value) when is_binary(value) do
+    if String.valid?(value) do
+      <<Protocol.scalar_marker(:string)::8, value::binary>>
+    else
+      scalar_error(tag, value, :invalid_utf8)
+    end
+  end
+
+  defp encode_scalar(_tag, value) when is_boolean(value) do
+    <<Protocol.scalar_marker(:bool)::8, bool_byte(value)::8>>
+  end
+
+  defp encode_scalar(_tag, value)
+       when is_integer(value) and value >= @int64_min and value <= @int64_max do
+    <<Protocol.scalar_marker(:int64)::8, value::little-signed-64>>
+  end
+
+  defp encode_scalar(tag, value) when is_integer(value),
+    do: scalar_error(tag, value, :integer_out_of_range)
+
+  defp encode_scalar(tag, value) when is_float(value) do
+    encode_scalar_float_bits(tag, <<value::float-big-64>>)
+  end
+
+  defp encode_scalar(tag, nil), do: scalar_error(tag, nil, :nil_value)
+  defp encode_scalar(tag, value), do: scalar_error(tag, value, :unsupported_type)
+
+  @doc false
+  @spec encode_scalar_float_bits(non_neg_integer(), <<_::64>>) :: binary()
+  def encode_scalar_float_bits(tag, <<_::1, exponent::11, _::52>> = big_bits) do
+    if exponent == 0x7FF do
+      scalar_error(tag, {:float_bits, Base.encode16(big_bits, case: :lower)}, :non_finite_float)
+    else
+      <<value::float-big-64>> = big_bits
+      <<Protocol.scalar_marker(:float64)::8, value::float-little-64>>
+    end
+  end
+
+  defp scalar_error(tag, value, reason) do
+    raise EncodeError, tag: tag, value: value, reason: reason
+  end
 
   defp encode_tlv(tag, payload) do
     <<tag::8, byte_size(payload)::little-16, payload::binary>>

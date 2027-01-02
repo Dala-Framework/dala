@@ -104,6 +104,17 @@ defmodule Dala.Protocol.Generator do
       end)
       |> Map.new()
 
+    scalar_markers = Schema.scalar_markers(schema)
+
+    scalar_marker_map =
+      scalar_markers
+      |> Enum.map(fn {name, marker} -> {String.to_atom(name), marker} end)
+      |> Map.new()
+
+    scalar_marker_to_type_map =
+      scalar_markers
+      |> Map.new(fn {name, marker} -> {marker, String.to_atom(name)} end)
+
     limits = schema["limits"]
     layout_hash = schema["hashing"]["layout_hash"]
 
@@ -135,6 +146,8 @@ defmodule Dala.Protocol.Generator do
       @property_to_tag #{literal(prop_to_tag)}
       @tag_to_property #{literal(tag_to_prop)}
       @property_types #{literal(property_types)}
+      @scalar_markers #{literal(scalar_marker_map)}
+      @scalar_marker_to_type #{literal(scalar_marker_to_type_map)}
       @field_mask_bits #{literal(field_mask_bits)}
       @property_aliases #{literal(aliases)}
       @enum_values #{literal(enum_values)}
@@ -221,6 +234,18 @@ defmodule Dala.Protocol.Generator do
 
       @spec property_types() :: %{non_neg_integer() => String.t()}
       def property_types, do: @property_types
+
+      @spec scalar_markers() :: %{atom() => non_neg_integer()}
+      def scalar_markers, do: @scalar_markers
+
+      @spec scalar_marker(atom()) :: non_neg_integer() | nil
+      def scalar_marker(type), do: Map.get(@scalar_markers, type)
+
+      @spec scalar_type(non_neg_integer()) :: atom() | nil
+      def scalar_type(marker), do: Map.get(@scalar_marker_to_type, marker)
+
+      @spec scalar_marker_to_type_map() :: %{non_neg_integer() => atom()}
+      def scalar_marker_to_type_map, do: @scalar_marker_to_type
 
       @spec property_aliases() :: %{atom() => non_neg_integer()}
       def property_aliases, do: @property_aliases
@@ -318,6 +343,16 @@ defmodule Dala.Protocol.Generator do
           "pub const ENUM_#{String.upcase(tag["name"])}_#{String.upcase(name)}: u8 = #{value};"
         end
 
+    scalar_markers = sorted_scalar_markers(schema)
+
+    lines = lines ++ [""]
+
+    lines =
+      lines ++
+        for {name, marker} <- scalar_markers do
+          "pub const SCALAR_MARKER_#{String.upcase(name)}: u8 = #{hex_byte(marker)};"
+        end
+
     lines = lines ++ [""]
 
     lines =
@@ -405,6 +440,38 @@ defmodule Dala.Protocol.Generator do
 
     lines = lines ++ ["        _ => None,", "    }", "}", ""]
 
+    lines =
+      lines ++
+        [
+          "pub fn scalar_type_name(marker: u8) -> Option<&'static str> {",
+          "    match marker {"
+        ]
+
+    lines =
+      lines ++
+        for {name, marker} <- scalar_markers do
+          "        #{hex_byte(marker)} => Some(\"#{name}\"),"
+        end
+
+    lines =
+      lines ++
+        [
+          "        _ => None,",
+          "    }",
+          "}",
+          "",
+          "pub fn scalar_marker_for(name: &str) -> Option<u8> {",
+          "    match name {"
+        ]
+
+    lines =
+      lines ++
+        for {name, marker} <- scalar_markers do
+          "        \"#{name}\" => Some(#{hex_byte(marker)}),"
+        end
+
+    lines = lines ++ ["        _ => None,", "    }", "}", ""]
+
     Enum.join(lines, "\n")
   end
 
@@ -469,6 +536,16 @@ defmodule Dala.Protocol.Generator do
 
     lines = lines ++ ["", "#define DALA_EVENT_BINDING_SIZE 9", ""]
 
+    scalar_markers = sorted_scalar_markers(schema)
+
+    lines =
+      lines ++
+        for {name, marker} <- scalar_markers do
+          "#define DALA_SCALAR_MARKER_#{String.upcase(name)} #{hex_byte(marker)}"
+        end
+
+    lines = lines ++ [""]
+
     lines =
       lines ++
         for {name, value} <- schema["limits"] do
@@ -523,7 +600,31 @@ defmodule Dala.Protocol.Generator do
 
     lines =
       lines ++
-        ["        default: return \"\";", "    }", "}", "", "#endif /* DALA_PROTOCOL_H */", ""]
+        [
+          "        default: return \"\";",
+          "    }",
+          "}",
+          "",
+          "static inline const char *DalaScalarTypeName(uint8_t marker) {",
+          "    switch (marker) {"
+        ]
+
+    lines =
+      lines ++
+        for {name, marker} <- scalar_markers do
+          "        case #{hex_byte(marker)}: return \"#{name}\";"
+        end
+
+    lines =
+      lines ++
+        [
+          "        default: return \"unknown\";",
+          "    }",
+          "}",
+          "",
+          "#endif /* DALA_PROTOCOL_H */",
+          ""
+        ]
 
     Enum.join(lines, "\n")
   end
@@ -590,6 +691,16 @@ defmodule Dala.Protocol.Generator do
 
     lines = lines ++ ["    public static final int EVENT_BINDING_SIZE = 9;", ""]
 
+    scalar_markers = sorted_scalar_markers(schema)
+
+    lines =
+      lines ++
+        for {name, marker} <- scalar_markers do
+          "    public static final int SCALAR_MARKER_#{String.upcase(name)} = #{hex_byte(marker)};"
+        end
+
+    lines = lines ++ [""]
+
     lines =
       lines ++
         for {name, value} <- schema["limits"] do
@@ -644,7 +755,50 @@ defmodule Dala.Protocol.Generator do
           "            case #{tag["tag"]}: return \"#{tag["name"]}\";"
         end
 
-    lines = lines ++ ["            default: return null;", "        }", "    }", "}", ""]
+    lines =
+      lines ++
+        [
+          "            default: return null;",
+          "        }",
+          "    }",
+          "",
+          "    public static String scalarTypeName(int marker) {",
+          "        switch (marker) {"
+        ]
+
+    lines =
+      lines ++
+        for {name, marker} <- scalar_markers do
+          "            case #{hex_byte(marker)}: return \"#{name}\";"
+        end
+
+    lines =
+      lines ++
+        [
+          "            default: return null;",
+          "        }",
+          "    }",
+          "",
+          "    public static int scalarMarkerFor(String type) {",
+          "        if (type == null) return 0;",
+          "        switch (type) {"
+        ]
+
+    lines =
+      lines ++
+        for {name, marker} <- scalar_markers do
+          "            case \"#{name}\": return #{hex_byte(marker)};"
+        end
+
+    lines =
+      lines ++
+        [
+          "            default: return 0;",
+          "        }",
+          "    }",
+          "}",
+          ""
+        ]
 
     Enum.join(lines, "\n")
   end
@@ -670,6 +824,12 @@ defmodule Dala.Protocol.Generator do
 
   defp atoms_map(map) do
     Map.new(map, fn {k, v} -> {String.to_atom(to_string(k)), v} end)
+  end
+
+  defp sorted_scalar_markers(schema) do
+    schema
+    |> Schema.scalar_markers()
+    |> Enum.sort_by(fn {_name, marker} -> marker end)
   end
 
   defp layout_hash_options(layout_hash) do

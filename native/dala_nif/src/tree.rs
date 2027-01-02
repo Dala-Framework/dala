@@ -211,6 +211,57 @@ pub struct Constraints {
     pub max_height: f32,
 }
 
+/// Typed value carried by property tag 25 (`value` / `selected_value`).
+#[derive(Debug, Clone, PartialEq)]
+#[allow(dead_code)]
+pub enum ScalarValue {
+    String(String),
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+}
+
+#[allow(dead_code)]
+impl ScalarValue {
+    /// Canonical scalar kind name used by protocol vectors and renderers.
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            ScalarValue::String(_) => "string",
+            ScalarValue::Bool(_) => "bool",
+            ScalarValue::Int(_) => "int64",
+            ScalarValue::Float(_) => "float64",
+        }
+    }
+
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            ScalarValue::String(value) => Some(value.as_str()),
+            _ => None,
+        }
+    }
+
+    pub fn as_bool(&self) -> Option<bool> {
+        match self {
+            ScalarValue::Bool(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    pub fn as_i64(&self) -> Option<i64> {
+        match self {
+            ScalarValue::Int(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            ScalarValue::Float(value) => Some(*value),
+            _ => None,
+        }
+    }
+}
+
 // Props - all visual, content, and layout properties in one struct
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Props {
@@ -237,7 +288,7 @@ pub struct Props {
     pub underline: Option<bool>,
     pub show_indicator: Option<bool>,
     pub index: Option<i32>,
-    pub value: Option<String>,
+    pub value: Option<ScalarValue>,
     pub options: Option<serde_json::Value>,
     pub spans: Option<serde_json::Value>,
     pub leading_actions: Option<serde_json::Value>,

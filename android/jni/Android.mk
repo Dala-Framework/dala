@@ -4,6 +4,10 @@
 # which builds/links the Rust staticlibs into the app JNI shared library.
 #
 # This file is kept for manual/legacy ndk-build workflows.
+# NOTE: Rust cargo target dirs use Rust triples (aarch64-linux-android,
+# armv7-linux-androideabi), not Android ABI names (arm64-v8a, armeabi-v7a).
+# Canonical Gradle/CMake builds use ${DALA_DIR}/target/${RUST_TARGET}/release/
+# for both libdala_nif.a and libdala_beam.a.
 # 16 KB ELF alignment is required for Android 15+ page-size compatibility and
 # is exported to consumers so the final linked shared library is aligned.
 
@@ -11,10 +15,13 @@ LOCAL_PATH := $(call my-dir)
 
 # ============================================================================
 # Rust library (dala_beam) - staticlib produced by Cargo
+# Legacy ndk-build path: android/jni/rust/target/<rust-triple>/release/
 # ============================================================================
 include $(CLEAR_VARS)
 
 LOCAL_MODULE := dala_beam_rust
+# Legacy path: this uses Android ABI naming; actual Rust output dirs use triples.
+# Prefer the canonical CMake template for real builds.
 LOCAL_SRC_FILES := rust/target/$(TARGET_ARCH_ABI)/release/libdala_beam.a
 
 # Ensure Rust is built before this module

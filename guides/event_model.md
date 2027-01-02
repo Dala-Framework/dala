@@ -120,6 +120,16 @@ Inspired directly by Phoenix.LiveView's split:
 stateless component weren't there. Only stateful components appear in
 `component_path`.
 
+## Typed widget interaction behavior
+
+Native renderers treat node props as the source of truth for controlled widgets:
+
+- Programmatic prop updates synchronize visible widget state (text, toggle/switch, checkbox/radio, slider, dropdown, segmented/tab selection, date/time pickers, progress).
+- Focused text/search inputs keep the local draft during unrelated renders; unfocused fields apply programmatic value updates.
+- Disabled controls do not emit interaction events.
+- User actions emit one canonical typed event with the matching value/kind (`change`/`select`/`tap`/`submit`/focus/blur as declared by the node's event bindings).
+- iOS and Android resolve the same typed tag-25 scalar values and event binding ids from the v5 protocol; unknown component kinds fall back safely instead of crashing.
+
 ## Routing
 
 ### Default — nearest stateful ancestor

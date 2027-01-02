@@ -4,16 +4,28 @@
 
 #pragma once
 
-#import <UIKit/UIKit.h>
+#include <TargetConditionals.h>
 #import <Foundation/Foundation.h>
+#if TARGET_OS_IPHONE
+#import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <WebKit/WebKit.h>
+#define DALA_NODE_UIKIT 1
+typedef UIColor DalaNodeColor;
+#else
+#define DALA_NODE_UIKIT 0
+@class DalaHostColor;
+typedef DalaHostColor DalaNodeColor;
+#endif
+#import "DalaScalar.h"
 
+#if DALA_NODE_UIKIT
 // Shared camera preview session — set by nif_camera_start/stop_preview, read by DalaRootView.
 extern AVCaptureSession* _Nullable g_preview_session;
 
 // Shared WebView — set by DalaWebView when created, read by webview NIFs.
 extern WKWebView* _Nullable g_webview;
+#endif
 
 typedef NS_ENUM(NSInteger, DalaNodeType) {
     DalaNodeTypeColumn,
@@ -67,6 +79,7 @@ typedef NS_ENUM(NSInteger, DalaNodeType) {
     DalaNodeTypePager,
     DalaNodeTypeRichText,
     DalaNodeTypeSwipeActions,
+    DalaNodeTypeUnknown = 1000,
 };
 
 NS_ASSUME_NONNULL_BEGIN
@@ -75,7 +88,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 // Layout
 @property (nonatomic) DalaNodeType               nodeType;
-@property (nonatomic, strong, nullable) UIColor* backgroundColor;
+@property (nonatomic, strong, nullable) DalaNodeColor* backgroundColor;
 @property (nonatomic)                  CGFloat   padding;           // uniform; -1 if unset
 @property (nonatomic)                  CGFloat   paddingTop;        // -1 = use uniform padding
 @property (nonatomic)                  CGFloat   paddingRight;      // -1 = use uniform padding
@@ -85,7 +98,7 @@ NS_ASSUME_NONNULL_BEGIN
 // Text / Button
 @property (nonatomic, copy,   nullable) NSString* text;
 @property (nonatomic)                  CGFloat    textSize;
-@property (nonatomic, strong, nullable) UIColor*  textColor;
+@property (nonatomic, strong, nullable) DalaNodeColor*  textColor;
 
 // Tap
 @property (nonatomic, copy, nullable) void (^onTap)(void);
@@ -179,7 +192,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 // Progress — NaN means indeterminate
 @property (nonatomic)                  CGFloat    value;
-@property (nonatomic, strong, nullable) UIColor*  color;       // track / indicator color
+@property (nonatomic, strong, nullable) DalaNodeColor*  color;       // track / indicator color
 
 // Layout behaviour
 @property (nonatomic) BOOL    fillWidth;    // fill parent width (default NO; button default YES)
@@ -192,7 +205,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic) uint8_t alignItems;     // 0=start, 1=center, 2=end, 3=stretch
 
 // Border (currently honored on box). Both must be set for a border to draw.
-@property (nonatomic, strong, nullable) UIColor* borderColor;
+@property (nonatomic, strong, nullable) DalaNodeColor* borderColor;
 @property (nonatomic) CGFloat borderWidth;  // pt; default 0 = no border
 
 // image
@@ -200,7 +213,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy,   nonnull)  NSString*  contentModeStr;   // "fit" | "fill" | "stretch"
 @property (nonatomic)                  CGFloat    fixedWidth;        // 0 = fill available
 @property (nonatomic)                  CGFloat    fixedHeight;       // 0 = auto
-@property (nonatomic, strong, nullable) UIColor*  placeholderColor;
+@property (nonatomic, strong, nullable) DalaNodeColor*  placeholderColor;
 
 // Typography
 @property (nonatomic, copy, nullable) NSString* fontFamily;    // nil = system font
@@ -232,6 +245,17 @@ NS_ASSUME_NONNULL_BEGIN
 // Dropdown select
 @property (nonatomic, strong, nullable) NSArray*  dropdownOptions; // [{label,value}]
 @property (nonatomic, copy,   nullable) NSString* selectedValue;
+// Typed tag 25 value (`value` / `selected_value`) preserving string/bool/int64/float64 kind.
+@property (nonatomic, strong, nullable) DalaScalar* valueScalar;
+
+/// Numeric value resolved from tag 25 (int64, float64, or numeric string), else NaN.
+- (double)resolvedNumericValue;
+/// Slider value resolved from value/min/max; falls back to minValue when unset.
+- (double)resolvedSliderValue;
+/// Selected dropdown value, or empty string when unset.
+- (NSString *)resolvedSelectedValue;
+/// Normalize dropdown option entries to dictionaries with string "label" and "value".
++ (NSArray<NSDictionary<NSString *, NSString *> *> *)normalizedDropdownOptions:(nullable NSArray *)options;
 
 // Link
 @property (nonatomic) BOOL underline;
@@ -259,13 +283,16 @@ NS_ASSUME_NONNULL_BEGIN
 // on Android. textSize and textColor control glyph sizing + tint.
 @property (nonatomic, copy, nullable) NSString* iconName;
 
+// Event binding signature used by equality instead of closure identity.
+@property (nonatomic, copy, nonnull) NSArray<NSDictionary<NSString *, NSNumber *> *> *eventSignature;
+
 // Children
 @property (nonatomic, strong, nonnull) NSMutableArray<DalaNode*>* children;
 
 // Unique identifier for SwiftUI ForEach stability
 @property (nonatomic, copy, nonnull) NSString* nodeId;
 
-// Binary protocol v4 identity and retained protocol tree (root node only).
+// Binary protocol v5 identity and retained protocol tree (root node only).
 @property (nonatomic) uint64_t stableId;
 @property (nonatomic) uint64_t layoutHash;
 @property (nonatomic, strong, nullable) NSDictionary* protocolTree;

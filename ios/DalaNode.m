@@ -6,6 +6,72 @@
 #import "DalaUIBridge.h"
 #import <math.h>
 
+#if !DALA_NODE_UIKIT
+// Foundation-only color stand-in so node decoding/equality can run in host tests.
+@interface DalaHostColor : NSObject
+@property (nonatomic, readonly) CGFloat red;
+@property (nonatomic, readonly) CGFloat green;
+@property (nonatomic, readonly) CGFloat blue;
+@property (nonatomic, readonly) CGFloat alpha;
+- (instancetype)initWithRed:(CGFloat)red
+                      green:(CGFloat)green
+                       blue:(CGFloat)blue
+                      alpha:(CGFloat)alpha;
+@end
+
+@implementation DalaHostColor
+- (instancetype)initWithRed:(CGFloat)red
+                      green:(CGFloat)green
+                       blue:(CGFloat)blue
+                      alpha:(CGFloat)alpha {
+    if ((self = [super init])) {
+        _red = red;
+        _green = green;
+        _blue = blue;
+        _alpha = alpha;
+    }
+    return self;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[DalaHostColor class]]) return NO;
+    DalaHostColor *other = (DalaHostColor *)object;
+    return self.red == other.red && self.green == other.green &&
+        self.blue == other.blue && self.alpha == other.alpha;
+}
+
+- (NSUInteger)hash {
+    return [@(self.red) hash] ^ ([@(self.green) hash] << 1) ^
+        ([@(self.blue) hash] << 2) ^ ([@(self.alpha) hash] << 3);
+}
+@end
+#endif
+
+static inline BOOL DalaNodeFloatEqual(CGFloat a, CGFloat b) {
+    if (isnan(a) && isnan(b)) return YES;
+    return a == b;
+}
+
+static inline BOOL DalaNodeObjectEqual(id _Nullable a, id _Nullable b) {
+    return a == b || [a isEqual:b];
+}
+
+static inline BOOL DalaNodeCallbackPresenceEqual(id _Nullable a, id _Nullable b) {
+    return (a != nil) == (b != nil);
+}
+
+static BOOL DalaNodeParseFiniteDouble(NSString *string, double *outValue) {
+    if (string.length == 0) return NO;
+    NSScanner *scanner = [NSScanner scannerWithString:string];
+    double value = 0.0;
+    if (![scanner scanDouble:&value] || !scanner.isAtEnd || !isfinite(value)) {
+        return NO;
+    }
+    if (outValue) *outValue = value;
+    return YES;
+}
+
 @implementation DalaNode
 
 - (instancetype)init {
@@ -43,10 +109,208 @@
         _videoAutoplay = NO;
         _videoLoop     = NO;
         _videoControls = YES;
+        _eventSignature = @[];
         _children      = [NSMutableArray array];
         _nodeId        = [[NSUUID UUID] UUIDString];  // Unique ID for SwiftUI ForEach
     }
     return self;
+}
+
+- (double)resolvedNumericValue {
+    if (self.valueScalar) {
+        switch (self.valueScalar.kind) {
+            case DalaScalarKindInt64:
+                return (double)[self.valueScalar asInt64WithDefault:0];
+            case DalaScalarKindFloat64:
+                return [self.valueScalar asDoubleWithDefault:NAN];
+            case DalaScalarKindString: {
+                double parsed = NAN;
+                if (DalaNodeParseFiniteDouble(self.valueScalar.asString, &parsed)) {
+                    return parsed;
+                }
+                if (DalaNodeParseFiniteDouble(self.selectedValue, &parsed)) {
+                    return parsed;
+                }
+                return NAN;
+            }
+            case DalaScalarKindBool:
+                return NAN;
+        }
+    }
+    if (!isnan(self.value) && isfinite(self.value)) {
+        return (double)self.value;
+    }
+    double parsed = NAN;
+    if (DalaNodeParseFiniteDouble(self.selectedValue, &parsed)) {
+        return parsed;
+    }
+    return NAN;
+}
+
+- (double)resolvedSliderValue {
+    double resolved = self.resolvedNumericValue;
+    if (isnan(resolved) || !isfinite(resolved)) {
+        resolved = self.minValue;
+    }
+    if (resolved < self.minValue) resolved = self.minValue;
+    if (resolved > self.maxValue) resolved = self.maxValue;
+    return resolved;
+}
+
+- (NSString *)resolvedSelectedValue {
+    return self.selectedValue ?: @"";
+}
+
++ (NSArray<NSDictionary<NSString *, NSString *> *> *)normalizedDropdownOptions:(nullable NSArray *)options {
+    if (![options isKindOfClass:[NSArray class]]) return @[];
+    NSMutableArray<NSDictionary<NSString *, NSString *> *> *normalized = [NSMutableArray array];
+    for (id item in options) {
+        if (![item isKindOfClass:[NSDictionary class]]) continue;
+        NSDictionary *dict = (NSDictionary *)item;
+        id rawValue = dict[@"value"];
+        id rawLabel = dict[@"label"];
+        NSString *value = [rawValue isKindOfClass:[NSString class]] ? rawValue
+            : ([rawValue respondsToSelector:@selector(stringValue)] ? [rawValue stringValue] : @"");
+        NSString *label = [rawLabel isKindOfClass:[NSString class]] ? rawLabel : value;
+        if (label.length == 0) label = value;
+        [normalized addObject:@{@"label": label, @"value": value}];
+    }
+    return normalized;
+}
+
+
+- (BOOL)isEqualToNode:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[DalaNode class]]) return NO;
+    DalaNode *rhs = (DalaNode *)object;
+
+    if (self.nodeType != rhs.nodeType) return NO;
+    if (self.stableId != rhs.stableId) return NO;
+    if (self.layoutHash != rhs.layoutHash) return NO;
+    if (!DalaNodeObjectEqual(self.nodeId, rhs.nodeId)) return NO;
+    if (!DalaNodeObjectEqual(self.eventSignature, rhs.eventSignature)) return NO;
+
+    // Layout, color, and text styling.
+    if (!DalaNodeObjectEqual(self.backgroundColor, rhs.backgroundColor)) return NO;
+    if (!DalaNodeFloatEqual(self.padding, rhs.padding)) return NO;
+    if (!DalaNodeFloatEqual(self.paddingTop, rhs.paddingTop)) return NO;
+    if (!DalaNodeFloatEqual(self.paddingRight, rhs.paddingRight)) return NO;
+    if (!DalaNodeFloatEqual(self.paddingBottom, rhs.paddingBottom)) return NO;
+    if (!DalaNodeFloatEqual(self.paddingLeft, rhs.paddingLeft)) return NO;
+    if (!DalaNodeObjectEqual(self.text, rhs.text)) return NO;
+    if (!DalaNodeFloatEqual(self.textSize, rhs.textSize)) return NO;
+    if (!DalaNodeObjectEqual(self.textColor, rhs.textColor)) return NO;
+    if (self.fillWidth != rhs.fillWidth) return NO;
+    if (!DalaNodeFloatEqual(self.cornerRadius, rhs.cornerRadius)) return NO;
+    if (!DalaNodeFloatEqual(self.gap, rhs.gap)) return NO;
+    if (self.disabled != rhs.disabled) return NO;
+    if (self.justifyContent != rhs.justifyContent) return NO;
+    if (self.alignItems != rhs.alignItems) return NO;
+    if (!DalaNodeObjectEqual(self.borderColor, rhs.borderColor)) return NO;
+    if (!DalaNodeFloatEqual(self.borderWidth, rhs.borderWidth)) return NO;
+    if (!DalaNodeObjectEqual(self.fontFamily, rhs.fontFamily)) return NO;
+    if (!DalaNodeObjectEqual(self.fontWeight, rhs.fontWeight)) return NO;
+    if (!DalaNodeObjectEqual(self.textAlign, rhs.textAlign)) return NO;
+    if (self.italic != rhs.italic) return NO;
+    if (!DalaNodeFloatEqual(self.lineHeight, rhs.lineHeight)) return NO;
+    if (!DalaNodeFloatEqual(self.letterSpacing, rhs.letterSpacing)) return NO;
+
+    // Component-specific scalar and collection props.
+    if (self.checked != rhs.checked) return NO;
+    if (!DalaNodeFloatEqual(self.minValue, rhs.minValue)) return NO;
+    if (!DalaNodeFloatEqual(self.maxValue, rhs.maxValue)) return NO;
+    if (!DalaNodeFloatEqual(self.thickness, rhs.thickness)) return NO;
+    if (!DalaNodeObjectEqual(self.axis, rhs.axis)) return NO;
+    if (self.showIndicator != rhs.showIndicator) return NO;
+    if (!DalaNodeFloatEqual(self.fixedSize, rhs.fixedSize)) return NO;
+    if (!DalaNodeFloatEqual(self.value, rhs.value)) return NO;
+    if (!DalaNodeObjectEqual(self.color, rhs.color)) return NO;
+    if (!DalaNodeObjectEqual(self.src, rhs.src)) return NO;
+    if (!DalaNodeObjectEqual(self.contentModeStr, rhs.contentModeStr)) return NO;
+    if (!DalaNodeFloatEqual(self.fixedWidth, rhs.fixedWidth)) return NO;
+    if (!DalaNodeFloatEqual(self.fixedHeight, rhs.fixedHeight)) return NO;
+    if (!DalaNodeObjectEqual(self.placeholderColor, rhs.placeholderColor)) return NO;
+    if (!DalaNodeObjectEqual(self.placeholder, rhs.placeholder)) return NO;
+    if (!DalaNodeObjectEqual(self.keyboardTypeStr, rhs.keyboardTypeStr)) return NO;
+    if (!DalaNodeObjectEqual(self.returnKeyStr, rhs.returnKeyStr)) return NO;
+    if (!DalaNodeObjectEqual(self.tabDefs, rhs.tabDefs)) return NO;
+    if (!DalaNodeObjectEqual(self.activeTab, rhs.activeTab)) return NO;
+    if (self.videoAutoplay != rhs.videoAutoplay) return NO;
+    if (self.videoLoop != rhs.videoLoop) return NO;
+    if (self.videoControls != rhs.videoControls) return NO;
+    if (!DalaNodeObjectEqual(self.cameraFacing, rhs.cameraFacing)) return NO;
+    if (!DalaNodeObjectEqual(self.webViewUrl, rhs.webViewUrl)) return NO;
+    if (!DalaNodeObjectEqual(self.webViewAllow, rhs.webViewAllow)) return NO;
+    if (self.webViewShowUrl != rhs.webViewShowUrl) return NO;
+    if (!DalaNodeObjectEqual(self.webViewTitle, rhs.webViewTitle)) return NO;
+    if (!DalaNodeObjectEqual(self.dropdownOptions, rhs.dropdownOptions)) return NO;
+    if (!DalaNodeObjectEqual(self.selectedValue, rhs.selectedValue)) return NO;
+    if (!DalaNodeObjectEqual(self.valueScalar, rhs.valueScalar)) return NO;
+    if (self.underline != rhs.underline) return NO;
+    if (self.selectedPage != rhs.selectedPage) return NO;
+    if (!DalaNodeObjectEqual(self.richTextSpans, rhs.richTextSpans)) return NO;
+    if (!DalaNodeObjectEqual(self.leadingActions, rhs.leadingActions)) return NO;
+    if (!DalaNodeObjectEqual(self.trailingActions, rhs.trailingActions)) return NO;
+    if (!DalaNodeObjectEqual(self.nativeViewModule, rhs.nativeViewModule)) return NO;
+    if (!DalaNodeObjectEqual(self.nativeViewId, rhs.nativeViewId)) return NO;
+    if (self.nativeViewHandle != rhs.nativeViewHandle) return NO;
+    if (!DalaNodeObjectEqual(self.nativeViewProps, rhs.nativeViewProps)) return NO;
+    if (!DalaNodeObjectEqual(self.accessibilityId, rhs.accessibilityId)) return NO;
+    if (!DalaNodeObjectEqual(self.iconName, rhs.iconName)) return NO;
+    if (!DalaNodeFloatEqual(self.scrolledPastThreshold, rhs.scrolledPastThreshold)) return NO;
+    if (!DalaNodeObjectEqual(self.parallaxConfig, rhs.parallaxConfig)) return NO;
+    if (!DalaNodeObjectEqual(self.fadeOnScrollConfig, rhs.fadeOnScrollConfig)) return NO;
+    if (!DalaNodeObjectEqual(self.stickyWhenScrolledPastConfig,
+                            rhs.stickyWhenScrolledPastConfig)) return NO;
+
+    // Event callback presence; registration identity is covered by eventSignature.
+    if (!DalaNodeCallbackPresenceEqual(self.onTap, rhs.onTap)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onChangeStr, rhs.onChangeStr)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onChangeBool, rhs.onChangeBool)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onChangeFloat, rhs.onChangeFloat)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onSelect, rhs.onSelect)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onLongPress, rhs.onLongPress)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onDoubleTap, rhs.onDoubleTap)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onSwipe, rhs.onSwipe)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onSwipeLeft, rhs.onSwipeLeft)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onSwipeRight, rhs.onSwipeRight)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onSwipeUp, rhs.onSwipeUp)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onSwipeDown, rhs.onSwipeDown)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onScroll, rhs.onScroll)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onDrag, rhs.onDrag)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onPinch, rhs.onPinch)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onRotate, rhs.onRotate)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onPointerMove, rhs.onPointerMove)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onScrollBegan, rhs.onScrollBegan)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onScrollEnded, rhs.onScrollEnded)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onScrollSettled, rhs.onScrollSettled)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onTopReached, rhs.onTopReached)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onScrolledPast, rhs.onScrolledPast)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onEndReached, rhs.onEndReached)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onFocus, rhs.onFocus)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onBlur, rhs.onBlur)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onSubmit, rhs.onSubmit)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onCompose, rhs.onCompose)) return NO;
+    if (!DalaNodeCallbackPresenceEqual(self.onTabSelect, rhs.onTabSelect)) return NO;
+
+    if (self.children.count != rhs.children.count) return NO;
+    for (NSUInteger i = 0; i < self.children.count; i++) {
+        if (![self.children[i] isEqualToNode:rhs.children[i]]) return NO;
+    }
+    return YES;
+}
+
+- (BOOL)isEqual:(id)object {
+    return [self isEqualToNode:object];
+}
+
+- (NSUInteger)hash {
+    NSUInteger hash = (NSUInteger)self.nodeType;
+    hash = hash * 31 + (NSUInteger)(self.stableId ^ (self.stableId >> 32));
+    hash = hash * 31 + self.nodeId.hash;
+    hash = hash * 31 + (self.text ?: @"").hash;
+    hash = hash * 31 + self.children.count;
+    return hash;
 }
 
 + (nullable instancetype)fromDictionary:(nonnull NSDictionary*)dict {
@@ -149,7 +413,7 @@
         };
     });
     NSNumber *typeNum = map[str];
-return typeNum ? (DalaNodeType)typeNum.integerValue : DalaNodeTypeColumn;
+    return typeNum ? (DalaNodeType)typeNum.integerValue : DalaNodeTypeUnknown;
 }
 
 + (void)applyProps:(NSDictionary *)props toNode:(DalaNode *)node {
@@ -473,12 +737,20 @@ static void dala_send_json_event(uint64_t regId, uint8_t kind, NSDictionary *pay
 }
 
 + (void)applyProtocolEvents:(NSArray *)events toNode:(DalaNode *)node {
-    if (![events isKindOfClass:[NSArray class]]) return;
+    if (![events isKindOfClass:[NSArray class]]) {
+        node.eventSignature = @[];
+        return;
+    }
 
+    NSMutableArray<NSDictionary<NSString *, NSNumber *> *> *signature = [NSMutableArray array];
     for (NSDictionary *binding in events) {
         if (![binding isKindOfClass:[NSDictionary class]]) continue;
         uint8_t kind = [binding[@"kind"] unsignedCharValue];
         uint64_t regId = [binding[@"reg_id"] unsignedLongLongValue];
+        [signature addObject:@{
+            @"kind": @(kind),
+            @"reg_id": @(regId),
+        }];
 
         switch (kind) {
             case DALA_EVENT_TAP:
@@ -613,6 +885,14 @@ static void dala_send_json_event(uint64_t regId, uint8_t kind, NSDictionary *pay
                 break;
         }
     }
+
+    node.eventSignature = [signature sortedArrayUsingComparator:
+        ^NSComparisonResult(NSDictionary<NSString *, NSNumber *> *lhs,
+                            NSDictionary<NSString *, NSNumber *> *rhs) {
+            NSComparisonResult kindResult = [lhs[@"kind"] compare:rhs[@"kind"]];
+            if (kindResult != NSOrderedSame) return kindResult;
+            return [lhs[@"reg_id"] compare:rhs[@"reg_id"]];
+        }];
 }
 
 + (void)applyProtocolProps:(NSDictionary<NSNumber *, id> *)props toNode:(DalaNode *)node {
@@ -671,7 +951,32 @@ static void dala_send_json_event(uint64_t regId, uint8_t kind, NSDictionary *pay
                 if ([value isKindOfClass:[NSNumber class]]) node.selectedPage = [value intValue];
                 break;
             case DALA_FIELD_VALUE:
-                if ([value isKindOfClass:[NSString class]]) node.selectedValue = value;
+                if ([value isKindOfClass:[DalaScalar class]]) {
+                    DalaScalar *scalar = (DalaScalar *)value;
+                    node.valueScalar = scalar;
+                    switch (scalar.kind) {
+                        case DalaScalarKindString: {
+                            NSString *stringValue = [scalar asString];
+                            node.selectedValue = stringValue;
+                            double parsed = 0.0;
+                            if (DalaNodeParseFiniteDouble(stringValue, &parsed)) {
+                                node.value = parsed;
+                            }
+                            break;
+                        }
+                        case DalaScalarKindBool:
+                            node.checked = [scalar asBoolWithDefault:NO];
+                            break;
+                        case DalaScalarKindInt64:
+                            node.value = (double)[scalar asInt64WithDefault:0];
+                            break;
+                        case DalaScalarKindFloat64:
+                            node.value = [scalar asDoubleWithDefault:NAN];
+                            break;
+                    }
+                } else if ([value isKindOfClass:[NSString class]]) {
+                    node.selectedValue = value;
+                }
                 break;
             case DALA_FIELD_OPTIONS:
                 if ([value isKindOfClass:[NSArray class]]) node.dropdownOptions = value;
@@ -753,11 +1058,11 @@ static void dala_send_json_event(uint64_t regId, uint8_t kind, NSDictionary *pay
         case 55: return DalaNodeTypePager;
         case 56: return DalaNodeTypeRichText;
         case 57: return DalaNodeTypeSwipeActions;
-        default: return DalaNodeTypeColumn;
+        default: return DalaNodeTypeUnknown;
     }
 }
 
-+ (UIColor *)colorFromHex:(NSString *)hex {
++ (DalaNodeColor *)colorFromHex:(NSString *)hex {
     if (![hex hasPrefix:@"#"]) return nil;
     NSString *clean = [hex substringFromIndex:1];
 
@@ -770,7 +1075,14 @@ static void dala_send_json_event(uint64_t regId, uint8_t kind, NSDictionary *pay
     unsigned int rgb = 0;
     NSScanner *scanner = [NSScanner scannerWithString:clean];
     [scanner scanHexInt:&rgb];
-    return [UIColor colorWithRed:((rgb>>16)&0xFF)/255.0 green:((rgb>>8)&0xFF)/255.0 blue:(rgb&0xFF)/255.0 alpha:1.0];
+    CGFloat red = ((rgb >> 16) & 0xFF) / 255.0;
+    CGFloat green = ((rgb >> 8) & 0xFF) / 255.0;
+    CGFloat blue = (rgb & 0xFF) / 255.0;
+#if DALA_NODE_UIKIT
+    return [UIColor colorWithRed:red green:green blue:blue alpha:1.0];
+#else
+    return [[DalaHostColor alloc] initWithRed:red green:green blue:blue alpha:1.0];
+#endif
 }
 
 @end

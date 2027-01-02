@@ -1,5 +1,6 @@
 defmodule Dala.Protocol.VectorsTest do
   use ExUnit.Case, async: true
+  import Bitwise
 
   alias Dala.Protocol.Vectors
   alias Dala.Ui.Renderer.{Decoder, Protocol}
@@ -85,7 +86,91 @@ defmodule Dala.Protocol.VectorsTest do
     assert MapSet.equal?(ops, MapSet.new(expected_ops))
   end
 
-  test "malformed vectors cover version, kind, opcode, mask, and truncation errors" do
+  test "scalar full-tree vector covers every scalar kind and records scalar kinds" do
+    vector = Enum.find(Vectors.load_all(), &(&1.name == "full_tree_scalar_values_v5.bin"))
+    nodes = vector.expected["nodes"]
+
+    scalar_nodes = Enum.filter(nodes, &Map.has_key?(&1, "scalar_kinds"))
+
+    assert MapSet.new(scalar_nodes, & &1["scalar_kinds"]["value"]) ==
+             MapSet.new(["string", "bool", "int64", "float64"])
+
+    assert Enum.find(nodes, &(&1["id"] == Dala.Node.stable_id("scalar-empty-string")))["props"][
+             "value"
+           ] == ""
+
+    assert Enum.find(nodes, &(&1["id"] == Dala.Node.stable_id("scalar-string")))["props"][
+             "value"
+           ] == "héllo ✓"
+
+    assert Enum.find(nodes, &(&1["id"] == Dala.Node.stable_id("scalar-bool-true")))["props"][
+             "value"
+           ] == true
+
+    assert Enum.find(nodes, &(&1["id"] == Dala.Node.stable_id("scalar-bool-false")))[
+             "scalar_kinds"
+           ]["value"] == "bool"
+
+    assert Enum.find(nodes, &(&1["id"] == Dala.Node.stable_id("scalar-int-large")))["props"][
+             "value"
+           ] == 5_000_000_000
+
+    assert Enum.find(nodes, &(&1["id"] == Dala.Node.stable_id("scalar-float")))["scalar_kinds"][
+             "value"
+           ] == "float64"
+  end
+
+  test "patch scalar vector changes types with bit 24 and records scalar kinds" do
+    vector = Enum.find(Vectors.load_all(), &(&1.name == "patch_scalar_v5.bin"))
+    ops = vector.expected["ops"]
+
+    assert length(ops) == 4
+    assert Enum.all?(ops, &(&1["mask"] == 1 <<< 24))
+
+    assert Enum.map(ops, & &1["scalar_kinds"]["value"]) ==
+             ["bool", "string", "float64", "int64"]
+
+    result_scalar_kinds =
+      vector.expected["result_nodes"]
+      |> Enum.filter(&Map.has_key?(&1, "scalar_kinds"))
+      |> Map.new(&{&1["id"], &1["scalar_kinds"]["value"]})
+
+    assert result_scalar_kinds[Dala.Node.stable_id("scalar-string")] == "bool"
+    assert result_scalar_kinds[Dala.Node.stable_id("scalar-bool")] == "string"
+    assert result_scalar_kinds[Dala.Node.stable_id("scalar-int")] == "float64"
+    assert result_scalar_kinds[Dala.Node.stable_id("scalar-float")] == "int64"
+
+    base = Enum.find(Vectors.load_all(), &(&1.name == "patch_scalar_base_v5.bin"))
+    base_nodes = Map.new(base.expected["nodes"], &{&1["id"], &1})
+
+    assert base_nodes[Dala.Node.stable_id("scalar-string")]["scalar_kinds"]["value"] == "string"
+    assert base_nodes[Dala.Node.stable_id("scalar-bool")]["scalar_kinds"]["value"] == "bool"
+    assert base_nodes[Dala.Node.stable_id("scalar-int")]["scalar_kinds"]["value"] == "int64"
+    assert base_nodes[Dala.Node.stable_id("scalar-float")]["scalar_kinds"]["value"] == "float64"
+  end
+
+  test "every tag 25 prop in vector expectations records its scalar kind" do
+    for %{name: name, expected: expected} <- Vectors.load_all(),
+        expected["message"] in ["full_tree", "patch_frame"] do
+      nodes =
+        case expected["message"] do
+          "full_tree" -> expected["nodes"]
+          "patch_frame" -> expected["result_nodes"]
+        end
+
+      for node <- nodes do
+        assert_scalar_kind_recorded(name, node)
+      end
+
+      if expected["message"] == "patch_frame" do
+        for op <- expected["ops"] do
+          assert_scalar_kind_recorded(name, op)
+        end
+      end
+    end
+  end
+
+  test "malformed vectors cover version, kind, opcode, mask, truncation, and scalar errors" do
     malformed =
       Vectors.load_all()
       |> Enum.filter(&(&1.expected["message"] == "malformed"))
@@ -98,11 +183,34 @@ defmodule Dala.Protocol.VectorsTest do
                "unknown_node_kind",
                "unknown_opcode",
                "field_mask_mismatch",
-               "protocol_error"
+               "protocol_error",
+               "invalid_scalar_marker",
+               "invalid_scalar_width",
+               "invalid_scalar_bool",
+               "invalid_utf8",
+               "non_finite_float"
              ]),
              malformed
            )
   end
+
+  defp assert_scalar_kind_recorded(vector_name, item) do
+    props = item["props"] || %{}
+
+    if Map.has_key?(props, "value") do
+      assert is_map(item["scalar_kinds"]),
+             "#{vector_name}: tag 25 missing scalar_kinds for #{inspect(item["id"])}"
+
+      assert item["scalar_kinds"]["value"] == json_scalar_kind(props["value"]),
+             "#{vector_name}: tag 25 scalar_kind mismatch for #{inspect(item["id"])}"
+    end
+  end
+
+  defp json_scalar_kind(value) when is_binary(value), do: "string"
+  defp json_scalar_kind(value) when is_boolean(value), do: "bool"
+  defp json_scalar_kind(value) when is_integer(value), do: "int64"
+  defp json_scalar_kind(value) when is_float(value), do: "float64"
+  defp json_scalar_kind(_), do: nil
 
   defp assert_error_matches(_name, binary, "stale_generation") do
     base = Enum.find(Vectors.load_all(), &(&1.name == "patch_ops_base_v5.bin"))
@@ -130,12 +238,41 @@ defmodule Dala.Protocol.VectorsTest do
              decode_malformed(name, binary)
   end
 
+  defp assert_error_matches(name, binary, "invalid_scalar_marker") do
+    assert {:error, {:protocol_error, {:invalid_scalar_marker, 25, 0x7F}}} =
+             decode_malformed(name, binary)
+  end
+
+  defp assert_error_matches(name, binary, "invalid_scalar_width") do
+    assert {:error, {:protocol_error, {:invalid_scalar_width, 25, 0x03, 3}}} =
+             decode_malformed(name, binary)
+  end
+
+  defp assert_error_matches(name, binary, "invalid_scalar_bool") do
+    assert {:error, {:protocol_error, {:invalid_scalar_bool, 25, 2}}} =
+             decode_malformed(name, binary)
+  end
+
+  defp assert_error_matches(name, binary, "invalid_utf8") do
+    assert {:error, {:protocol_error, {:invalid_utf8, 25}}} = decode_malformed(name, binary)
+  end
+
+  defp assert_error_matches(name, binary, "non_finite_float") do
+    assert {:error, {:protocol_error, {:non_finite_float, 25}}} =
+             decode_malformed(name, binary)
+  end
+
   defp assert_error_matches(name, binary, "protocol_error") do
     assert {:error, {:protocol_error, _reason}} = decode_malformed(name, binary)
   end
 
   defp decode_malformed(name, binary) do
-    if String.contains?(name, ["unknown_opcode", "field_mask", "stale_generation"]) do
+    if String.contains?(name, [
+         "unknown_opcode",
+         "field_mask",
+         "stale_generation",
+         "scalar_patch"
+       ]) do
       Decoder.decode_frame(binary)
     else
       Decoder.decode_tree(binary)
@@ -153,18 +290,35 @@ defmodule Dala.Protocol.VectorsTest do
   end
 
   defp normalize_node(node) do
+    props = normalize_props(node.props)
+
     %{
       "id" => node.id,
       "kind" => to_string(node.kind),
       "layout_hash" => node.layout_hash,
       "parent" => node.parent,
       "children" => node.children,
-      "props" => normalize_props(node.props),
+      "props" => props,
       "events" =>
         Enum.map(node.events || [], fn {kind, reg_id} ->
           %{"kind" => to_string(kind), "reg_id" => reg_id}
         end)
     }
+    |> maybe_put_scalar_kinds(props)
+  end
+
+  defp maybe_put_scalar_kinds(item, props) do
+    case json_scalar_kind(Map.get(props, "value")) do
+      nil -> item
+      kind -> Map.put(item, "scalar_kinds", %{"value" => kind})
+    end
+  end
+
+  defp maybe_put_op_scalar_kinds(op, props) do
+    case json_scalar_kind(Map.get(props, "value")) do
+      nil -> op
+      kind -> Map.put(op, "scalar_kinds", %{"value" => kind})
+    end
   end
 
   defp normalize_props(props) do
@@ -216,16 +370,20 @@ defmodule Dala.Protocol.VectorsTest do
   end
 
   defp normalize_op(%{op: :update} = op) do
-    %{"op" => "update", "id" => op.id, "props" => normalize_props(op.props)}
+    props = normalize_props(op.props)
+    %{"op" => "update", "id" => op.id, "props" => props} |> maybe_put_op_scalar_kinds(props)
   end
 
   defp normalize_op(%{op: :patch_node} = op) do
+    props = normalize_props(op.props)
+
     %{
       "op" => "patch_node",
       "id" => op.id,
       "mask" => op.mask,
-      "props" => normalize_props(op.props)
+      "props" => props
     }
+    |> maybe_put_op_scalar_kinds(props)
   end
 
   defp normalize_op(%{op: :set_text} = op) do
@@ -233,7 +391,8 @@ defmodule Dala.Protocol.VectorsTest do
   end
 
   defp normalize_op(%{op: :set_style} = op) do
-    %{"op" => "set_style", "id" => op.id, "props" => normalize_props(op.props)}
+    props = normalize_props(op.props)
+    %{"op" => "set_style", "id" => op.id, "props" => props} |> maybe_put_op_scalar_kinds(props)
   end
 
   defp normalize_op(%{op: :remove} = op) do

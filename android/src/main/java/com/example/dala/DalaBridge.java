@@ -69,6 +69,7 @@ public class DalaBridge {
     // Scan callback
     private static ScanCallback scanCallback;
     private static boolean isScanning = false;
+    private static final DalaBleState.ScanState bleScanState = new DalaBleState.ScanState();
 
     // Motion sensors
     private static SensorManager sensorManager;
@@ -92,11 +93,18 @@ public class DalaBridge {
     private static native void nativeBluetoothDeviceFound(String deviceId, String name, int rssi);
     private static native void nativeBluetoothStateChanged(String state);
     private static native void nativeBluetoothConnected(String deviceId);
+    private static native void nativeBluetoothConnectFailed(String deviceId, String error);
     private static native void nativeBluetoothDisconnected(String deviceId);
     private static native void nativeBluetoothServicesDiscovered(String deviceId, String servicesJson);
     private static native void nativeBluetoothCharacteristicRead(String deviceId, String service, String characteristic, byte[] value);
     private static native void nativeBluetoothCharacteristicWritten(String deviceId, String service, String characteristic);
     private static native void nativeBluetoothNotificationReceived(String deviceId, String service, String characteristic, byte[] value);
+    private static native void nativeBluetoothOperationError(String deviceId, String operation, String error);
+
+    // WiFi native methods
+    private static native void nativeWifiStateChanged(String infoJson);
+    private static native void nativeWifiScanResult(String resultsJson);
+    private static native void nativeWifiScanError(String error);
 
     // Motion sensor native methods
     private static native void nativeMotionData(float ax, float ay, float az, float gx, float gy, float gz, long timestamp);
@@ -117,6 +125,7 @@ public class DalaBridge {
             bluetoothAdapter = bluetoothManager.getAdapter();
         }
         mainHandler = new Handler(Looper.getMainLooper());
+        registerBluetoothStateReceiver();
 
         // Initialize sensor manager
         sensorManager = (SensorManager) appContext.getSystemService(Context.SENSOR_SERVICE);
@@ -227,6 +236,26 @@ public class DalaBridge {
         nativeUiComponentEvent(handle, event, payloadJson == null ? "{}" : payloadJson);
     }
 
+    private static void registerBluetoothStateReceiver() {
+        if (appContext == null) return;
+        if (bluetoothStateReceiver != null) {
+            try { appContext.unregisterReceiver(bluetoothStateReceiver); } catch (Exception ignored) {}
+        }
+        bluetoothStateReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (!BluetoothAdapter.ACTION_STATE_CHANGED.equals(intent.getAction())) return;
+                int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);
+                nativeBluetoothStateChanged(DalaBleState.normalizeAdapterState(state));
+            }
+        };
+        try {
+            appContext.registerReceiver(bluetoothStateReceiver, new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED));
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to register bluetooth state receiver", e);
+        }
+    }
+
     // ========================================================================
     // Bluetooth State
     // ========================================================================
@@ -235,19 +264,7 @@ public class DalaBridge {
         if (bluetoothAdapter == null) {
             return "unsupported";
         }
-        int state = bluetoothAdapter.getState();
-        switch (state) {
-            case BluetoothAdapter.STATE_OFF:
-                return "powered_off";
-            case BluetoothAdapter.STATE_TURNING_ON:
-                return "turning_on";
-            case BluetoothAdapter.STATE_ON:
-                return "powered_on";
-            case BluetoothAdapter.STATE_TURNING_OFF:
-                return "turning_off";
-            default:
-                return "unknown";
-        }
+        return DalaBleState.normalizeAdapterState(bluetoothAdapter.getState());
     }
 
     // ========================================================================
@@ -308,23 +325,36 @@ public class DalaBridge {
 
         // Start scan
         try {
+            if (isScanning) {
+                bluetoothStopScan();
+            }
+            final long generation = DalaBleState.startScan(bleScanState);
             bleScanner.startScan(filters, settings, scanCallback);
             isScanning = true;
             Log.i(TAG, "BLE scan started");
 
-            // Stop scan after timeout
+            // Stop scan after timeout (generation-guarded).
             if (timeoutMs > 0) {
                 mainHandler.postDelayed(() -> {
-                    bluetoothStopScan();
+                    if (DalaBleState.shouldStopForTimeout(bleScanState, generation)) {
+                        bluetoothStopScan();
+                    }
                 }, timeoutMs);
             }
         } catch (SecurityException e) {
+            DalaBleState.stopScan(bleScanState);
+            isScanning = false;
             Log.e(TAG, "Permission denied for BLE scan", e);
         }
     }
 
     public static void bluetoothStopScan() {
-        if (bleScanner == null || scanCallback == null || !isScanning) {
+        if (!DalaBleState.stopScan(bleScanState)) {
+            isScanning = false;
+            return;
+        }
+        if (bleScanner == null || scanCallback == null) {
+            isScanning = false;
             return;
         }
 
@@ -333,6 +363,7 @@ public class DalaBridge {
             isScanning = false;
             Log.i(TAG, "BLE scan stopped");
         } catch (SecurityException e) {
+            isScanning = false;
             Log.e(TAG, "Permission denied for stopping BLE scan", e);
         }
     }
@@ -343,12 +374,26 @@ public class DalaBridge {
 
     public static void bluetoothConnect(String deviceId) {
         if (bluetoothAdapter == null) {
+            nativeBluetoothConnectFailed(String.valueOf(deviceId), "bluetooth_unavailable");
             Log.e(TAG, "Bluetooth not available");
             return;
         }
+        if (!DalaBleState.isValidDeviceId(deviceId)) {
+            nativeBluetoothConnectFailed(String.valueOf(deviceId), "invalid_device_id");
+            Log.e(TAG, "Invalid device id: " + deviceId);
+            return;
+        }
 
-        BluetoothDevice device = bluetoothAdapter.getRemoteDevice(deviceId);
+        BluetoothDevice device;
+        try {
+            device = bluetoothAdapter.getRemoteDevice(deviceId);
+        } catch (IllegalArgumentException e) {
+            nativeBluetoothConnectFailed(String.valueOf(deviceId), "invalid_device_id");
+            Log.e(TAG, "Device not found: " + deviceId, e);
+            return;
+        }
         if (device == null) {
+            nativeBluetoothConnectFailed(String.valueOf(deviceId), "device_not_found");
             Log.e(TAG, "Device not found: " + deviceId);
             return;
         }
@@ -358,18 +403,27 @@ public class DalaBridge {
             @Override
             public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
                 String devId = gatt.getDevice().getAddress();
+                if (status != BluetoothGatt.GATT_SUCCESS && newState != BluetoothProfile.STATE_DISCONNECTED) {
+                    Log.e(TAG, "GATT connection state error for " + devId + ", status: " + status);
+                    nativeBluetoothConnectFailed(devId, DalaBleState.gattStatusError(status, "connect"));
+                    try { gatt.close(); } catch (Exception ignored) {}
+                    return;
+                }
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
                     Log.i(TAG, "Connected to " + devId);
                     gattConnections.put(devId, gatt);
                     nativeBluetoothConnected(devId);
-
-                    // Discover services
                     gatt.discoverServices();
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     Log.i(TAG, "Disconnected from " + devId);
-                    gattConnections.remove(devId);
-                    gatt.close();
-                    nativeBluetoothDisconnected(devId);
+                    BluetoothGatt removed = gattConnections.remove(devId);
+                    DalaBleState.clearNotifications(bleNotificationState, devId);
+                    if (status != BluetoothGatt.GATT_SUCCESS && removed == null) {
+                        nativeBluetoothConnectFailed(devId, DalaBleState.gattStatusError(status, "connect"));
+                    } else {
+                        nativeBluetoothDisconnected(devId);
+                    }
+                    try { gatt.close(); } catch (Exception ignored) {}
                 }
             }
 
@@ -378,7 +432,6 @@ public class DalaBridge {
                 String devId = gatt.getDevice().getAddress();
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     Log.i(TAG, "Services discovered for " + devId);
-                    // Build services JSON
                     StringBuilder json = new StringBuilder("[");
                     List<BluetoothGattService> services = gatt.getServices();
                     for (int i = 0; i < services.size(); i++) {
@@ -390,6 +443,7 @@ public class DalaBridge {
                     nativeBluetoothServicesDiscovered(devId, json.toString());
                 } else {
                     Log.e(TAG, "Service discovery failed for " + devId + ", status: " + status);
+                    nativeBluetoothOperationError(devId, "discover_services", DalaBleState.gattStatusError(status, "discover_services"));
                 }
             }
 
@@ -408,6 +462,7 @@ public class DalaBridge {
                                                      charUuid.toString(), value);
                 } else {
                     Log.e(TAG, "Characteristic read failed: " + charUuid + ", status: " + status);
+                    nativeBluetoothOperationError(devId, "read_characteristic", DalaBleState.gattStatusError(status, "read"));
                 }
             }
 
@@ -425,6 +480,7 @@ public class DalaBridge {
                                                         charUuid.toString());
                 } else {
                     Log.e(TAG, "Characteristic write failed: " + charUuid + ", status: " + status);
+                    nativeBluetoothOperationError(devId, "write_characteristic", DalaBleState.gattStatusError(status, "write"));
                 }
             }
 
@@ -436,6 +492,11 @@ public class DalaBridge {
                 UUID charUuid = characteristic.getUuid();
                 byte[] value = characteristic.getValue();
 
+                if (!DalaBleState.shouldEmitNotification(bleNotificationState, devId,
+                        serviceUuid.toString(), charUuid.toString(), value)) {
+                    Log.d(TAG, "Duplicate BLE notification suppressed: " + charUuid);
+                    return;
+                }
                 Log.d(TAG, "Notification received: " + charUuid);
                 nativeBluetoothNotificationReceived(devId, serviceUuid.toString(),
                                                    charUuid.toString(), value);
@@ -482,20 +543,31 @@ public class DalaBridge {
     }
 
     public static void bluetoothReadCharacteristic(String deviceId, String serviceUuid, String characteristicUuid) {
+        if (!DalaBleState.isValidDeviceId(deviceId)) {
+            nativeBluetoothOperationError(String.valueOf(deviceId), "read_characteristic", "invalid_device_id");
+            return;
+        }
+        if (!DalaBleState.isValidUuid(serviceUuid) || !DalaBleState.isValidUuid(characteristicUuid)) {
+            nativeBluetoothOperationError(String.valueOf(deviceId), "read_characteristic", "invalid_uuid");
+            return;
+        }
         BluetoothGatt gatt = gattConnections.get(deviceId);
         if (gatt == null) {
+            nativeBluetoothOperationError(String.valueOf(deviceId), "read_characteristic", "not_connected");
             Log.e(TAG, "No GATT connection for " + deviceId);
             return;
         }
 
         BluetoothGattService service = gatt.getService(UUID.fromString(serviceUuid));
         if (service == null) {
+            nativeBluetoothOperationError(String.valueOf(deviceId), "read_characteristic", "service_not_found");
             Log.e(TAG, "Service not found: " + serviceUuid);
             return;
         }
 
         BluetoothGattCharacteristic characteristic = service.getCharacteristic(UUID.fromString(characteristicUuid));
         if (characteristic == null) {
+            nativeBluetoothOperationError(String.valueOf(deviceId), "read_characteristic", "characteristic_not_found");
             Log.e(TAG, "Characteristic not found: " + characteristicUuid);
             return;
         }
@@ -504,14 +576,24 @@ public class DalaBridge {
             gatt.readCharacteristic(characteristic);
             Log.d(TAG, "Reading characteristic " + characteristicUuid);
         } catch (SecurityException e) {
+            nativeBluetoothOperationError(String.valueOf(deviceId), "read_characteristic", "permission_denied");
             Log.e(TAG, "Permission denied for read", e);
         }
     }
 
     public static void bluetoothWriteCharacteristic(String deviceId, String serviceUuid,
                                                    String characteristicUuid, byte[] value) {
+        if (!DalaBleState.isValidDeviceId(deviceId)) {
+            nativeBluetoothOperationError(String.valueOf(deviceId), "write_characteristic", "invalid_device_id");
+            return;
+        }
+        if (!DalaBleState.isValidUuid(serviceUuid) || !DalaBleState.isValidUuid(characteristicUuid)) {
+            nativeBluetoothOperationError(String.valueOf(deviceId), "write_characteristic", "invalid_uuid");
+            return;
+        }
         BluetoothGatt gatt = gattConnections.get(deviceId);
         if (gatt == null) {
+            nativeBluetoothOperationError(String.valueOf(deviceId), "write_characteristic", "not_connected");
             Log.e(TAG, "No GATT connection for " + deviceId);
             return;
         }
@@ -616,6 +698,7 @@ public class DalaBridge {
 
     private static WifiManager wifiManager;
     private static BroadcastReceiver wifiScanReceiver;
+    private static final DalaWifiState.ScanState wifiScanState = new DalaWifiState.ScanState();
 
     private static WifiManager getWifiManager() {
         if (wifiManager == null) {
@@ -631,42 +714,35 @@ public class DalaBridge {
     public static String getWifiInfo() {
         WifiManager wm = getWifiManager();
         if (wm == null) {
-            return "{\"connected\": false}";
+            return DalaWifiState.disconnectedInfoJson();
         }
 
         try {
             WifiInfo info = wm.getConnectionInfo();
             if (info == null || info.getNetworkId() == -1) {
-                return "{\"connected\": false}";
+                return DalaWifiState.disconnectedInfoJson();
             }
 
             String ssid = info.getSSID();
-            // SSID is often returned with quotes, remove them
-            if (ssid != null && ssid.startsWith("\"") && ssid.endsWith("\"")) {
+            if (ssid != null && ssid.startsWith(\"\"\") && ssid.endsWith(\"\"\")) {
                 ssid = ssid.substring(1, ssid.length() - 1);
             }
+            if (ssid == null || "<unknown ssid>".equals(ssid)) ssid = "";
 
             String bssid = info.getBSSID();
+            if (bssid == null) bssid = "";
             int ip = info.getIpAddress();
             int rssi = info.getRssi();
-
-            // Convert IP from int to string
             String ipStr = String.format("%d.%d.%d.%d",
-                    (ip & 0xff),
-                    ((ip >> 8) & 0xff),
-                    ((ip >> 16) & 0xff),
-                    ((ip >> 24) & 0xff));
-
-            return String.format(
-                    "{\"connected\": true, \"ssid\": \"%s\", \"bssid\": \"%s\", \"ip\": \"%s\", \"rssi\": %d}",
-                    ssid != null ? ssid : "",
-                    bssid != null ? bssid : "",
-                    ipStr,
-                    rssi
-            );
+                    (ip & 0xff), ((ip >> 8) & 0xff), ((ip >> 16) & 0xff), ((ip >> 24) & 0xff));
+            String json = DalaWifiState.connectedInfoJson(ssid, bssid, ipStr, rssi);
+            return json;
         } catch (SecurityException e) {
             Log.e(TAG, "Permission denied for getWifiInfo", e);
-            return "{\"connected\": false, \"error\": \"permission_denied\"}";
+            return DalaWifiState.disconnectedInfoJson();
+        } catch (Exception e) {
+            Log.e(TAG, "Error getting wifi info", e);
+            return DalaWifiState.disconnectedInfoJson();
         }
     }
 
@@ -677,52 +753,86 @@ public class DalaBridge {
     public static void startWifiScan() {
         WifiManager wm = getWifiManager();
         if (wm == null) {
+            nativeWifiScanError("wifi_unavailable");
             Log.e(TAG, "WifiManager is null");
             return;
         }
 
         try {
-            // Check if we have location permission (required for scan results on Android 6+)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 if (context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
                         != PackageManager.PERMISSION_GRANTED &&
                     context.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION)
                         != PackageManager.PERMISSION_GRANTED) {
+                    nativeWifiScanError("location_permission_required");
                     Log.e(TAG, "Location permission required for WiFi scan");
                     return;
                 }
             }
 
-            // Register broadcast receiver for scan results if not already registered
-            if (wifiScanReceiver == null) {
-                wifiScanReceiver = new BroadcastReceiver() {
-                    @Override
-                    public void onReceive(Context context, Intent intent) {
-                        String action = intent.getAction();
-                        if (WifiManager.SCAN_RESULTS_AVAILABLE_ACTION.equals(action)) {
-                            boolean success = intent.getBooleanExtra(WifiManager.EXTRA_RESULTS_UPDATED, false);
-                            if (success) {
-                                List<android.net.wifi.ScanResult> results = wm.getScanResults();
-                                Log.d(TAG, "WiFi scan complete, found " + results.size() + " networks");
-                                // TODO: Send results back to Elixir via callback
-                                // For now, just log them
-                                for (android.net.wifi.ScanResult result : results) {
-                                    Log.d(TAG, "  SSID: " + result.SSID + ", BSSID: " + result.BSSID + ", RSSI: " + result.level);
-                                }
-                            } else {
-                                Log.d(TAG, "WiFi scan failed");
-                            }
-                        }
-                    }
-                };
-                IntentFilter filter = new IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION);
-                context.registerReceiver(wifiScanReceiver, filter);
+            final long generation = DalaWifiState.startScan(wifiScanState);
+            if (wifiScanReceiver != null) {
+                try { context.unregisterReceiver(wifiScanReceiver); } catch (Exception ignored) {}
+                wifiScanReceiver = null;
+                wifiScanState.receiverRegistered = false;
             }
 
-            boolean success = wm.startScan();
-            Log.d(TAG, "WiFi scan started: " + success);
+            wifiScanReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context ctx, Intent intent) {
+                    String action = intent.getAction();
+                    if (!WifiManager.SCAN_RESULTS_AVAILABLE_ACTION.equals(action)) return;
+                    if (!DalaWifiState.shouldDeliverScan(wifiScanState, generation)) return;
+                    boolean success = intent.getBooleanExtra(WifiManager.EXTRA_RESULTS_UPDATED, false);
+                    try {
+                        if (success) {
+                            List<android.net.wifi.ScanResult> results = wm.getScanResults();
+                            java.util.ArrayList<String[]> rows = new java.util.ArrayList<>();
+                            if (results != null) {
+                                for (android.net.wifi.ScanResult result : results) {
+                                    rows.add(new String[] {
+                                            result.SSID == null ? "" : result.SSID,
+                                            result.BSSID == null ? "" : result.BSSID,
+                                            String.valueOf(result.level),
+                                            result.capabilities == null ? "" : result.capabilities
+                                    });
+                                }
+                            }
+                            nativeWifiScanResult(DalaWifiState.buildScanResultsJson(rows));
+                        } else {
+                            nativeWifiScanError("scan_failed");
+                        }
+                    } catch (Exception e) {
+                        nativeWifiScanError("scan_exception");
+                    } finally {
+                        DalaWifiState.finishScan(wifiScanState, generation);
+                        if (wifiScanReceiver != null) {
+                            try { context.unregisterReceiver(wifiScanReceiver); } catch (Exception ignored) {}
+                            wifiScanReceiver = null;
+                        }
+                        wifiScanState.receiverRegistered = false;
+                    }
+                }
+            };
+            IntentFilter filter = new IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION);
+            context.registerReceiver(wifiScanReceiver, filter);
+            wifiScanState.receiverRegistered = true;
+
+            boolean started = wm.startScan();
+            Log.d(TAG, "WiFi scan started: " + started);
+            if (!started) {
+                DalaWifiState.finishScan(wifiScanState, generation);
+                try { context.unregisterReceiver(wifiScanReceiver); } catch (Exception ignored) {}
+                wifiScanReceiver = null;
+                wifiScanState.receiverRegistered = false;
+                nativeWifiScanError("scan_start_failed");
+            }
         } catch (SecurityException e) {
+            nativeWifiScanError("permission_denied");
             Log.e(TAG, "Permission denied for startWifiScan", e);
+        } catch (Exception e) {
+            nativeWifiScanError("scan_exception");
+            Log.e(TAG, "Error starting WiFi scan", e);
         }
     }
 
@@ -951,6 +1061,8 @@ public class DalaBridge {
         return nfcAdapter != null && nfcAdapter.isEnabled();
     }
 
+    private static final DalaNfcParser.ScanState nfcScanState = new DalaNfcParser.ScanState();
+
     public static void startNFCScan(Activity activity) {
         if (nfcAdapter == null) {
             nfcAdapter = NfcAdapter.getDefaultAdapter(appContext);
@@ -967,6 +1079,11 @@ public class DalaBridge {
         }
 
         try {
+            if (nfcScanning) {
+                try { nfcAdapter.disableForegroundDispatch(activity); } catch (Exception ignored) {}
+                nfcScanning = false;
+                DalaNfcParser.stop(nfcScanState);
+            }
             IntentFilter ndefFilter = new IntentFilter(NfcAdapter.ACTION_NDEF_DISCOVERED);
             try {
                 ndefFilter.addDataType("*/*");
@@ -979,17 +1096,27 @@ public class DalaBridge {
                 new IntentFilter[]{ndefFilter},
                 null);
             nfcScanning = true;
+            DalaNfcParser.start(nfcScanState);
             Log.i(TAG, "NFC scan started");
         } catch (Exception e) {
+            nfcScanning = false;
+            DalaNfcParser.stop(nfcScanState);
             Log.e(TAG, "Failed to start NFC scan", e);
-            nativeNFCError(e.getMessage());
+            nativeNFCError(e.getMessage() == null ? "nfc_start_failed" : e.getMessage());
         }
     }
 
     public static void stopNFCScan(Activity activity) {
-        if (nfcAdapter != null && nfcScanning) {
-            nfcAdapter.disableForegroundDispatch(activity);
+        if (nfcAdapter == null) return;
+        try {
+            if (nfcScanning) {
+                nfcAdapter.disableForegroundDispatch(activity);
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to stop NFC scan", e);
+        } finally {
             nfcScanning = false;
+            DalaNfcParser.stop(nfcScanState);
             Log.i(TAG, "NFC scan stopped");
         }
     }
@@ -1003,10 +1130,9 @@ public class DalaBridge {
             Tag tag = intent.getParcelableExtra(NfcAdapter.EXTRA_TAG);
             if (tag != null) {
                 String[] techList = tag.getTechList();
-                String tech = techList.length > 0 ? techList[0] : "unknown";
+                String tech = (techList != null && techList.length > 0) ? techList[0] : "unknown";
                 tech = tech.substring(tech.lastIndexOf('.') + 1);
 
-                // Try to read NDEF data
                 Ndef ndef = Ndef.get(tag);
                 String payload = "";
                 if (ndef != null) {
@@ -1014,15 +1140,19 @@ public class DalaBridge {
                         ndef.connect();
                         NdefMessage msg = ndef.getNdefMessage();
                         if (msg != null && msg.getRecords().length > 0) {
-                            byte[] payloadBytes = msg.getRecords()[0].getPayload();
-                            payload = new String(payloadBytes, "UTF-8");
+                            android.nfc.NdefRecord rec = msg.getRecords()[0];
+                            String type = "";
+                            try { type = new String(rec.getType(), "US-ASCII"); } catch (Exception ignored) {}
+                            byte[] payloadBytes = rec.getPayload();
+                            if (payloadBytes == null) payloadBytes = new byte[0];
+                            payload = DalaNfcParser.parsePayload(type, payloadBytes);
                         }
                         ndef.close();
                     } catch (Exception e) {
                         Log.e(TAG, "Failed to read NDEF", e);
                     }
                 }
-                nativeNFCTagDiscovered(tech, payload);
+                nativeNFCTagDiscovered(tech, payload == null ? "" : payload);
             }
         }
     }

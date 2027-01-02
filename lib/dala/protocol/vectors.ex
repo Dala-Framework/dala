@@ -15,6 +15,12 @@ defmodule Dala.Protocol.Vectors do
 
   @vectors_rel_path Path.join(["priv", "protocol", "vectors"])
 
+  @prop_key_aliases %{
+    text_color: :color,
+    selected_value: :value,
+    selected_page: :index
+  }
+
   @spec dir(Path.t()) :: Path.t()
   def dir(root \\ File.cwd!()), do: Path.join(root, @vectors_rel_path)
 
@@ -37,6 +43,14 @@ defmodule Dala.Protocol.Vectors do
 
     unknown_tag_bin = unknown_tag_bin()
     wrong_version_bin = with_version(deep_wide_bin, 4)
+
+    scalar_values_tree = scalar_values_tree()
+    scalar_values_bin = Encoder.encode_tree(scalar_values_tree, 7)
+    scalar_patch_base = scalar_patch_base_tree()
+    scalar_patch_base_bin = Encoder.encode_tree(scalar_patch_base, 7)
+    scalar_patches = scalar_patch_ops()
+    scalar_patch_bin = Encoder.encode_frame(scalar_patches, 8)
+
     unknown_kind_bin = malformed_unknown_kind_bin()
     unknown_opcode_bin = malformed_unknown_opcode_bin()
     field_mask_bin = malformed_field_mask_bin()
@@ -49,8 +63,11 @@ defmodule Dala.Protocol.Vectors do
       {"full_tree_all_props_v5.bin", Encoder.encode_tree(all_props_tree, 7),
        tree_expectation(all_props_tree)},
       {"full_tree_unknown_tag_v5.bin", unknown_tag_bin, unknown_tag_expectation()},
+      {"full_tree_scalar_values_v5.bin", scalar_values_bin, tree_expectation(scalar_values_tree)},
       {"patch_ops_base_v5.bin", base_bin, tree_expectation(base_tree)},
       {"patch_ops_v5.bin", frame_bin, patch_expectation(patches)},
+      {"patch_scalar_base_v5.bin", scalar_patch_base_bin, tree_expectation(scalar_patch_base)},
+      {"patch_scalar_v5.bin", scalar_patch_bin, scalar_patch_expectation(scalar_patches)},
       {"malformed_wrong_version_v5.bin", wrong_version_bin,
        %{"message" => "malformed", "error_kind" => "unsupported_version", "version" => 4}},
       {"malformed_unknown_kind_v5.bin", unknown_kind_bin,
@@ -67,6 +84,28 @@ defmodule Dala.Protocol.Vectors do
          "error_kind" => "stale_generation",
          "base" => "patch_ops_base_v5.bin",
          "applied_generation" => 7
+       }},
+      {"malformed_scalar_marker_v5.bin",
+       malformed_scalar_tree_bin("scalar_bad_marker", <<0x7F, "x">>),
+       %{"message" => "malformed", "error_kind" => "invalid_scalar_marker"}},
+      {"malformed_scalar_width_v5.bin",
+       malformed_scalar_tree_bin("scalar_bad_width", <<0x03, 1, 2, 3>>),
+       %{"message" => "malformed", "error_kind" => "invalid_scalar_width"}},
+      {"malformed_scalar_bool_v5.bin", malformed_scalar_tree_bin("scalar_bad_bool", <<0x02, 2>>),
+       %{"message" => "malformed", "error_kind" => "invalid_scalar_bool"}},
+      {"malformed_scalar_utf8_v5.bin",
+       malformed_scalar_tree_bin("scalar_bad_utf8", <<0x01, 0xFF>>),
+       %{"message" => "malformed", "error_kind" => "invalid_utf8"}},
+      {"malformed_scalar_non_finite_v5.bin",
+       malformed_scalar_tree_bin(
+         "scalar_bad_float",
+         <<0x04, 0x7FF0000000000000::little-64>>
+       ), %{"message" => "malformed", "error_kind" => "non_finite_float"}},
+      {"malformed_scalar_patch_v5.bin", malformed_scalar_patch_bin(),
+       %{
+         "message" => "malformed",
+         "error_kind" => "invalid_scalar_marker",
+         "base" => "patch_scalar_base_v5.bin"
        }}
     ]
 
@@ -207,6 +246,62 @@ defmodule Dala.Protocol.Vectors do
     %Dala.Node{id: "all-props-root", type: :column, props: %{}, children: [node]}
   end
 
+  defp scalar_values_tree do
+    children = [
+      %Dala.Node{
+        id: "scalar-empty-string",
+        type: :dropdown_select,
+        props: %{value: ""},
+        children: []
+      },
+      %Dala.Node{
+        id: "scalar-string",
+        type: :dropdown_select,
+        props: %{value: "héllo ✓"},
+        children: []
+      },
+      %Dala.Node{id: "scalar-bool-true", type: :toggle, props: %{value: true}, children: []},
+      %Dala.Node{id: "scalar-bool-false", type: :toggle, props: %{value: false}, children: []},
+      %Dala.Node{id: "scalar-int", type: :slider, props: %{value: -42}, children: []},
+      %Dala.Node{
+        id: "scalar-int-large",
+        type: :slider,
+        props: %{value: 5_000_000_000},
+        children: []
+      },
+      %Dala.Node{id: "scalar-float", type: :slider, props: %{value: 2.5}, children: []}
+    ]
+
+    %Dala.Node{id: "scalar-root", type: :column, props: %{}, children: children}
+  end
+
+  defp scalar_patch_base_tree do
+    children = [
+      %Dala.Node{
+        id: "scalar-string",
+        type: :dropdown_select,
+        props: %{value: "initial"},
+        children: []
+      },
+      %Dala.Node{id: "scalar-bool", type: :toggle, props: %{value: false}, children: []},
+      %Dala.Node{id: "scalar-int", type: :slider, props: %{value: 7}, children: []},
+      %Dala.Node{id: "scalar-float", type: :slider, props: %{value: 0.0}, children: []}
+    ]
+
+    %Dala.Node{id: "scalar-root", type: :column, props: %{}, children: children}
+  end
+
+  defp scalar_patch_ops do
+    mask = Protocol.field_mask_bit(:value)
+
+    [
+      {:patch_node, "scalar-string", mask, %{value: true}},
+      {:patch_node, "scalar-bool", mask, %{value: "patched"}},
+      {:patch_node, "scalar-int", mask, %{value: 2.5}},
+      {:patch_node, "scalar-float", mask, %{value: -42}}
+    ]
+  end
+
   defp patch_base_tree do
     %Dala.Node{
       id: "root",
@@ -314,6 +409,79 @@ defmodule Dala.Protocol.Vectors do
     ])
   end
 
+  defp malformed_scalar_tree_bin(id_string, payload) do
+    id = Dala.Node.stable_id(id_string)
+    kind = Protocol.kind_to_byte(:dropdown_select)
+    layout_hash = Hash.layout_hash(:dropdown_select, %{}, [])
+
+    IO.iodata_to_binary([
+      <<0xDA, 0xA1, 5::little-16, 0::little-16, 1::8, 0::8, 7::little-64, 1::little-32>>,
+      <<id::little-64, kind::8, layout_hash::little-64, 1::little-16>>,
+      <<25::8, byte_size(payload)::little-16, payload::binary>>,
+      <<0::little-16, 0::little-32>>
+    ])
+  end
+
+  defp malformed_scalar_patch_bin do
+    mask = Protocol.field_mask_bit(:value)
+    target_id = Dala.Node.stable_id("scalar-bool")
+
+    valid_op = Encoder.encode_patch_node("scalar-string", mask, %{value: true})
+
+    malformed_op =
+      <<Protocol.opcode(:patch_node)::8, target_id::little-64, mask::little-64, 1::little-16,
+        25::8, 2::little-16, 0x7F, "x">>
+
+    IO.iodata_to_binary([
+      <<0xDA, 0xA1, 5::little-16, 0::little-16, 2::8, 0::8, 8::little-64, 2::little-32>>,
+      valid_op,
+      malformed_op
+    ])
+  end
+
+  defp scalar_patch_expectation(patches) do
+    root_id = Dala.Node.stable_id("scalar-root")
+
+    ops =
+      Enum.map(patches, fn {:patch_node, id, op_mask, props} ->
+        %{
+          "op" => "patch_node",
+          "id" => Dala.Node.stable_id(id),
+          "mask" => op_mask,
+          "props" => expected_props(props)
+        }
+        |> maybe_put_scalar_kinds(props)
+      end)
+
+    result_nodes = [
+      manual_node(
+        "scalar-root",
+        :column,
+        %{},
+        [
+          "scalar-string",
+          "scalar-bool",
+          "scalar-int",
+          "scalar-float"
+        ],
+        nil
+      ),
+      manual_node("scalar-string", :dropdown_select, %{value: true}, [], "scalar-root"),
+      manual_node("scalar-bool", :toggle, %{value: "patched"}, [], "scalar-root"),
+      manual_node("scalar-int", :slider, %{value: 2.5}, [], "scalar-root"),
+      manual_node("scalar-float", :slider, %{value: -42}, [], "scalar-root")
+    ]
+
+    %{
+      "message" => "patch_frame",
+      "generation" => 8,
+      "base" => "patch_scalar_base_v5.bin",
+      "ops" => ops,
+      "result_root_id" => root_id,
+      "result_nodes" => Enum.sort_by(result_nodes, & &1["id"])
+    }
+  end
+
   defp with_version(binary, version) do
     <<magic::binary-size(2), _old_version::binary-size(2), rest::binary>> = binary
     <<magic::binary, version::little-16, rest::binary>>
@@ -339,15 +507,17 @@ defmodule Dala.Protocol.Vectors do
     id = Dala.Node.stable_id(node.id)
     children_ids = Enum.map(node.children, &Dala.Node.stable_id(&1.id))
 
-    current = %{
-      "id" => id,
-      "kind" => Atom.to_string(node.type),
-      "layout_hash" => Dala.Node.compute_layout_hash(node),
-      "parent" => parent_id,
-      "children" => children_ids,
-      "props" => expected_props(node.props),
-      "events" => expected_events(node.events)
-    }
+    current =
+      %{
+        "id" => id,
+        "kind" => Atom.to_string(node.type),
+        "layout_hash" => Dala.Node.compute_layout_hash(node),
+        "parent" => parent_id,
+        "children" => children_ids,
+        "props" => expected_props(node.props),
+        "events" => expected_events(node.events)
+      }
+      |> maybe_put_scalar_kinds(node.props)
 
     [current | Enum.flat_map(node.children, &collect_nodes(&1, id))]
   end
@@ -472,6 +642,7 @@ defmodule Dala.Protocol.Vectors do
       "props" => expected_props(props),
       "events" => expected_events(events)
     }
+    |> maybe_put_scalar_kinds(props)
   end
 
   defp all_event_bindings do
@@ -480,8 +651,33 @@ defmodule Dala.Protocol.Vectors do
   end
 
   defp expected_props(props) do
-    Map.new(props, fn {key, value} -> {to_string(key), normalize_value(value)} end)
+    Map.new(props, fn {key, value} ->
+      {key |> canonical_prop_key() |> to_string(), normalize_value(value)}
+    end)
   end
+
+  defp canonical_prop_key(key), do: Map.get(@prop_key_aliases, key, key)
+
+  defp maybe_put_scalar_kinds(expectation, props) do
+    case expected_scalar_kinds(props) do
+      kinds when map_size(kinds) == 0 -> expectation
+      kinds -> Map.put(expectation, "scalar_kinds", kinds)
+    end
+  end
+
+  defp expected_scalar_kinds(props) do
+    props
+    |> Enum.filter(fn {key, _value} -> canonical_prop_key(key) == :value end)
+    |> Map.new(fn {_key, value} -> {"value", scalar_kind(value)} end)
+  end
+
+  defp scalar_kind(value) when is_binary(value), do: "string"
+  defp scalar_kind(value) when is_boolean(value), do: "bool"
+  defp scalar_kind(value) when is_integer(value), do: "int64"
+  defp scalar_kind(value) when is_float(value), do: "float64"
+
+  defp scalar_kind(value),
+    do: raise(ArgumentError, "unsupported scalar vector value: #{inspect(value)}")
 
   defp normalize_value(value) when is_atom(value) do
     cond do

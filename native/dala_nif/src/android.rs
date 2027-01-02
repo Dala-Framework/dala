@@ -1226,10 +1226,12 @@ pub extern "C" fn Java_com_example_dala_DalaBridge_nativeBluetoothDeviceFound(
         "[Dala] BLE device found: {} ({}), RSSI: {}",
         device_id_str, name_str, rssi
     );
-
-    // TODO: Send to Elixir - need to call into BEAM
-    // This requires using the dala_nif delivery mechanism
-    // For now, we log the event
+    crate::callbacks::deliver(crate::callbacks::CallbackMessage::BluetoothDeviceFound {
+        identifier: device_id_str,
+        name: name_str,
+        rssi: rssi as i32,
+        advertisement: serde_json::json!({}),
+    });
 }
 
 #[no_mangle]
@@ -1244,6 +1246,7 @@ pub extern "C" fn Java_com_example_dala_DalaBridge_nativeBluetoothStateChanged(
         Err(_) => return,
     };
     eprintln!("[Dala] BLE state changed: {}", state_str);
+    crate::callbacks::deliver(crate::callbacks::CallbackMessage::BluetoothStateChanged(state_str));
 }
 
 #[no_mangle]
@@ -1258,6 +1261,7 @@ pub extern "C" fn Java_com_example_dala_DalaBridge_nativeBluetoothConnected(
         Err(_) => return,
     };
     eprintln!("[Dala] BLE connected: {}", device_id_str);
+    crate::callbacks::deliver(crate::callbacks::CallbackMessage::BluetoothConnected(device_id_str));
 }
 
 #[no_mangle]
@@ -1272,6 +1276,7 @@ pub extern "C" fn Java_com_example_dala_DalaBridge_nativeBluetoothDisconnected(
         Err(_) => return,
     };
     eprintln!("[Dala] BLE disconnected: {}", device_id_str);
+    crate::callbacks::deliver(crate::callbacks::CallbackMessage::BluetoothDisconnected(device_id_str));
 }
 
 #[no_mangle]
@@ -1294,6 +1299,11 @@ pub extern "C" fn Java_com_example_dala_DalaBridge_nativeBluetoothServicesDiscov
         "[Dala] BLE services discovered for {}: {}",
         device_id_str, services_str
     );
+    let services = crate::callbacks::parse_json_or_null(&services_str);
+    crate::callbacks::deliver(crate::callbacks::CallbackMessage::BluetoothServicesDiscovered {
+        identifier: device_id_str,
+        services,
+    });
 }
 
 #[no_mangle]
@@ -1326,6 +1336,12 @@ pub extern "C" fn Java_com_example_dala_DalaBridge_nativeBluetoothCharacteristic
         "[Dala] BLE characteristic read: {}/{}/{} = {:?}",
         device_id_str, service_str, char_str, value_bytes
     );
+    crate::callbacks::deliver(crate::callbacks::CallbackMessage::BluetoothCharacteristicRead {
+        identifier: device_id_str,
+        service_uuid: service_str,
+        characteristic_uuid: char_str,
+        value: value_bytes,
+    });
 }
 
 #[no_mangle]
@@ -1353,6 +1369,11 @@ pub extern "C" fn Java_com_example_dala_DalaBridge_nativeBluetoothCharacteristic
         "[Dala] BLE characteristic written: {}/{}/{}",
         device_id_str, service_str, char_str
     );
+    crate::callbacks::deliver(crate::callbacks::CallbackMessage::BluetoothCharacteristicWritten {
+        identifier: device_id_str,
+        service_uuid: service_str,
+        characteristic_uuid: char_str,
+    });
 }
 
 #[no_mangle]
@@ -1385,6 +1406,112 @@ pub extern "C" fn Java_com_example_dala_DalaBridge_nativeBluetoothNotificationRe
         "[Dala] BLE notification: {}/{}/{} = {:?}",
         device_id_str, service_str, char_str, value_bytes
     );
+    crate::callbacks::deliver(crate::callbacks::CallbackMessage::BluetoothNotificationReceived {
+        identifier: device_id_str,
+        service_uuid: service_str,
+        characteristic_uuid: char_str,
+        value: value_bytes,
+    });
+}
+
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "C" fn Java_com_example_dala_DalaBridge_nativeBluetoothConnectFailed(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    device_id: jni::objects::JString,
+    error: jni::objects::JString,
+) {
+    let device_id_str = match env.get_string(&device_id) {
+        Ok(s) => s.to_string_lossy().to_string(),
+        Err(_) => return,
+    };
+    let error_str = match env.get_string(&error) {
+        Ok(s) => s.to_string_lossy().to_string(),
+        Err(_) => return,
+    };
+    eprintln!("[Dala] BLE connect failed: {}: {}", device_id_str, error_str);
+    crate::callbacks::deliver(crate::callbacks::CallbackMessage::BluetoothConnectFailed {
+        identifier: device_id_str,
+        error: error_str,
+    });
+}
+
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "C" fn Java_com_example_dala_DalaBridge_nativeBluetoothOperationError(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    device_id: jni::objects::JString,
+    operation: jni::objects::JString,
+    error: jni::objects::JString,
+) {
+    let device_id_str = match env.get_string(&device_id) {
+        Ok(s) => s.to_string_lossy().to_string(),
+        Err(_) => return,
+    };
+    let operation_str = match env.get_string(&operation) {
+        Ok(s) => s.to_string_lossy().to_string(),
+        Err(_) => return,
+    };
+    let error_str = match env.get_string(&error) {
+        Ok(s) => s.to_string_lossy().to_string(),
+        Err(_) => return,
+    };
+    eprintln!("[Dala] BLE operation error: {} {}: {}", device_id_str, operation_str, error_str);
+    crate::callbacks::deliver(crate::callbacks::CallbackMessage::BluetoothOperationError {
+        identifier: device_id_str,
+        operation: operation_str,
+        error: error_str,
+    });
+}
+
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "C" fn Java_com_example_dala_DalaBridge_nativeWifiStateChanged(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    info_json: jni::objects::JString,
+) {
+    let info = match env.get_string(&info_json) {
+        Ok(s) => s.to_string_lossy().to_string(),
+        Err(_) => return,
+    };
+    let parsed = crate::callbacks::parse_json_or_null(&info);
+    let connected = parsed.get("connected").and_then(|v| v.as_bool()).unwrap_or(false);
+    let ssid = parsed.get("ssid").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let bssid = parsed.get("bssid").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let ip = parsed.get("ip").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    crate::callbacks::deliver(crate::callbacks::CallbackMessage::WifiStateChanged { connected, ssid, bssid, ip });
+}
+
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "C" fn Java_com_example_dala_DalaBridge_nativeWifiScanResult(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    results_json: jni::objects::JString,
+) {
+    let json = match env.get_string(&results_json) {
+        Ok(s) => s.to_string_lossy().to_string(),
+        Err(_) => return,
+    };
+    let parsed = crate::callbacks::parse_json_or_null(&json);
+    crate::callbacks::deliver(crate::callbacks::CallbackMessage::WifiScanResult(parsed));
+}
+
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "C" fn Java_com_example_dala_DalaBridge_nativeWifiScanError(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    error: jni::objects::JString,
+) {
+    let err = match env.get_string(&error) {
+        Ok(s) => s.to_string_lossy().to_string(),
+        Err(_) => return,
+    };
+    crate::callbacks::deliver(crate::callbacks::CallbackMessage::WifiScanError(err));
 }
 
 // ============================================================================
@@ -1408,7 +1535,15 @@ pub extern "C" fn Java_com_example_dala_DalaBridge_nativeMotionData(
         "[Dala] motion data: accel=({:.2},{:.2},{:.2}) gyro=({:.2},{:.2},{:.2}) ts={}",
         ax, ay, az, gx, gy, gz, timestamp
     );
-    // TODO: Send {:motion, %{accel: %{x, y, z}, gyro: %{x, y, z}, timestamp}} to Elixir
+    crate::callbacks::deliver(crate::callbacks::CallbackMessage::MotionSample {
+        accel_x: ax as f64,
+        accel_y: ay as f64,
+        accel_z: az as f64,
+        gyro_x: gx as f64,
+        gyro_y: gy as f64,
+        gyro_z: gz as f64,
+        timestamp_ms: timestamp as i64,
+    });
 }
 
 #[no_mangle]
@@ -1431,7 +1566,10 @@ pub extern "C" fn Java_com_example_dala_DalaBridge_nativeNFCTagDiscovered(
         "[Dala] NFC tag discovered: tech={}, payload={}",
         tech_str, payload_str
     );
-    // TODO: Send {:nfc, :tag, %{tech, payload}} to Elixir
+    crate::callbacks::deliver(crate::callbacks::CallbackMessage::NfcTag {
+        tech: tech_str,
+        raw: payload_str,
+    });
 }
 
 #[no_mangle]
@@ -1446,7 +1584,7 @@ pub extern "C" fn Java_com_example_dala_DalaBridge_nativeNFCError(
         Err(_) => return,
     };
     eprintln!("[Dala] NFC error: {}", error_str);
-    // TODO: Send {:nfc, :error, %{reason}} to Elixir
+    crate::callbacks::deliver(crate::callbacks::CallbackMessage::NfcError(error_str));
 }
 
 // ============================================================================

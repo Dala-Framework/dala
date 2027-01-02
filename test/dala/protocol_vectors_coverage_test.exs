@@ -13,12 +13,15 @@ defmodule Dala.ProtocolVectorsCoverageTest do
       paths = Vectors.write!(root)
       assert is_list(paths)
       assert Enum.any?(paths, &String.ends_with?(&1, "full_tree_deep_wide_v5.bin"))
+      assert Enum.any?(paths, &String.ends_with?(&1, "full_tree_scalar_values_v5.bin"))
       assert Enum.any?(paths, &String.ends_with?(&1, "patch_ops_v5.bin"))
+      assert Enum.any?(paths, &String.ends_with?(&1, "patch_scalar_v5.bin"))
       assert Enum.any?(paths, &String.ends_with?(&1, "malformed_truncated_v5.bin"))
+      assert Enum.any?(paths, &String.ends_with?(&1, "malformed_scalar_marker_v5.bin"))
       assert Enum.all?(paths, &File.exists?/1)
 
       loaded = Vectors.load_all(root)
-      assert length(loaded) == 12
+      assert length(loaded) == 21
 
       assert Enum.all?(
                loaded,
@@ -31,5 +34,28 @@ defmodule Dala.ProtocolVectorsCoverageTest do
     after
       File.rm_rf!(root)
     end
+  end
+
+  test "write! is idempotent across repeated runs" do
+    root = Path.join(System.tmp_dir!(), "dala_vectors_idem_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(root)
+
+    try do
+      Vectors.write!(root)
+      first = snapshot(Vectors.dir(root))
+      Vectors.write!(root)
+      second = snapshot(Vectors.dir(root))
+      assert second == first
+    after
+      File.rm_rf!(root)
+    end
+  end
+
+  defp snapshot(dir) do
+    dir
+    |> Path.join("*")
+    |> Path.wildcard()
+    |> Enum.sort()
+    |> Map.new(&{Path.basename(&1), File.read!(&1)})
   end
 end

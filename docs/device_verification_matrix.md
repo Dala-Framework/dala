@@ -21,6 +21,8 @@ Each verified row records in the dated run log (`docs/device_verification_runs/<
 
 ## Feature matrix
 
+> 2027-01-02 (harden-native-platform-runtime / task 5.6): Native rebuild + device re-verification **BLOCKED** by local OTP cache/preflight issues (iOS sim OTP missing `aarch64-apple-iossimulator` includes; Android OTP JNI libs not 16 KB page-size compatible). Android BEAM-only deploy pushed but runtime hit NIF mismatch (`background_stop/0` missing) against old installed native lib; no device rendering/interaction/capability verification completed. See [device_verification_runs/2027-01-02.md](device_verification_runs/2027-01-02.md).
+
 | ID | Tier | Feature area | iOS simulator | Android emulator | Notes / limitations | Evidence |
 |----|------|--------------|---------------|------------------|---------------------|----------|
 | P0.1 | P0 Core runtime | Build / deploy / launch | PASS | PASS | Native deploy fixed (iOS NIF force-load/launcher/inetrc; Android Rust staticlibs+CMake+JNI bridge/cache). | docs/device_verification_runs/2026-12-27.md |

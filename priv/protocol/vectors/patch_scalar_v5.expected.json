@@ -1,0 +1,124 @@
+{
+  "base": "patch_scalar_base_v5.bin",
+  "generation": 8,
+  "message": "patch_frame",
+  "ops": [
+    {
+      "id": 14709097320289701055,
+      "mask": 16777216,
+      "op": "patch_node",
+      "props": {
+        "value": true
+      },
+      "scalar_kinds": {
+        "value": "bool"
+      }
+    },
+    {
+      "id": 6635524796813904601,
+      "mask": 16777216,
+      "op": "patch_node",
+      "props": {
+        "value": "patched"
+      },
+      "scalar_kinds": {
+        "value": "string"
+      }
+    },
+    {
+      "id": 11666708010382813197,
+      "mask": 16777216,
+      "op": "patch_node",
+      "props": {
+        "value": 2.5
+      },
+      "scalar_kinds": {
+        "value": "float64"
+      }
+    },
+    {
+      "id": 18012731866625371595,
+      "mask": 16777216,
+      "op": "patch_node",
+      "props": {
+        "value": -42
+      },
+      "scalar_kinds": {
+        "value": "int64"
+      }
+    }
+  ],
+  "result_nodes": [
+    {
+      "children": [],
+      "events": [],
+      "id": 6635524796813904601,
+      "kind": "toggle",
+      "layout_hash": 786989964928655572,
+      "parent": 14836213308451390135,
+      "props": {
+        "value": "patched"
+      },
+      "scalar_kinds": {
+        "value": "string"
+      }
+    },
+    {
+      "children": [],
+      "events": [],
+      "id": 11666708010382813197,
+      "kind": "slider",
+      "layout_hash": 14712329717178868834,
+      "parent": 14836213308451390135,
+      "props": {
+        "value": 2.5
+      },
+      "scalar_kinds": {
+        "value": "float64"
+      }
+    },
+    {
+      "children": [],
+      "events": [],
+      "id": 14709097320289701055,
+      "kind": "dropdown_select",
+      "layout_hash": 3881509909873147408,
+      "parent": 14836213308451390135,
+      "props": {
+        "value": true
+      },
+      "scalar_kinds": {
+        "value": "bool"
+      }
+    },
+    {
+      "children": [
+        14709097320289701055,
+        6635524796813904601,
+        11666708010382813197,
+        18012731866625371595
+      ],
+      "events": [],
+      "id": 14836213308451390135,
+      "kind": "column",
+      "layout_hash": 12204877572317657501,
+      "parent": null,
+      "props": {}
+    },
+    {
+      "children": [],
+      "events": [],
+      "id": 18012731866625371595,
+      "kind": "slider",
+      "layout_hash": 14712329717178868834,
+      "parent": 14836213308451390135,
+      "props": {
+        "value": -42
+      },
+      "scalar_kinds": {
+        "value": "int64"
+      }
+    }
+  ],
+  "result_root_id": 14836213308451390135
+}

@@ -6,6 +6,8 @@ mod driver_tab_android;
 #[cfg(target_os = "ios")]
 mod driver_tab_ios;
 mod header;
+mod launch_plan;
+mod startup_state;
 
 use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use jni::{JNIEnv, JavaVM};
@@ -411,8 +413,13 @@ fn start_beam(app_module: &str) {
     // Convert args to raw pointers for erl_start
     let mut argv: Vec<*mut c_char> = args.iter().map(|s| s.as_ptr() as *mut c_char).collect();
 
-    // Call erl_start (external C function from ERTS)
+    // Call erl_start (external C function from ERTS on device; host stub is safe).
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     unsafe {
+        erl_start(args.len() as c_int, argv.as_mut_ptr());
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
         erl_start(args.len() as c_int, argv.as_mut_ptr());
     }
 }
@@ -453,4 +460,4 @@ pub extern "C" fn JNI_OnLoad(vm: *mut jni::sys::JavaVM, _reserved: *mut c_void) 
 }
 
 // Re-export header functions
-pub use header::*;
+// pub use header::*; // not re-exported; header is an internal module

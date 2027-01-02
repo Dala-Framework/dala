@@ -80,6 +80,20 @@ cd dala/ios/rust
 # - target/x86_64-apple-ios/release/libdala_beam_ios.a
 ```
 
+#### Native Build Environment Selectors
+
+Raw scripts accept canonical selectors so CI/local builds can target one environment without compiling unrelated artifacts.
+
+| Environment | Script | Selector | Default when selector omitted |
+|---|---|---|---|
+| `ios-simulator` | `ios/rust/build_ios.sh` | `--env ios-simulator --arch auto|arm64|x86_64|universal` | Builds all supported iOS targets (device + sim arm64 + sim x86_64) |
+| `ios-device` | `ios/rust/build_ios.sh` | `--env ios-device` (`--arch arm64`) | Same as above |
+| `android-emulator` | `android/jni/rust/build_android.sh` | `--env android-emulator --abi x86_64` (or `x86`) | Builds all supported Android ABIs |
+| `android-device` | `android/jni/rust/build_android.sh` | `--env android-device [--abi arm64-v8a,armeabi-v7a]` | Builds all supported Android ABIs |
+
+Environment fallbacks: `DALA_BUILD_ENV`, `DALA_IOS_SIM_ARCH`, `DALA_ANDROID_ABIS`.
+Android NDK discovery order: `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, then `ANDROID_HOME/ANDROID_SDK_ROOT` `ndk/*` (prefers a usable installed NDK, including the tested 27.0.12077973 when present). The script also selects a usable host prebuilt toolchain directory (not only `darwin-x86_64`/`linux-x86_64`).
+
 The simulator build:
 - Links dynamically with OTP from `/tmp/otp-ios-sim`
 - Uses standard EPMD (Mac's EPMD is reachable)

@@ -970,6 +970,9 @@ pub fn wifi_scan() {
     // iOS: Not supported by public APIs
     // iOS doesn't allow apps to scan for WiFi networks
     eprintln!("[Dala] wifi_scan not supported on iOS");
+    crate::callbacks::deliver(crate::callbacks::CallbackMessage::WifiScanError(
+        "unsupported".to_string(),
+    ));
 }
 
 pub fn wifi_enable() {

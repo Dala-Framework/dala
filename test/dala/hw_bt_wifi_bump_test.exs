@@ -28,6 +28,10 @@ defmodule Dala.HwBtWifiBumpTest do
     def wifi_current_network, do: %{connected: false}
   end
 
+  defmodule WifiUnsupportedScan do
+    def wifi_start_scan, do: {:error, :unsupported}
+  end
+
   setup do
     prev = Application.get_env(:dala, :native_module)
     Application.put_env(:dala, :native_module, Stub)
@@ -73,11 +77,13 @@ defmodule Dala.HwBtWifiBumpTest do
     assert Dala.Connectivity.Wifi.current_network()[:connected] == true
     assert Dala.Connectivity.Wifi.connected?() == true
     assert Dala.Connectivity.Wifi.ip_address() == "1.2.3.4"
-    assert Dala.Connectivity.Wifi.scan(socket) == socket
+    assert Dala.Connectivity.Wifi.scan(socket) == {:ok, socket}
+    assert Dala.Connectivity.Wifi.scan(socket, WifiUnsupportedScan) == {:error, :unsupported}
     assert Dala.Connectivity.Wifi.enable() == :ok
     assert Dala.Connectivity.Wifi.disable() == :ok
     refute Dala.Connectivity.Wifi.connected?(WifiOff)
     assert Dala.Connectivity.Wifi.ip_address(WifiOff) == nil
+    assert Dala.Connectivity.Wifi.current_network(WifiOff) == %{connected: false, ssid: nil, bssid: nil, ip: nil, rssi: nil}
 
     assert Dala.Hardware.Bluetooth.state() == :powered_on
     assert Dala.Hardware.Bluetooth.start_scan(socket) == socket

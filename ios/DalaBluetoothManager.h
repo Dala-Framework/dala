@@ -25,6 +25,7 @@ typedef void (*DalaBLEServicesDiscoveredCallback)(const char *identifier, const 
 typedef void (*DalaBLECharacteristicReadCallback)(const char *identifier, const char *service, const char *characteristic, const uint8_t *value, size_t valueLen, const char *error);
 typedef void (*DalaBLECharacteristicWrittenCallback)(const char *identifier, const char *service, const char *characteristic, const char *error);
 typedef void (*DalaBLECharacteristicNotifiedCallback)(const char *identifier, const char *service, const char *characteristic, const uint8_t *value, size_t valueLen);
+typedef void (*DalaBLEStateChangedCallback)(const char *state);
 
 @interface DalaBluetoothManager : NSObject <CBCentralManagerDelegate, CBPeripheralDelegate>
 
@@ -39,6 +40,7 @@ typedef void (*DalaBLECharacteristicNotifiedCallback)(const char *identifier, co
 - (void)setCharacteristicReadCallback:(DalaBLECharacteristicReadCallback)callback;
 - (void)setCharacteristicWrittenCallback:(DalaBLECharacteristicWrittenCallback)callback;
 - (void)setCharacteristicNotifiedCallback:(DalaBLECharacteristicNotifiedCallback)callback;
+- (void)setStateChangedCallback:(DalaBLEStateChangedCallback)callback;
 
 // State
 - (NSString *)bluetoothState;

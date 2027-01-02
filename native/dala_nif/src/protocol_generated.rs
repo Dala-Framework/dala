@@ -154,6 +154,11 @@ pub const ENUM_ALIGN_ITEMS_END: u8 = 2;
 pub const ENUM_ALIGN_ITEMS_START: u8 = 0;
 pub const ENUM_ALIGN_ITEMS_STRETCH: u8 = 3;
 
+pub const SCALAR_MARKER_STRING: u8 = 0x01;
+pub const SCALAR_MARKER_BOOL: u8 = 0x02;
+pub const SCALAR_MARKER_INT64: u8 = 0x03;
+pub const SCALAR_MARKER_FLOAT64: u8 = 0x04;
+
 pub const MAX_CHILDREN_PER_NODE: usize = 100000;
 pub const MAX_EVENTS_PAYLOAD: usize = 65535;
 pub const MAX_EVENTS_PER_NODE: usize = 1024;
@@ -359,6 +364,26 @@ pub fn field_tag(name: &str) -> Option<u8> {
         "title_interned" => Some(129),
         "color_interned" => Some(130),
         "background_interned" => Some(131),
+        _ => None,
+    }
+}
+
+pub fn scalar_type_name(marker: u8) -> Option<&'static str> {
+    match marker {
+        0x01 => Some("string"),
+        0x02 => Some("bool"),
+        0x03 => Some("int64"),
+        0x04 => Some("float64"),
+        _ => None,
+    }
+}
+
+pub fn scalar_marker_for(name: &str) -> Option<u8> {
+    match name {
+        "string" => Some(0x01),
+        "bool" => Some(0x02),
+        "int64" => Some(0x03),
+        "float64" => Some(0x04),
         _ => None,
     }
 }

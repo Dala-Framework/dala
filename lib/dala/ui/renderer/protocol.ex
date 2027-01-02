@@ -377,7 +377,7 @@ defmodule Dala.Ui.Renderer.Protocol do
     22 => "bool",
     23 => "bool",
     24 => "i32",
-    25 => "string",
+    25 => "scalar",
     26 => "json",
     27 => "json",
     28 => "json",
@@ -389,6 +389,8 @@ defmodule Dala.Ui.Renderer.Protocol do
     8 => "f32",
     9 => "f32"
   }
+  @scalar_markers %{:bool => 2, :float64 => 4, :int64 => 3, :string => 1}
+  @scalar_marker_to_type %{1 => :string, 2 => :bool, 3 => :int64, 4 => :float64}
   @field_mask_bits %{
     :align_items => 2048,
     :background => 8,
@@ -532,6 +534,18 @@ defmodule Dala.Ui.Renderer.Protocol do
 
   @spec property_types() :: %{non_neg_integer() => String.t()}
   def property_types, do: @property_types
+
+  @spec scalar_markers() :: %{atom() => non_neg_integer()}
+  def scalar_markers, do: @scalar_markers
+
+  @spec scalar_marker(atom()) :: non_neg_integer() | nil
+  def scalar_marker(type), do: Map.get(@scalar_markers, type)
+
+  @spec scalar_type(non_neg_integer()) :: atom() | nil
+  def scalar_type(marker), do: Map.get(@scalar_marker_to_type, marker)
+
+  @spec scalar_marker_to_type_map() :: %{non_neg_integer() => atom()}
+  def scalar_marker_to_type_map, do: @scalar_marker_to_type
 
   @spec property_aliases() :: %{atom() => non_neg_integer()}
   def property_aliases, do: @property_aliases

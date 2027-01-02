@@ -301,6 +301,71 @@ defmodule Dala.Ui.Renderer.Decoder do
           {:error, %Jason.DecodeError{}} -> error({:invalid_json, tag})
           {:error, _} = err -> err
         end
+
+      "scalar" ->
+        decode_scalar_value(tag, prop, payload)
+    end
+  end
+
+  defp decode_scalar_value(tag, _prop, <<>>) do
+    error({:invalid_scalar_marker, tag, nil})
+  end
+
+  defp decode_scalar_value(tag, prop, <<marker, rest::binary>>) do
+    case Protocol.scalar_type(marker) do
+      :string ->
+        with :ok <- validate_utf8(rest, tag) do
+          {:ok, {prop, rest, tag}}
+        end
+
+      :bool ->
+        decode_scalar_bool(tag, prop, marker, rest)
+
+      :int64 ->
+        with {:ok, payload} <- exact_scalar_payload(tag, marker, rest, 8) do
+          <<value::little-signed-64>> = payload
+          {:ok, {prop, value, tag}}
+        end
+
+      :float64 ->
+        with {:ok, payload} <- exact_scalar_payload(tag, marker, rest, 8) do
+          decode_scalar_float(tag, prop, payload)
+        end
+
+      nil ->
+        error({:invalid_scalar_marker, tag, marker})
+    end
+  end
+
+  defp decode_scalar_bool(tag, prop, _marker, <<byte>>) when byte in [0, 1] do
+    {:ok, {prop, byte == 1, tag}}
+  end
+
+  defp decode_scalar_bool(tag, _prop, _marker, <<byte>>) do
+    error({:invalid_scalar_bool, tag, byte})
+  end
+
+  defp decode_scalar_bool(tag, _prop, marker, rest) do
+    error({:invalid_scalar_width, tag, marker, byte_size(rest)})
+  end
+
+  defp decode_scalar_float(tag, prop, payload) do
+    <<bits::little-unsigned-64>> = payload
+    <<_sign::1, exponent::11, _mantissa::52>> = <<bits::unsigned-64>>
+
+    if exponent == 0x7FF do
+      error({:non_finite_float, tag})
+    else
+      <<value::float-little-64>> = payload
+      {:ok, {prop, value, tag}}
+    end
+  end
+
+  defp exact_scalar_payload(tag, marker, payload, expected_size) do
+    if byte_size(payload) == expected_size do
+      {:ok, payload}
+    else
+      error({:invalid_scalar_width, tag, marker, byte_size(payload)})
     end
   end
 

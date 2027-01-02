@@ -81,7 +81,7 @@ defmodule Dala.Ui.Renderer.EncoderTest do
     assert Enum.map(entries, &elem(&1, 0)) |> Enum.sort() == [18, 21, 25, 26]
     assert entries[18] == "Pick one"
     assert entries[21] == <<1>>
-    assert entries[25] == "one"
+    assert entries[25] == <<1, "one">>
 
     {:ok, state} = Decoder.decode_tree(binary)
     decoded = Map.fetch!(state.nodes, state.root_id)

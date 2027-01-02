@@ -130,7 +130,7 @@ Unknown tags are skipped using `byte_len` without losing stream alignment. Known
 | 22 | underline | bool (u8 0/1) |
 | 23 | show_indicator | bool (u8 0/1) |
 | 24 | index (alias selected_page) | i32 (4 bytes LE, signed) |
-| 25 | value (alias selected_value) | UTF-8 string |
+| 25 | value (alias selected_value) | scalar envelope (marker + payload; see below) |
 | 26 | options | UTF-8 JSON array |
 | 27 | spans | UTF-8 JSON array |
 | 28 | leading_actions | UTF-8 JSON array |
@@ -141,6 +141,19 @@ Unknown tags are skipped using `byte_len` without losing stream alignment. Known
 | 131 | background_interned | u16 string_id (resolves to tag 4) |
 
 Interned string references resolve against strings registered earlier in the same patch frame via `REGISTER_STRING`; unknown IDs are an error. The Elixir encoder emits inline strings; the decoder supports both forms.
+
+Tag 25 (`value` / `selected_value`) is a self-describing scalar. The payload starts with a one-byte scalar marker defined in `priv/protocol/v5.json`:
+
+| Marker | Scalar type | Payload after marker |
+|--------|-------------|----------------------|
+| 0x01 | string | UTF-8 bytes (may be empty) |
+| 0x02 | bool | Exactly one byte: `0` or `1` |
+| 0x03 | int64 | 8-byte signed little-endian integer |
+| 0x04 | float64 | 8-byte IEEE-754 little-endian finite float (NaN and infinities rejected) |
+
+The TLV byte length covers the marker plus payload. Decoders reject missing or unknown markers, truncated or oversized payloads, invalid UTF-8, invalid bool bytes, and non-finite floats before mutating retained state. Malformed scalar validation reports the structured error kinds `invalid_scalar_marker`, `invalid_scalar_width`, `invalid_scalar_bool`, `invalid_utf8`, and `non_finite_float`. A patch frame containing any malformed scalar fails transactionally: the previously retained tree, including its scalar kinds and generation, remains unchanged.
+
+Tag 25 is part of the shared v5 wire format. After changing its encoder/decoder or rebuilding runtime artifacts, rebuild the runtime and native bridges together (`mix dala.deploy --native`) so Elixir, Rust, Swift/Objective-C, and Kotlin/Java agree on the scalar markers and payload rules.
 
 ### Event Kinds
 
@@ -287,4 +300,18 @@ Decoding with `Dala.Ui.Renderer.Decoder.decode_tree/1` yields the single text no
 - Rust decoder/applier: `native/dala_nif/src/protocol.rs`, `native/dala_nif/src/tree.rs`, `native/dala_nif/src/protocol_generated.rs`
 - iOS decoder/patch applier: `ios/DalaBinaryProtocol.{h,m}`, `ios/DalaNode.m`, `ios/DalaViewModel.swift`
 - Android decoder/applier + Compose renderer: `android/src/main/java/com/example/dala/DalaBinaryProtocol.java`, `DalaComposeRenderer.kt` (see implementation)
-- Golden vectors and harnesses: `priv/protocol/vectors/`, `ios/tests/run_protocol_harness.sh`, `android/tests/run_protocol_harness.sh`
+- Golden vectors and harnesses: `priv/protocol/vectors/`, `test/dala/protocol/vectors_test.exs`, `native/dala_nif/src/protocol_edge_tests.rs`, `ios/tests/dala_protocol_harness.m`, `android/src/test/java/com/example/dala/DalaBinaryProtocolHarness.java`
+
+## Verification
+
+Run the shared protocol vectors and scalar checks across all four implementations from the repository root:
+
+```bash
+mix dala.protocol.gen
+mix test test/dala/protocol test/dala/ui/renderer_scalar_test.exs test/dala/ui/renderer_encoder_test.exs
+cargo test --manifest-path native/dala_nif/Cargo.toml --lib protocol
+bash ios/tests/run_protocol_harness.sh
+bash android/tests/run_protocol_harness.sh
+```
+
+The harnesses decode every full-tree and patch vector, assert both tag 25 values and recorded scalar kinds (`string`, `bool`, `int64`, `float64`), assert patch type changes, and verify malformed vectors fail with the expected structured error without mutating retained state. The final two commands pass `21/21` vectors on the current vector set and also run the iOS scalar/sequence checks and Android UI pipeline checks respectively.

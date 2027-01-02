@@ -157,6 +157,9 @@
         "url": "https://example.com",
         "value": "val",
         "width": 10.5
+      },
+      "scalar_kinds": {
+        "value": "string"
       }
     },
     {

@@ -1,0 +1,5 @@
+{
+  "base": "patch_scalar_base_v5.bin",
+  "error_kind": "invalid_scalar_marker",
+  "message": "malformed"
+}

@@ -6,7 +6,7 @@
 use crate::protocol_generated::*;
 use crate::tree::{
     AlignItems, EventBinding, FlexDirection, JustifyContent, Layout, Node, NodeId, NodeKind, Patch,
-    Props, Tree,
+    Props, ScalarValue, Tree,
 };
 use std::collections::HashMap;
 use std::fmt;
@@ -25,6 +25,10 @@ pub enum ProtocolError {
     InvalidUtf8,
     InvalidPropWidth { tag: u8, len: usize },
     InvalidBoolValue { tag: u8, value: u8 },
+    InvalidScalarMarker { tag: u8, marker: Option<u8> },
+    InvalidScalarWidth { tag: u8, marker: u8, len: usize },
+    InvalidScalarBool { tag: u8, value: u8 },
+    NonFiniteFloat { tag: u8 },
     InvalidEnumValue { tag: u8, value: u8 },
     InvalidJson { tag: u8 },
     UnknownInternedString(u16),
@@ -76,6 +80,27 @@ impl fmt::Display for ProtocolError {
             }
             ProtocolError::InvalidBoolValue { tag, value } => {
                 write!(f, "invalid bool byte {} for property tag {}", value, tag)
+            }
+            ProtocolError::InvalidScalarMarker { tag, marker } => match marker {
+                Some(marker) => write!(
+                    f,
+                    "invalid scalar marker 0x{:02x} for property tag {}",
+                    marker, tag
+                ),
+                None => write!(f, "missing scalar marker for property tag {}", tag),
+            },
+            ProtocolError::InvalidScalarWidth { tag, marker, len } => write!(
+                f,
+                "invalid scalar payload width {} for marker 0x{:02x} on property tag {}",
+                len, marker, tag
+            ),
+            ProtocolError::InvalidScalarBool { tag, value } => write!(
+                f,
+                "invalid scalar bool byte {} for property tag {}",
+                value, tag
+            ),
+            ProtocolError::NonFiniteFloat { tag } => {
+                write!(f, "non-finite float scalar for property tag {}", tag)
             }
             ProtocolError::InvalidEnumValue { tag, value } => {
                 write!(f, "invalid enum value {} for property tag {}", value, tag)
@@ -704,8 +729,8 @@ fn decode_props(
                 set_field!(props, tags, FIELD_INDEX, index, parse_i32(payload));
             }
             FIELD_VALUE => {
-                let parsed = parse_prop_string(payload)?;
-                set_field!(props, tags, FIELD_VALUE, value, parsed);
+                let scalar = parse_scalar(tag, payload)?;
+                set_field!(props, tags, FIELD_VALUE, value, scalar);
             }
             FIELD_OPTIONS => {
                 let value = parse_json(tag, payload)?;
@@ -822,6 +847,56 @@ fn parse_bool(tag: u8, payload: &[u8]) -> Result<bool, ProtocolError> {
 
 fn parse_json(tag: u8, payload: &[u8]) -> Result<serde_json::Value, ProtocolError> {
     serde_json::from_slice(payload).map_err(|_| ProtocolError::InvalidJson { tag })
+}
+
+fn parse_scalar(tag: u8, payload: &[u8]) -> Result<ScalarValue, ProtocolError> {
+    let Some((&marker, rest)) = payload.split_first() else {
+        return Err(ProtocolError::InvalidScalarMarker { tag, marker: None });
+    };
+
+    match marker {
+        SCALAR_MARKER_STRING => String::from_utf8(rest.to_vec())
+            .map(ScalarValue::String)
+            .map_err(|_| ProtocolError::InvalidUtf8),
+        SCALAR_MARKER_BOOL => {
+            if rest.len() != 1 {
+                return Err(ProtocolError::InvalidScalarWidth {
+                    tag,
+                    marker,
+                    len: rest.len(),
+                });
+            }
+            match rest[0] {
+                0 => Ok(ScalarValue::Bool(false)),
+                1 => Ok(ScalarValue::Bool(true)),
+                value => Err(ProtocolError::InvalidScalarBool { tag, value }),
+            }
+        }
+        SCALAR_MARKER_INT64 => {
+            let bytes: [u8; 8] = rest.try_into().map_err(|_| ProtocolError::InvalidScalarWidth {
+                tag,
+                marker,
+                len: rest.len(),
+            })?;
+            Ok(ScalarValue::Int(i64::from_le_bytes(bytes)))
+        }
+        SCALAR_MARKER_FLOAT64 => {
+            let bytes: [u8; 8] = rest.try_into().map_err(|_| ProtocolError::InvalidScalarWidth {
+                tag,
+                marker,
+                len: rest.len(),
+            })?;
+            let value = f64::from_le_bytes(bytes);
+            if !value.is_finite() {
+                return Err(ProtocolError::NonFiniteFloat { tag });
+            }
+            Ok(ScalarValue::Float(value))
+        }
+        other => Err(ProtocolError::InvalidScalarMarker {
+            tag,
+            marker: Some(other),
+        }),
+    }
 }
 
 fn parse_interned_string(

@@ -2,11 +2,90 @@
 // Build/run: see scripts in ios/tests/run_protocol_harness.sh
 
 #import <Foundation/Foundation.h>
+#include <stdlib.h>
 #import "../DalaBinaryProtocol.h"
 #import "../DalaProtocol.h"
 
 static BOOL isBoolNumber(NSNumber *number) {
     return CFGetTypeID((__bridge CFTypeRef)number) == CFBooleanGetTypeID();
+}
+
+static id scalarJSONValue(DalaScalar *scalar) {
+    switch (scalar.kind) {
+        case DalaScalarKindString:
+            return [scalar asString] ?: @"";
+        case DalaScalarKindBool:
+            return @([scalar asBoolWithDefault:NO]);
+        case DalaScalarKindInt64:
+            return @([scalar asInt64WithDefault:0]);
+        case DalaScalarKindFloat64:
+            return @([scalar asDoubleWithDefault:0.0]);
+    }
+    return nil;
+}
+
+static NSString *protocolErrorKind(NSError *error) {
+    id kind = error.userInfo[DalaBinaryProtocolErrorKindKey];
+    return [kind isKindOfClass:[NSString class]] ? kind : nil;
+}
+
+static BOOL isStructuredScalarErrorKind(NSString *kind) {
+    return [kind isEqualToString:@"invalid_scalar_marker"] ||
+        [kind isEqualToString:@"invalid_scalar_width"] ||
+        [kind isEqualToString:@"invalid_scalar_bool"] ||
+        [kind isEqualToString:@"invalid_utf8"] ||
+        [kind isEqualToString:@"non_finite_float"];
+}
+
+static void collectScalarSignature(NSDictionary *node, NSMutableArray<NSString *> *out) {
+    id value = node[@"props"][@(DALA_FIELD_VALUE)];
+    if (value) {
+        if ([value isKindOfClass:[DalaScalar class]]) {
+            DalaScalar *scalar = (DalaScalar *)value;
+            [out addObject:[NSString stringWithFormat:@"%@:%@:%@",
+                            node[@"id"], scalar.kindName, scalar]];
+        } else {
+            [out addObject:[NSString stringWithFormat:@"%@:untyped", node[@"id"]]];
+        }
+    }
+    for (NSDictionary *child in node[@"children"]) {
+        collectScalarSignature(child, out);
+    }
+}
+
+static NSArray<NSString *> *scalarSignature(NSDictionary *tree) {
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    if (tree.count > 0) collectScalarSignature(tree, out);
+    return out;
+}
+
+static void collectScalars(NSDictionary *node, NSMutableArray<DalaScalar *> *out) {
+    id value = node[@"props"][@(DALA_FIELD_VALUE)];
+    if ([value isKindOfClass:[DalaScalar class]]) {
+        [out addObject:value];
+    }
+    for (NSDictionary *child in node[@"children"]) {
+        collectScalars(child, out);
+    }
+}
+
+static NSDictionary *findNodeWithScalar(NSDictionary *node, DalaScalar *expected) {
+    id value = node[@"props"][@(DALA_FIELD_VALUE)];
+    if ([value isKindOfClass:[DalaScalar class]] && [value isEqual:expected]) {
+        return node;
+    }
+    for (NSDictionary *child in node[@"children"]) {
+        NSDictionary *found = findNodeWithScalar(child, expected);
+        if (found) return found;
+    }
+    return nil;
+}
+
+static void requireCondition(BOOL condition, NSString *message) {
+    if (!condition) {
+        NSLog(@"objc harness assertion failed: %@", message);
+        exit(1);
+    }
 }
 
 static BOOL jsonEqual(id left, id right) {
@@ -146,16 +225,42 @@ static BOOL compareTree(NSDictionary *tree, NSDictionary *expected, NSString *na
 
         NSDictionary<NSNumber *, id> *actualProps = actualNode[@"props"];
         NSDictionary *expectedProps = expectedNode[@"props"];
+        NSDictionary *expectedScalarKinds = expectedNode[@"scalar_kinds"] ?: @{};
         if ([actualProps count] != [expectedProps count]) {
             NSLog(@"[%@] node %@ prop count mismatch: %@ vs %@", name, nodeID,
                   actualProps, expectedProps);
+            return NO;
+        }
+        if (expectedScalarKinds[@"value"] && !actualProps[@(DALA_FIELD_VALUE)]) {
+            NSLog(@"[%@] node %@ missing typed scalar prop", name, nodeID);
             return NO;
         }
         for (NSNumber *tagNumber in actualProps) {
             const char *fieldName = DalaFieldName(tagNumber.unsignedCharValue);
             NSString *key = [NSString stringWithUTF8String:fieldName];
             id expectedValue = expectedProps[key];
-            id actualValue = normalizedPropValue(tagNumber, actualProps[tagNumber]);
+            id rawValue = actualProps[tagNumber];
+            if (tagNumber.unsignedCharValue == DALA_FIELD_VALUE) {
+                if (![rawValue isKindOfClass:[DalaScalar class]]) {
+                    NSLog(@"[%@] node %@ tag 25 is not a DalaScalar: %@", name, nodeID, rawValue);
+                    return NO;
+                }
+                DalaScalar *scalar = (DalaScalar *)rawValue;
+                NSString *expectedKind = expectedScalarKinds[@"value"];
+                if (!expectedKind || ![scalar.kindName isEqualToString:expectedKind]) {
+                    NSLog(@"[%@] node %@ scalar kind mismatch: %@ vs %@", name, nodeID,
+                          scalar.kindName, expectedKind);
+                    return NO;
+                }
+                id actualValue = scalarJSONValue(scalar);
+                if (!expectedValue || !jsonEqual(actualValue, expectedValue)) {
+                    NSLog(@"[%@] node %@ prop %@ mismatch: %@ vs %@", name, nodeID,
+                          key, actualValue, expectedValue);
+                    return NO;
+                }
+                continue;
+            }
+            id actualValue = normalizedPropValue(tagNumber, rawValue);
             if (!expectedValue || !jsonEqual(actualValue, expectedValue)) {
                 NSLog(@"[%@] node %@ prop %@ mismatch: %@ vs %@", name, nodeID,
                       key, actualValue, expectedValue);
@@ -164,6 +269,151 @@ static BOOL compareTree(NSDictionary *tree, NSDictionary *expected, NSString *na
         }
     }
     return YES;
+}
+
+static void runScalarDecoderTests(NSString *dir) {
+    NSError *err = nil;
+    NSData *fullData = [NSData dataWithContentsOfFile:
+        [dir stringByAppendingPathComponent:@"full_tree_scalar_values_v5.bin"]];
+    NSDictionary *fullTree = [DalaBinaryProtocol decodeFullTree:fullData error:&err];
+    requireCondition(fullTree != nil, @"decode scalar full tree");
+
+    NSMutableArray<DalaScalar *> *scalars = [NSMutableArray array];
+    collectScalars(fullTree, scalars);
+    requireCondition([scalars containsObject:[DalaScalar scalarWithString:@""]],
+                     @"empty string scalar");
+    requireCondition([scalars containsObject:[DalaScalar scalarWithString:@"héllo ✓"]],
+                     @"UTF-8 string scalar");
+    requireCondition([scalars containsObject:[DalaScalar scalarWithBool:YES]],
+                     @"true bool scalar");
+    requireCondition([scalars containsObject:[DalaScalar scalarWithBool:NO]],
+                     @"false bool scalar");
+    requireCondition([scalars containsObject:[DalaScalar scalarWithInt64:-42]],
+                     @"negative int64 scalar");
+    requireCondition([scalars containsObject:[DalaScalar scalarWithInt64:5000000000LL]],
+                     @"large int64 scalar");
+    requireCondition([scalars containsObject:[DalaScalar scalarWithFloat64:2.5]],
+                     @"float64 scalar");
+
+    DalaScalar *stringScalar = [DalaScalar scalarWithString:@"héllo ✓"];
+    NSDictionary *stringNode = findNodeWithScalar(fullTree, stringScalar);
+    requireCondition(stringNode != nil, @"find string scalar node");
+    DalaScalar *decodedString = stringNode[@"props"][@(DALA_FIELD_VALUE)];
+    requireCondition(decodedString.kind == DalaScalarKindString, @"string kind");
+    requireCondition(decodedString.marker == DALA_SCALAR_MARKER_STRING, @"string marker");
+    requireCondition([decodedString.kindName isEqualToString:@"string"], @"string kind name");
+    requireCondition([decodedString asString] != nil &&
+                     [[decodedString asString] isEqualToString:@"héllo ✓"], @"string accessor");
+    requireCondition([decodedString asString] != nil && decodedString.isString, @"isString");
+    requireCondition(!decodedString.isBool && !decodedString.isInt64 && !decodedString.isFloat64,
+                     @"string kind flags");
+
+    DalaScalar *boolScalar = [DalaScalar scalarWithBool:YES];
+    NSDictionary *boolNode = findNodeWithScalar(fullTree, boolScalar);
+    requireCondition(boolNode != nil, @"find bool scalar node");
+    DalaScalar *decodedBool = boolNode[@"props"][@(DALA_FIELD_VALUE)];
+    requireCondition(decodedBool.kind == DalaScalarKindBool, @"bool kind");
+    requireCondition([decodedBool asBoolWithDefault:NO] == YES, @"bool accessor");
+    requireCondition(decodedBool.isBool, @"isBool");
+
+    DalaScalar *intScalar = [DalaScalar scalarWithInt64:-42];
+    NSDictionary *intNode = findNodeWithScalar(fullTree, intScalar);
+    requireCondition(intNode != nil, @"find int64 scalar node");
+    DalaScalar *decodedInt = intNode[@"props"][@(DALA_FIELD_VALUE)];
+    requireCondition(decodedInt.kind == DalaScalarKindInt64, @"int64 kind");
+    requireCondition([decodedInt asInt64WithDefault:0] == -42, @"int64 accessor");
+    requireCondition(decodedInt.isInt64, @"isInt64");
+
+    DalaScalar *floatScalar = [DalaScalar scalarWithFloat64:2.5];
+    NSDictionary *floatNode = findNodeWithScalar(fullTree, floatScalar);
+    requireCondition(floatNode != nil, @"find float64 scalar node");
+    DalaScalar *decodedFloat = floatNode[@"props"][@(DALA_FIELD_VALUE)];
+    requireCondition(decodedFloat.kind == DalaScalarKindFloat64, @"float64 kind");
+    requireCondition([decodedFloat asDoubleWithDefault:0.0] == 2.5, @"float64 accessor");
+    requireCondition(decodedFloat.isFloat64, @"isFloat64");
+    requireCondition([decodedFloat asDoubleWithDefault:0.0] == 2.5, @"numeric double accessor");
+
+    // Typed accessors must not silently coerce across scalar kinds.
+    requireCondition([decodedBool asString] == nil, @"asString rejects bool");
+    requireCondition([decodedString asBoolWithDefault:YES] == YES,
+                     @"asBoolWithDefault rejects string");
+    requireCondition([decodedString asInt64WithDefault:9] == 9,
+                     @"asInt64WithDefault rejects string");
+    requireCondition([decodedBool asDoubleWithDefault:9.0] == 9.0,
+                     @"asDoubleWithDefault rejects bool");
+
+    NSData *baseData = [NSData dataWithContentsOfFile:
+        [dir stringByAppendingPathComponent:@"patch_scalar_base_v5.bin"]];
+    NSData *patchData = [NSData dataWithContentsOfFile:
+        [dir stringByAppendingPathComponent:@"patch_scalar_v5.bin"]];
+    NSError *baseErr = nil;
+    NSDictionary *baseTree = [DalaBinaryProtocol decodeFullTree:baseData error:&baseErr];
+    requireCondition(baseTree != nil, @"decode scalar patch base");
+    NSArray<NSString *> *baseBefore = scalarSignature(baseTree);
+
+    NSError *patchErr = nil;
+    NSDictionary *patched = [DalaBinaryProtocol applyPatches:patchData
+                                                       toTree:baseTree
+                                                        error:&patchErr];
+    requireCondition(patched != nil, @"apply scalar type-change patch");
+    requireCondition([baseBefore isEqualToArray:scalarSignature(baseTree)],
+                     @"patch apply must not mutate retained base tree");
+
+    NSMutableArray<DalaScalar *> *patchedScalars = [NSMutableArray array];
+    collectScalars(patched, patchedScalars);
+    requireCondition([patchedScalars containsObject:[DalaScalar scalarWithBool:YES]],
+                     @"patch string -> bool");
+    requireCondition([patchedScalars containsObject:[DalaScalar scalarWithString:@"patched"]],
+                     @"patch bool -> string");
+    requireCondition([patchedScalars containsObject:[DalaScalar scalarWithFloat64:2.5]],
+                     @"patch int64 -> float64");
+    requireCondition([patchedScalars containsObject:[DalaScalar scalarWithInt64:-42]],
+                     @"patch float64 -> int64");
+
+    NSArray<NSString *> *malformedNames = @[
+        @"malformed_scalar_marker_v5",
+        @"malformed_scalar_width_v5",
+        @"malformed_scalar_bool_v5",
+        @"malformed_scalar_utf8_v5",
+        @"malformed_scalar_non_finite_v5",
+    ];
+    NSArray<NSString *> *malformedKinds = @[
+        @"invalid_scalar_marker",
+        @"invalid_scalar_width",
+        @"invalid_scalar_bool",
+        @"invalid_utf8",
+        @"non_finite_float",
+    ];
+    for (NSUInteger i = 0; i < malformedNames.count; i++) {
+        NSData *malformedData = [NSData dataWithContentsOfFile:
+            [dir stringByAppendingPathComponent:
+                [malformedNames[i] stringByAppendingString:@".bin"]]];
+        NSError *decodeErr = nil;
+        NSDictionary *tree = [DalaBinaryProtocol decodeFullTree:malformedData
+                                                          error:&decodeErr];
+        requireCondition(tree == nil, malformedNames[i]);
+        requireCondition([malformedKinds[i] isEqualToString:protocolErrorKind(decodeErr)],
+                         [NSString stringWithFormat:@"%@ structured error kind",
+                          malformedNames[i]]);
+    }
+
+    NSData *malformedPatchData = [NSData dataWithContentsOfFile:
+        [dir stringByAppendingPathComponent:@"malformed_scalar_patch_v5.bin"]];
+    NSArray<NSString *> *retainedBefore = scalarSignature(baseTree);
+    NSError *malformedPatchErr = nil;
+    NSDictionary *malformedPatchResult =
+        [DalaBinaryProtocol applyPatches:malformedPatchData
+                                  toTree:baseTree
+                                   error:&malformedPatchErr];
+    requireCondition(malformedPatchResult == nil,
+                     @"malformed scalar patch must fail");
+    requireCondition([@"invalid_scalar_marker" isEqualToString:
+                      protocolErrorKind(malformedPatchErr)],
+                     @"malformed scalar patch structured error kind");
+    requireCondition([retainedBefore isEqualToArray:scalarSignature(baseTree)],
+                     @"malformed scalar patch must leave retained tree unchanged");
+    requireCondition([baseTree[@"generation"] isEqual:@7],
+                     @"malformed scalar patch must leave retained generation unchanged");
 }
 
 static NSData *makeEmptyPatchFrame(uint64_t generation) {
@@ -284,16 +534,19 @@ int main(int argc, const char *argv[]) {
                 ok = YES;
             } else if ([message isEqualToString:@"malformed"]) {
                 NSError *err = nil;
-                if ([filename containsString:@"stale_generation"]) {
-                    NSString *baseName = expected[@"base"];
+                BOOL retainedIntact = YES;
+                NSString *baseName = expected[@"base"];
+                if (baseName != nil) {
                     NSData *baseData =
                         [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:baseName]];
                     NSError *baseErr = nil;
                     NSDictionary *base = [DalaBinaryProtocol decodeFullTree:baseData error:&baseErr];
+                    NSArray<NSString *> *before = scalarSignature(base);
                     NSDictionary *result = base
                         ? [DalaBinaryProtocol applyPatches:data toTree:base error:&err]
                         : nil;
                     ok = (base != nil && result == nil && err != nil);
+                    retainedIntact = [before isEqualToArray:scalarSignature(base)];
                 } else if ([filename containsString:@"unknown_opcode"] ||
                     [filename containsString:@"field_mask"]) {
                     NSDictionary *result =
@@ -306,6 +559,19 @@ int main(int argc, const char *argv[]) {
                 if (!ok) {
                     NSLog(@"[%@] malformed vector was accepted", filename);
                     return 1;
+                }
+                if (!retainedIntact) {
+                    NSLog(@"[%@] failed patch mutated retained tree", filename);
+                    return 1;
+                }
+                NSString *expectedErrorKind = expected[@"error_kind"];
+                if (isStructuredScalarErrorKind(expectedErrorKind)) {
+                    NSString *actualKind = protocolErrorKind(err);
+                    if (![expectedErrorKind isEqualToString:actualKind]) {
+                        NSLog(@"[%@] error kind mismatch: expected %@ got %@",
+                              filename, expectedErrorKind, actualKind);
+                        return 1;
+                    }
                 }
             } else {
                 NSLog(@"[%@] unknown expected message %@", filename, message);
@@ -350,7 +616,9 @@ int main(int argc, const char *argv[]) {
             return 1;
         }
 
-        printf("objc protocol harness: %lu/%lu vectors passed; sequence checks passed\n",
+        runScalarDecoderTests(dir);
+
+        printf("objc protocol harness: %lu/%lu vectors passed; sequence and scalar checks passed\n",
                (unsigned long)passed, (unsigned long)binFiles.count);
         return 0;
     }

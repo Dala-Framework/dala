@@ -64,12 +64,27 @@ public final class DalaBinaryProtocolHarness {
                     }
                 } else if ("malformed".equals(message)) {
                     boolean rejected = false;
+                    String actualErrorKind = null;
                     try {
                         if (filename.contains("stale_generation")) {
                             String baseName = (String) expected.get("base");
                             byte[] baseData = Files.readAllBytes(new File(dir, baseName).toPath());
                             DalaBinaryProtocol.Node baseTree = DalaBinaryProtocol.decodeFullTree(baseData);
                             DalaBinaryProtocol.applyPatches(baseTree, data);
+                        } else if (expected.get("base") != null) {
+                            String baseName = (String) expected.get("base");
+                            byte[] baseData = Files.readAllBytes(new File(dir, baseName).toPath());
+                            DalaBinaryProtocol.Node baseTree = DalaBinaryProtocol.decodeFullTree(baseData);
+                            List<String> before = scalarSignature(baseTree);
+                            try {
+                                DalaBinaryProtocol.applyPatches(baseTree, data);
+                            } catch (DalaBinaryProtocol.ProtocolException err) {
+                                if (!before.equals(scalarSignature(baseTree))) {
+                                    throw new AssertionError(
+                                            filename + ": failed patch mutated retained tree");
+                                }
+                                throw err;
+                            }
                         } else if (filename.contains("unknown_opcode") || filename.contains("field_mask")) {
                             DalaBinaryProtocol.decodePatchFrame(data);
                         } else {
@@ -77,9 +92,16 @@ public final class DalaBinaryProtocolHarness {
                         }
                     } catch (DalaBinaryProtocol.ProtocolException err) {
                         rejected = true;
+                        actualErrorKind = err.errorKind();
                     }
                     if (!rejected) {
                         throw new AssertionError(filename + ": malformed vector was accepted");
+                    }
+                    String expectedErrorKind = (String) expected.get("error_kind");
+                    if (isStructuredScalarError(expectedErrorKind)
+                            && !expectedErrorKind.equals(actualErrorKind)) {
+                        throw new AssertionError(filename + ": error kind mismatch: expected "
+                                + expectedErrorKind + " got " + actualErrorKind);
                     }
                 } else {
                     throw new AssertionError(filename + ": unknown expected message " + message);
@@ -91,7 +113,178 @@ public final class DalaBinaryProtocolHarness {
             }
         }
 
+        runScalarProtocolTests(dir);
         System.out.println("java protocol harness: " + passed + "/" + sorted.size() + " vectors passed");
+    }
+
+    private static void runScalarProtocolTests(String dir) throws Exception {
+        File dirFile = new File(dir);
+        byte[] fullBytes = Files.readAllBytes(
+                new File(dirFile, "full_tree_scalar_values_v5.bin").toPath());
+        DalaBinaryProtocol.Node fullTree = DalaBinaryProtocol.decodeFullTree(fullBytes);
+        List<DalaBinaryProtocol.ScalarValue> scalars = new ArrayList<>();
+        List<DalaBinaryProtocol.Node> nodes = DalaComposeModel.flatten(fullTree);
+        for (DalaBinaryProtocol.Node node : nodes) {
+            DalaBinaryProtocol.ScalarValue scalar = DalaComposeModel.scalarProp(
+                    node, DalaProtocol.FIELD_VALUE);
+            if (scalar != null) scalars.add(scalar);
+        }
+        check(scalars.contains(DalaBinaryProtocol.ScalarValue.ofString("")), "empty string scalar");
+        check(scalars.contains(DalaBinaryProtocol.ScalarValue.ofString("héllo ✓")),
+                "UTF-8 string scalar");
+        check(scalars.contains(DalaBinaryProtocol.ScalarValue.ofBool(true)), "true bool scalar");
+        check(scalars.contains(DalaBinaryProtocol.ScalarValue.ofBool(false)), "false bool scalar");
+        check(scalars.contains(DalaBinaryProtocol.ScalarValue.ofInt64(-42)), "negative int64 scalar");
+        check(scalars.contains(DalaBinaryProtocol.ScalarValue.ofInt64(5_000_000_000L)),
+                "large int64 scalar");
+        check(scalars.contains(DalaBinaryProtocol.ScalarValue.ofFloat64(2.5)), "float64 scalar");
+
+        DalaBinaryProtocol.Node stringNode = findNodeWithScalar(
+                fullTree, DalaBinaryProtocol.ScalarValue.ofString("héllo ✓"));
+        check(DalaComposeModel.scalarString(
+                stringNode, DalaProtocol.FIELD_VALUE, "missing").equals("héllo ✓"),
+                "scalarString accessor");
+        check(DalaComposeModel.stringProp(
+                stringNode, DalaProtocol.FIELD_VALUE, "missing").equals("héllo ✓"),
+                "stringProp scalar accessor");
+        DalaBinaryProtocol.Node boolNode = findNodeWithScalar(
+                fullTree, DalaBinaryProtocol.ScalarValue.ofBool(true));
+        check(DalaComposeModel.scalarBool(boolNode, DalaProtocol.FIELD_VALUE, false),
+                "scalarBool accessor");
+        DalaBinaryProtocol.Node intNode = findNodeWithScalar(
+                fullTree, DalaBinaryProtocol.ScalarValue.ofInt64(-42));
+        check(DalaComposeModel.scalarLong(intNode, DalaProtocol.FIELD_VALUE, 0L) == -42L,
+                "scalarLong accessor");
+        DalaBinaryProtocol.Node floatNode = findNodeWithScalar(
+                fullTree, DalaBinaryProtocol.ScalarValue.ofFloat64(2.5));
+        check(DalaComposeModel.scalarDouble(floatNode, DalaProtocol.FIELD_VALUE, 0.0) == 2.5,
+                "scalarDouble accessor");
+        check(DalaComposeModel.numberProp(floatNode, DalaProtocol.FIELD_VALUE, 0.0) == 2.5,
+                "numberProp scalar accessor");
+
+        // Typed accessors must not silently coerce to a different scalar kind.
+        check(DalaComposeModel.scalarString(boolNode, DalaProtocol.FIELD_VALUE, "fallback")
+                .equals("fallback"), "scalarString rejects bool kind");
+        check(!DalaComposeModel.scalarBool(stringNode, DalaProtocol.FIELD_VALUE, false),
+                "scalarBool rejects string kind");
+
+        byte[] baseBytes = Files.readAllBytes(
+                new File(dirFile, "patch_scalar_base_v5.bin").toPath());
+        byte[] patchBytes = Files.readAllBytes(
+                new File(dirFile, "patch_scalar_v5.bin").toPath());
+        DalaBinaryProtocol.Node baseTree = DalaBinaryProtocol.decodeFullTree(baseBytes);
+        DalaBinaryProtocol.Node patched = DalaBinaryProtocol.applyPatches(baseTree, patchBytes);
+        List<DalaBinaryProtocol.ScalarValue> patchedScalars = collectScalars(patched);
+        check(patchedScalars.contains(DalaBinaryProtocol.ScalarValue.ofBool(true)),
+                "patch string -> bool");
+        check(patchedScalars.contains(DalaBinaryProtocol.ScalarValue.ofString("patched")),
+                "patch bool -> string");
+        check(patchedScalars.contains(DalaBinaryProtocol.ScalarValue.ofFloat64(2.5)),
+                "patch int64 -> float64");
+        check(patchedScalars.contains(DalaBinaryProtocol.ScalarValue.ofInt64(-42)),
+                "patch float64 -> int64");
+
+        String[][] malformedCases = {
+            {"malformed_scalar_marker_v5", "invalid_scalar_marker"},
+            {"malformed_scalar_width_v5", "invalid_scalar_width"},
+            {"malformed_scalar_bool_v5", "invalid_scalar_bool"},
+            {"malformed_scalar_utf8_v5", "invalid_utf8"},
+            {"malformed_scalar_non_finite_v5", "non_finite_float"},
+        };
+        for (String[] testCase : malformedCases) {
+            byte[] malformed = Files.readAllBytes(
+                    new File(dirFile, testCase[0] + ".bin").toPath());
+            String actualKind = null;
+            try {
+                DalaBinaryProtocol.decodeFullTree(malformed);
+            } catch (DalaBinaryProtocol.ProtocolException err) {
+                actualKind = err.errorKind();
+            }
+            check(testCase[1].equals(actualKind), testCase[0] + " structured error kind");
+        }
+
+        byte[] malformedPatch = Files.readAllBytes(
+                new File(dirFile, "malformed_scalar_patch_v5.bin").toPath());
+        List<String> baseSignatureBefore = scalarSignature(baseTree);
+        List<DalaBinaryProtocol.ScalarValue> baseScalarsBefore = collectScalars(baseTree);
+        String patchErrorKind = null;
+        try {
+            DalaBinaryProtocol.applyPatches(baseTree, malformedPatch);
+        } catch (DalaBinaryProtocol.ProtocolException err) {
+            patchErrorKind = err.errorKind();
+        }
+        check("invalid_scalar_marker".equals(patchErrorKind),
+                "malformed scalar patch structured error kind");
+        check(baseSignatureBefore.equals(scalarSignature(baseTree)),
+                "failed scalar patch leaves retained tree unchanged");
+        check(baseScalarsBefore.equals(collectScalars(baseTree)),
+                "failed scalar patch leaves retained scalar values intact");
+    }
+
+    private static DalaBinaryProtocol.Node findNodeWithScalar(
+            DalaBinaryProtocol.Node root, DalaBinaryProtocol.ScalarValue expected) {
+        for (DalaBinaryProtocol.Node node : DalaComposeModel.flatten(root)) {
+            Object value = node.props.get(DalaProtocol.FIELD_VALUE);
+            if (expected.equals(value)) return node;
+        }
+        throw new AssertionError("node with scalar " + expected + " not found");
+    }
+
+    private static List<DalaBinaryProtocol.ScalarValue> collectScalars(
+            DalaBinaryProtocol.Node root) {
+        List<DalaBinaryProtocol.ScalarValue> out = new ArrayList<>();
+        for (DalaBinaryProtocol.Node node : DalaComposeModel.flatten(root)) {
+            Object value = node.props.get(DalaProtocol.FIELD_VALUE);
+            if (value instanceof DalaBinaryProtocol.ScalarValue) {
+                out.add((DalaBinaryProtocol.ScalarValue) value);
+            }
+        }
+        return out;
+    }
+
+    private static List<String> scalarSignature(DalaBinaryProtocol.Node root) {
+        List<String> out = new ArrayList<>();
+        for (DalaBinaryProtocol.Node node : DalaComposeModel.flatten(root)) {
+            Object value = node.props.get(DalaProtocol.FIELD_VALUE);
+            if (value instanceof DalaBinaryProtocol.ScalarValue) {
+                DalaBinaryProtocol.ScalarValue scalar =
+                        (DalaBinaryProtocol.ScalarValue) value;
+                out.add(Long.toUnsignedString(node.id) + ":" + scalar.kindName()
+                        + ":" + scalar);
+            }
+        }
+        return out;
+    }
+
+    private static boolean isStructuredScalarError(String kind) {
+        return "invalid_scalar_marker".equals(kind)
+                || "invalid_scalar_width".equals(kind)
+                || "invalid_scalar_bool".equals(kind)
+                || "invalid_utf8".equals(kind)
+                || "non_finite_float".equals(kind);
+    }
+
+    private static void check(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+
+    private static boolean scalarMatches(
+            DalaBinaryProtocol.ScalarValue scalar, Object expected) {
+        switch (scalar.kind()) {
+            case STRING:
+                return expected instanceof String && scalar.asString().equals(expected);
+            case BOOL:
+                return expected instanceof Boolean && scalar.asBool() == (Boolean) expected;
+            case INT64:
+                return expected instanceof BigInteger
+                        && BigInteger.valueOf(scalar.asInt64()).equals(expected);
+            case FLOAT64:
+                return expected instanceof Number && !(expected instanceof BigInteger)
+                        && Math.abs(scalar.asFloat64() - ((Number) expected).doubleValue())
+                                < 1e-9;
+            default:
+                return false;
+        }
     }
 
     private static void compareTree(DalaBinaryProtocol.Node root,
@@ -171,6 +364,26 @@ public final class DalaBinaryProtocolHarness {
             }
 
             @SuppressWarnings("unchecked")
+            Map<String, Object> expScalarKinds =
+                    exp.get("scalar_kinds") instanceof Map
+                            ? (Map<String, Object>) exp.get("scalar_kinds")
+                            : new HashMap<>();
+            Object actualScalar = actual.props.get(DalaProtocol.FIELD_VALUE);
+            if (actualScalar != null) {
+                if (!(actualScalar instanceof DalaBinaryProtocol.ScalarValue)) {
+                    throw new AssertionError(filename + ": node " + id + " tag 25 not typed");
+                }
+                String expectedKind = (String) expScalarKinds.get("value");
+                String actualKind = ((DalaBinaryProtocol.ScalarValue) actualScalar).kindName();
+                if (!actualKind.equals(expectedKind)) {
+                    throw new AssertionError(filename + ": node " + id + " scalar kind mismatch: "
+                            + actualKind + " vs " + expectedKind);
+                }
+            } else if (expScalarKinds.containsKey("value")) {
+                throw new AssertionError(filename + ": node " + id + " missing scalar kind");
+            }
+
+            @SuppressWarnings("unchecked")
             Map<String, Object> expProps = (Map<String, Object>) exp.get("props");
             if (expProps.size() != actual.props.size()) {
                 throw new AssertionError(filename + ": node " + id + " prop count mismatch");
@@ -186,6 +399,15 @@ public final class DalaBinaryProtocolHarness {
                 if (tag >= DalaProtocol.FIELD_OPTIONS && tag <= DalaProtocol.FIELD_TRAILING_ACTIONS) {
                     if (!(actualValue instanceof String) || ((String) actualValue).isEmpty()) {
                         throw new AssertionError(filename + ": node " + id + " invalid JSON prop " + name);
+                    }
+                    continue;
+                }
+                if (tag == DalaProtocol.FIELD_VALUE) {
+                    if (!(actualValue instanceof DalaBinaryProtocol.ScalarValue)
+                            || !scalarMatches(
+                                    (DalaBinaryProtocol.ScalarValue) actualValue, expectedValue)) {
+                        throw new AssertionError(filename + ": node " + id + " scalar prop "
+                                + name + " mismatch: " + actualValue + " vs " + expectedValue);
                     }
                     continue;
                 }

@@ -106,3 +106,21 @@ Matrix update format:
 | P0.1 | Build/deploy/launch | PASS | PASS | build id `...` | run log 2026-... §P0.1 |
 
 Fix discipline: capture evidence before fixing; add failing regression test; fix in owning repo (`dala`, `dala_dev`, or `dala_new`); rebuild native if needed; re-run the feature on every failing target; run `mix format && mix credo --strict` and relevant tests in touched repos; update matrix/changelog/guides with the change.
+
+
+## Host verification (no device/hardware)
+
+Run the consolidated host suite before device verification:
+
+```bash
+bash scripts/run_host_verification.sh
+```
+
+This runs:
+- `mix test test/dala/protocol test/dala/ui/renderer_scalar_test.exs test/dala/ui/renderer_encoder_test.exs`
+- `cd native/dala_nif && RUSTFLAGS="-D warnings" cargo test --lib`
+- `cd native/dala_beam && RUSTFLAGS="-D warnings" cargo test`
+- `bash android/tests/run_protocol_harness.sh` (`javac -Xlint:all -Werror` host harnesses)
+- iOS host harnesses/typecheck (`bash ios/tests/run_protocol_harness.sh`, `run_node_harness.sh`, `run_ble_state_harness.sh`, `run_motion_state_harness.sh`, `run_nfc_payload_harness.sh`, `run_swift_typecheck.sh` with `-Werror`/`-warnings-as-errors`)
+
+Hardware/permission behaviors that still require simulator/emulator/device verification: real BLE scans/connections/notifications, WiFi radio state/scan results, motion sensor timing on device, NFC antenna reads, camera/photos/mic permission dialogs, and end-to-end BEAM boot on physical targets.

@@ -1,6 +1,6 @@
 use crate::protocol::{apply_frame, decode_and_apply, decode_full_tree, ProtocolError, Reader};
 use crate::protocol_generated::*;
-use crate::tree::{FlexDirection, JustifyContent, Layout, Node, NodeKind, Props, Tree};
+use crate::tree::{FlexDirection, JustifyContent, Layout, Node, NodeKind, Props, ScalarValue, Tree};
 use serde_json::{Map as JsonMap, Number as JsonNumber, Value as JsonValue};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -28,6 +28,28 @@ fn header(msg_type: u8, count: u32) -> Vec<u8> {
 
 fn empty_props() -> Vec<u8> {
     0u16.to_le_bytes().to_vec()
+}
+
+fn scalar_string(value: &str) -> Vec<u8> {
+    let mut payload = vec![SCALAR_MARKER_STRING];
+    payload.extend_from_slice(value.as_bytes());
+    payload
+}
+
+fn scalar_bool(value: bool) -> Vec<u8> {
+    vec![SCALAR_MARKER_BOOL, if value { 1 } else { 0 }]
+}
+
+fn scalar_int(value: i64) -> Vec<u8> {
+    let mut payload = vec![SCALAR_MARKER_INT64];
+    payload.extend_from_slice(&value.to_le_bytes());
+    payload
+}
+
+fn scalar_float(value: f64) -> Vec<u8> {
+    let mut payload = vec![SCALAR_MARKER_FLOAT64];
+    payload.extend_from_slice(&value.to_le_bytes());
+    payload
 }
 
 fn props(entries: &[(u8, Vec<u8>)]) -> Vec<u8> {
@@ -319,7 +341,7 @@ fn test_full_tree_decodes_all_property_tags() {
         (FIELD_UNDERLINE, vec![0]),
         (FIELD_SHOW_INDICATOR, vec![1]),
         (FIELD_INDEX, (-3i32).to_le_bytes().to_vec()),
-        (FIELD_VALUE, b"v".to_vec()),
+        (FIELD_VALUE, scalar_string("v")),
         (
             FIELD_OPTIONS,
             br#"[{"label":"One","value":"one"}]"#.to_vec(),
@@ -352,7 +374,7 @@ fn test_full_tree_decodes_all_property_tags() {
     assert_eq!(p.underline, Some(false));
     assert_eq!(p.show_indicator, Some(true));
     assert_eq!(p.index, Some(-3));
-    assert_eq!(p.value.as_deref(), Some("v"));
+    assert_eq!(p.value, Some(ScalarValue::String("v".to_string())));
     assert_eq!(p.options.as_ref().unwrap()[0]["label"], "One");
     assert_eq!(p.spans.as_ref().unwrap()[0]["text"], "x");
     assert_eq!(p.leading_actions.as_ref().unwrap()[0], "del");
@@ -973,7 +995,17 @@ fn props_to_json(props: &Props) -> JsonValue {
             JsonValue::Number((value as i64).into()),
         );
     }
-    put_str!("value", value);
+    if let Some(value) = &props.value {
+        let json_value = match value {
+            ScalarValue::String(value) => JsonValue::String(value.clone()),
+            ScalarValue::Bool(value) => JsonValue::Bool(*value),
+            ScalarValue::Int(value) => JsonValue::Number((*value).into()),
+            ScalarValue::Float(value) => {
+                JsonValue::Number(JsonNumber::from_f64(*value).expect("finite scalar float"))
+            }
+        };
+        map.insert("value".to_string(), json_value);
+    }
     put_json!("options", options);
     put_json!("spans", spans);
     put_json!("leading_actions", leading_actions);
@@ -1060,6 +1092,28 @@ fn assert_tree_matches(tree: &Tree, root_id: u64, expected_nodes: &[JsonValue], 
             actual_props,
             JsonValue::Object(expected_props),
             "{}: node {} props",
+            name,
+            id
+        );
+
+        let expected_scalar_kinds = expected
+            .get("scalar_kinds")
+            .and_then(|value| value.as_object())
+            .cloned()
+            .unwrap_or_default();
+        let actual_scalar_kinds = match node.props.value.as_ref().map(|value| {
+            (
+                "value".to_string(),
+                JsonValue::String(value.kind_name().to_string()),
+            )
+        }) {
+            Some(entry) => JsonMap::from_iter([entry]),
+            None => JsonMap::new(),
+        };
+        assert_eq!(
+            JsonValue::Object(actual_scalar_kinds),
+            JsonValue::Object(expected_scalar_kinds),
+            "{}: node {} scalar kinds",
             name,
             id
         );
@@ -1169,7 +1223,26 @@ fn test_golden_vectors() {
                     );
                     continue;
                 }
-                let error = if name.contains("unknown_opcode") || name.contains("field_mask") {
+                let error = if let Some(base_name) = expected["base"].as_str() {
+                    let base_path = dir.join(base_name);
+                    let base_bytes = std::fs::read(&base_path).unwrap();
+                    let base = decode_full_tree(&base_bytes).unwrap();
+                    let before: Vec<(u64, Option<ScalarValue>)> = base
+                        .nodes
+                        .iter()
+                        .map(|(id, node)| (*id, node.props.value.clone()))
+                        .collect();
+                    let generation_before = base.generation;
+                    let error = decode_and_apply(&base, &bytes).unwrap_err();
+                    let after: Vec<(u64, Option<ScalarValue>)> = base
+                        .nodes
+                        .iter()
+                        .map(|(id, node)| (*id, node.props.value.clone()))
+                        .collect();
+                    assert_eq!(before, after, "{}: retained values changed", name);
+                    assert_eq!(base.generation, generation_before, "{}: generation changed", name);
+                    error
+                } else if name.contains("unknown_opcode") || name.contains("field_mask") {
                     decode_and_apply(&Tree::new(), &bytes).unwrap_err()
                 } else {
                     decode_full_tree(&bytes).unwrap_err()
@@ -1188,6 +1261,19 @@ fn test_golden_vectors() {
                     }
                     "field_mask_mismatch" => {
                         assert!(matches!(error, ProtocolError::FieldMaskMismatch { .. }))
+                    }
+                    "invalid_scalar_marker" => {
+                        assert!(matches!(error, ProtocolError::InvalidScalarMarker { .. }))
+                    }
+                    "invalid_scalar_width" => {
+                        assert!(matches!(error, ProtocolError::InvalidScalarWidth { .. }))
+                    }
+                    "invalid_scalar_bool" => {
+                        assert!(matches!(error, ProtocolError::InvalidScalarBool { .. }))
+                    }
+                    "invalid_utf8" => assert!(matches!(error, ProtocolError::InvalidUtf8)),
+                    "non_finite_float" => {
+                        assert!(matches!(error, ProtocolError::NonFiniteFloat { .. }))
                     }
                     _ => {}
                 }
@@ -1302,4 +1388,335 @@ fn test_stale_generation_is_rejected() {
 
     let newer = header_with_generation(MSG_TYPE_PATCH_FRAME, 0, 6);
     assert!(decode_and_apply(&tree, &newer).is_ok());
+}
+
+// ── Typed scalar tag 25 ───────────────────────────────────────────────
+
+fn scalar_tree() -> Tree {
+    let cases: Vec<(u64, Vec<u8>)> = vec![
+        (2, scalar_string("initial")),
+        (3, scalar_bool(false)),
+        (4, scalar_int(7)),
+        (5, scalar_float(0.0)),
+    ];
+    let child_ids: Vec<u64> = cases.iter().map(|(id, _)| *id).collect();
+    let children: Vec<Vec<u8>> = cases
+        .iter()
+        .map(|(id, payload)| {
+            node_record(
+                *id,
+                NODE_SLIDER,
+                0,
+                &props(&[(FIELD_VALUE, payload.clone())]),
+                &[],
+                &[],
+            )
+        })
+        .collect();
+    let root = node_record(1, NODE_COLUMN, 0, &empty_props(), &child_ids, &children);
+    let mut bytes = header_with_generation(MSG_TYPE_FULL_TREE, 5, 7);
+    bytes.extend_from_slice(&root);
+    decode_full_tree(&bytes).unwrap()
+}
+
+#[test]
+fn test_scalar_value_round_trips_all_types() {
+    let cases: Vec<(u64, Vec<u8>, ScalarValue, &str)> = vec![
+        (
+            2,
+            scalar_string(""),
+            ScalarValue::String(String::new()),
+            "string",
+        ),
+        (
+            3,
+            scalar_string("héllo ✓"),
+            ScalarValue::String("héllo ✓".to_string()),
+            "string",
+        ),
+        (
+            4,
+            scalar_bool(false),
+            ScalarValue::Bool(false),
+            "bool",
+        ),
+        (5, scalar_bool(true), ScalarValue::Bool(true), "bool"),
+        (6, scalar_int(-42), ScalarValue::Int(-42), "int64"),
+        (
+            7,
+            scalar_int(5_000_000_000),
+            ScalarValue::Int(5_000_000_000),
+            "int64",
+        ),
+        (
+            8,
+            scalar_int(i64::MIN),
+            ScalarValue::Int(i64::MIN),
+            "int64",
+        ),
+        (
+            9,
+            scalar_int(i64::MAX),
+            ScalarValue::Int(i64::MAX),
+            "int64",
+        ),
+        (
+            10,
+            scalar_float(2.5),
+            ScalarValue::Float(2.5),
+            "float64",
+        ),
+        (
+            11,
+            scalar_float(-0.25),
+            ScalarValue::Float(-0.25),
+            "float64",
+        ),
+    ];
+
+    let child_ids: Vec<u64> = cases.iter().map(|(id, _, _, _)| *id).collect();
+    let children: Vec<Vec<u8>> = cases
+        .iter()
+        .map(|(id, payload, _, _)| {
+            node_record(
+                *id,
+                NODE_SLIDER,
+                0,
+                &props(&[(FIELD_VALUE, payload.clone())]),
+                &[],
+                &[],
+            )
+        })
+        .collect();
+    let root = node_record(1, NODE_COLUMN, 0, &empty_props(), &child_ids, &children);
+    let tree = decode_full_tree(&full_tree(&root, 11)).unwrap();
+
+    for (id, _, expected, kind) in cases {
+        let value = tree.nodes.get(&id).unwrap().props.value.as_ref().unwrap();
+        assert_eq!(value, &expected, "node {} value", id);
+        assert_eq!(value.kind_name(), kind, "node {} kind", id);
+    }
+
+    let sample = ScalarValue::Int(42);
+    assert_eq!(sample.as_i64(), Some(42));
+    assert_eq!(sample.as_f64(), None);
+    assert_eq!(sample.as_str(), None);
+    assert_eq!(sample.as_bool(), None);
+    assert_eq!(ScalarValue::Bool(true).as_bool(), Some(true));
+    assert_eq!(ScalarValue::Float(1.5).as_f64(), Some(1.5));
+    assert_eq!(ScalarValue::String("s".to_string()).as_str(), Some("s"));
+}
+
+#[test]
+fn test_scalar_patch_changes_types_and_merges() {
+    let mut tree = scalar_tree();
+    let mask = bit(FIELD_VALUE);
+    let bytes = frame(&[
+        op_patch_node(2, mask, &props(&[(FIELD_VALUE, scalar_bool(true))])),
+        op_patch_node(3, mask, &props(&[(FIELD_VALUE, scalar_string("patched"))])),
+        op_patch_node(4, mask, &props(&[(FIELD_VALUE, scalar_float(2.5))])),
+        op_patch_node(5, mask, &props(&[(FIELD_VALUE, scalar_int(-42))])),
+    ]);
+
+    apply_frame(&mut tree, &bytes).unwrap();
+
+    assert_eq!(
+        tree.nodes.get(&2).unwrap().props.value,
+        Some(ScalarValue::Bool(true))
+    );
+    assert_eq!(
+        tree.nodes.get(&3).unwrap().props.value,
+        Some(ScalarValue::String("patched".to_string()))
+    );
+    assert_eq!(
+        tree.nodes.get(&4).unwrap().props.value,
+        Some(ScalarValue::Float(2.5))
+    );
+    assert_eq!(
+        tree.nodes.get(&5).unwrap().props.value,
+        Some(ScalarValue::Int(-42))
+    );
+
+    // OP_SET_STYLE merges tag 25 while preserving untouched props.
+    let style = frame(&[
+        vec![OP_SET_STYLE]
+            .into_iter()
+            .chain(4u64.to_le_bytes())
+            .chain(props(&[
+                (FIELD_TEXT, b"kept".to_vec()),
+                (FIELD_VALUE, scalar_bool(false)),
+            ]))
+            .collect::<Vec<u8>>(),
+        op_update(5, &props(&[(FIELD_VALUE, scalar_string("replaced"))])),
+    ]);
+    apply_frame(&mut tree, &style).unwrap();
+    let node4 = tree.nodes.get(&4).unwrap();
+    assert_eq!(node4.props.text.as_deref(), Some("kept"));
+    assert_eq!(node4.props.value, Some(ScalarValue::Bool(false)));
+    let node5 = tree.nodes.get(&5).unwrap();
+    assert_eq!(
+        node5.props.value,
+        Some(ScalarValue::String("replaced".to_string()))
+    );
+
+    // Patch mask must include tag 25 for a scalar value change.
+    let wrong_mask = bit(FIELD_TEXT);
+    let bad_mask = frame(&[op_patch_node(
+        2,
+        wrong_mask,
+        &props(&[(FIELD_VALUE, scalar_int(1))]),
+    )]);
+    let err = decode_and_apply(&tree, &bad_mask).unwrap_err();
+    assert!(matches!(err, ProtocolError::FieldMaskMismatch { .. }));
+}
+
+fn scalar_node_with_payload(payload: Vec<u8>) -> Vec<u8> {
+    let node = node_record(
+        1,
+        NODE_SLIDER,
+        0,
+        &props(&[(FIELD_VALUE, payload)]),
+        &[],
+        &[],
+    );
+    full_tree(&node, 1)
+}
+
+#[test]
+fn test_malformed_scalar_payloads_are_rejected() {
+    let cases: Vec<(Vec<u8>, ProtocolError)> = vec![
+        (
+            vec![],
+            ProtocolError::InvalidScalarMarker {
+                tag: FIELD_VALUE,
+                marker: None,
+            },
+        ),
+        (
+            vec![0x7F, b'x'],
+            ProtocolError::InvalidScalarMarker {
+                tag: FIELD_VALUE,
+                marker: Some(0x7F),
+            },
+        ),
+        (
+            vec![SCALAR_MARKER_BOOL],
+            ProtocolError::InvalidScalarWidth {
+                tag: FIELD_VALUE,
+                marker: SCALAR_MARKER_BOOL,
+                len: 0,
+            },
+        ),
+        (
+            vec![SCALAR_MARKER_BOOL, 0, 1],
+            ProtocolError::InvalidScalarWidth {
+                tag: FIELD_VALUE,
+                marker: SCALAR_MARKER_BOOL,
+                len: 2,
+            },
+        ),
+        (
+            vec![SCALAR_MARKER_BOOL, 2],
+            ProtocolError::InvalidScalarBool {
+                tag: FIELD_VALUE,
+                value: 2,
+            },
+        ),
+        (
+            vec![SCALAR_MARKER_INT64, 1, 2, 3],
+            ProtocolError::InvalidScalarWidth {
+                tag: FIELD_VALUE,
+                marker: SCALAR_MARKER_INT64,
+                len: 3,
+            },
+        ),
+        (
+            vec![SCALAR_MARKER_FLOAT64, 0, 0, 0, 0, 0, 0, 0],
+            ProtocolError::InvalidScalarWidth {
+                tag: FIELD_VALUE,
+                marker: SCALAR_MARKER_FLOAT64,
+                len: 7,
+            },
+        ),
+        (
+            vec![SCALAR_MARKER_STRING, 0xFF, 0xFE],
+            ProtocolError::InvalidUtf8,
+        ),
+        (
+            scalar_float(f64::INFINITY),
+            ProtocolError::NonFiniteFloat { tag: FIELD_VALUE },
+        ),
+        (
+            scalar_float(f64::NEG_INFINITY),
+            ProtocolError::NonFiniteFloat { tag: FIELD_VALUE },
+        ),
+        (
+            scalar_float(f64::NAN),
+            ProtocolError::NonFiniteFloat { tag: FIELD_VALUE },
+        ),
+    ];
+
+    for (payload, expected) in cases {
+        let err = decode_full_tree(&scalar_node_with_payload(payload)).unwrap_err();
+        assert_eq!(err, expected);
+    }
+}
+
+#[test]
+fn test_failed_scalar_patch_is_transactional() {
+    let mut tree = scalar_tree();
+    let original_generation = tree.generation;
+    let original_values: Vec<(u64, Option<ScalarValue>)> = tree
+        .nodes
+        .iter()
+        .map(|(id, node)| (*id, node.props.value.clone()))
+        .collect();
+
+    let valid_op = op_patch_node(
+        2,
+        bit(FIELD_VALUE),
+        &props(&[(FIELD_VALUE, scalar_bool(true))]),
+    );
+    let malformed_op = op_patch_node(
+        3,
+        bit(FIELD_VALUE),
+        &props(&[(FIELD_VALUE, vec![0x7F, b'x'])]),
+    );
+    let bytes = frame(&[valid_op, malformed_op]);
+
+    let staged_err = decode_and_apply(&tree, &bytes).unwrap_err();
+    assert_eq!(
+        staged_err,
+        ProtocolError::InvalidScalarMarker {
+            tag: FIELD_VALUE,
+            marker: Some(0x7F),
+        }
+    );
+
+    let apply_err = apply_frame(&mut tree, &bytes).unwrap_err();
+    assert_eq!(apply_err, staged_err);
+
+    assert_eq!(tree.generation, original_generation);
+    let current_values: Vec<(u64, Option<ScalarValue>)> = tree
+        .nodes
+        .iter()
+        .map(|(id, node)| (*id, node.props.value.clone()))
+        .collect();
+    assert_eq!(current_values, original_values);
+    assert_eq!(
+        tree.nodes.get(&2).unwrap().props.value,
+        Some(ScalarValue::String("initial".to_string()))
+    );
+
+    // A later valid frame still applies cleanly after the failed one.
+    let next = frame(&[op_patch_node(
+        2,
+        bit(FIELD_VALUE),
+        &props(&[(FIELD_VALUE, scalar_int(99))]),
+    )]);
+    apply_frame(&mut tree, &next).unwrap();
+    assert_eq!(
+        tree.nodes.get(&2).unwrap().props.value,
+        Some(ScalarValue::Int(99))
+    );
 }

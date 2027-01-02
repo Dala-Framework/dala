@@ -142,6 +142,11 @@
 
 #define DALA_EVENT_BINDING_SIZE 9
 
+#define DALA_SCALAR_MARKER_STRING 0x01
+#define DALA_SCALAR_MARKER_BOOL 0x02
+#define DALA_SCALAR_MARKER_INT64 0x03
+#define DALA_SCALAR_MARKER_FLOAT64 0x04
+
 #define DALA_MAX_CHILDREN_PER_NODE 100000
 #define DALA_MAX_EVENTS_PAYLOAD 65535
 #define DALA_MAX_EVENTS_PER_NODE 1024
@@ -280,6 +285,16 @@ static inline const char *DalaFieldName(uint8_t tag) {
         case 130: return "color_interned";
         case 131: return "background_interned";
         default: return "";
+    }
+}
+
+static inline const char *DalaScalarTypeName(uint8_t marker) {
+    switch (marker) {
+        case 0x01: return "string";
+        case 0x02: return "bool";
+        case 0x03: return "int64";
+        case 0x04: return "float64";
+        default: return "unknown";
     }
 }
 

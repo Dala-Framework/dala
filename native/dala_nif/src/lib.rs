@@ -83,7 +83,7 @@ pub(crate) fn register_bluetooth_callbacks() {
             identifier: c_string(identifier),
             name: c_string(name),
             rssi: rssi as i32,
-            advertisement: c_string(advertisement_data),
+            advertisement: callbacks::parse_json_or_null(&c_string(advertisement_data)),
         });
     }
 
@@ -109,6 +109,112 @@ pub(crate) fn register_bluetooth_callbacks() {
         )));
     }
 
+    unsafe extern "C" fn state_changed_callback(state: *const libc::c_char) {
+        callbacks::deliver(callbacks::CallbackMessage::BluetoothStateChanged(c_string(
+            state,
+        )));
+    }
+
+    unsafe extern "C" fn services_discovered_callback(
+        identifier: *const libc::c_char,
+        services_json: *const libc::c_char,
+        error: *const libc::c_char,
+    ) {
+        let id = c_string(identifier);
+        let err = c_string(error);
+        if !err.is_empty() {
+            callbacks::deliver(callbacks::CallbackMessage::BluetoothOperationError {
+                identifier: id,
+                operation: "discover_services".to_string(),
+                error: err,
+            });
+            return;
+        }
+        let services = callbacks::parse_json_or_null(&c_string(services_json));
+        callbacks::deliver(callbacks::CallbackMessage::BluetoothServicesDiscovered {
+            identifier: id,
+            services,
+        });
+    }
+
+    unsafe extern "C" fn characteristic_read_callback(
+        identifier: *const libc::c_char,
+        service: *const libc::c_char,
+        characteristic: *const libc::c_char,
+        value: *const u8,
+        value_len: libc::size_t,
+        error: *const libc::c_char,
+    ) {
+        let id = c_string(identifier);
+        let svc = c_string(service);
+        let chr = c_string(characteristic);
+        let err = c_string(error);
+        if !err.is_empty() {
+            callbacks::deliver(callbacks::CallbackMessage::BluetoothOperationError {
+                identifier: id,
+                operation: "read_characteristic".to_string(),
+                error: err,
+            });
+            return;
+        }
+        let bytes = if value.is_null() || value_len == 0 {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(value, value_len).to_vec()
+        };
+        callbacks::deliver(callbacks::CallbackMessage::BluetoothCharacteristicRead {
+            identifier: id,
+            service_uuid: svc,
+            characteristic_uuid: chr,
+            value: bytes,
+        });
+    }
+
+    unsafe extern "C" fn characteristic_written_callback(
+        identifier: *const libc::c_char,
+        service: *const libc::c_char,
+        characteristic: *const libc::c_char,
+        error: *const libc::c_char,
+    ) {
+        let id = c_string(identifier);
+        let svc = c_string(service);
+        let chr = c_string(characteristic);
+        let err = c_string(error);
+        if !err.is_empty() {
+            callbacks::deliver(callbacks::CallbackMessage::BluetoothOperationError {
+                identifier: id,
+                operation: "write_characteristic".to_string(),
+                error: err,
+            });
+            return;
+        }
+        callbacks::deliver(callbacks::CallbackMessage::BluetoothCharacteristicWritten {
+            identifier: id,
+            service_uuid: svc,
+            characteristic_uuid: chr,
+        });
+    }
+
+    unsafe extern "C" fn characteristic_notified_callback(
+        identifier: *const libc::c_char,
+        service: *const libc::c_char,
+        characteristic: *const libc::c_char,
+        value: *const u8,
+        value_len: libc::size_t,
+    ) {
+        let bytes = if value.is_null() || value_len == 0 {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(value, value_len).to_vec()
+        };
+        callbacks::deliver(callbacks::CallbackMessage::BluetoothNotificationReceived {
+            identifier: c_string(identifier),
+            service_uuid: c_string(service),
+            characteristic_uuid: c_string(characteristic),
+            value: bytes,
+        });
+    }
+
     // Register callbacks with Objective-C
     extern "C" {
         fn DalaBluetoothSetDeviceFoundCallback(
@@ -128,6 +234,39 @@ pub(crate) fn register_bluetooth_callbacks() {
         fn DalaBluetoothSetDeviceDisconnectedCallback(
             callback: unsafe extern "C" fn(*const libc::c_char),
         );
+        fn DalaBluetoothSetStateChangedCallback(
+            callback: unsafe extern "C" fn(*const libc::c_char),
+        );
+        fn DalaBluetoothSetServicesDiscoveredCallback(
+            callback: unsafe extern "C" fn(*const libc::c_char, *const libc::c_char, *const libc::c_char),
+        );
+        fn DalaBluetoothSetCharacteristicReadCallback(
+            callback: unsafe extern "C" fn(
+                *const libc::c_char,
+                *const libc::c_char,
+                *const libc::c_char,
+                *const u8,
+                libc::size_t,
+                *const libc::c_char,
+            ),
+        );
+        fn DalaBluetoothSetCharacteristicWrittenCallback(
+            callback: unsafe extern "C" fn(
+                *const libc::c_char,
+                *const libc::c_char,
+                *const libc::c_char,
+                *const libc::c_char,
+            ),
+        );
+        fn DalaBluetoothSetCharacteristicNotifiedCallback(
+            callback: unsafe extern "C" fn(
+                *const libc::c_char,
+                *const libc::c_char,
+                *const libc::c_char,
+                *const u8,
+                libc::size_t,
+            ),
+        );
     }
 
     unsafe {
@@ -135,6 +274,11 @@ pub(crate) fn register_bluetooth_callbacks() {
         DalaBluetoothSetDeviceConnectedCallback(device_connected_callback);
         DalaBluetoothSetDeviceConnectFailedCallback(device_connect_failed_callback);
         DalaBluetoothSetDeviceDisconnectedCallback(device_disconnected_callback);
+        DalaBluetoothSetStateChangedCallback(state_changed_callback);
+        DalaBluetoothSetServicesDiscoveredCallback(services_discovered_callback);
+        DalaBluetoothSetCharacteristicReadCallback(characteristic_read_callback);
+        DalaBluetoothSetCharacteristicWrittenCallback(characteristic_written_callback);
+        DalaBluetoothSetCharacteristicNotifiedCallback(characteristic_notified_callback);
     }
 }
 

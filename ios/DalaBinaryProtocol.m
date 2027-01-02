@@ -2,19 +2,173 @@
 
 #import "DalaBinaryProtocol.h"
 #import "DalaProtocol.h"
+#import <math.h>
 
 NSErrorDomain const DalaBinaryProtocolErrorDomain = @"DalaBinaryProtocolErrorDomain";
+NSErrorUserInfoKey const DalaBinaryProtocolErrorKindKey = @"DalaBinaryProtocolErrorKind";
 
-static NSError *DalaProtocolError(NSString *message) {
+static NSError *DalaProtocolError(NSString * _Nullable kind, NSString *message) {
+    NSMutableDictionary *userInfo =
+        [NSMutableDictionary dictionaryWithObject:message forKey:NSLocalizedDescriptionKey];
+    if (kind) userInfo[DalaBinaryProtocolErrorKindKey] = kind;
     return [NSError errorWithDomain:DalaBinaryProtocolErrorDomain
                                code:1
-                           userInfo:@{NSLocalizedDescriptionKey: message}];
+                           userInfo:userInfo];
 }
 
 static BOOL fail(NSError * _Nullable * _Nullable error, NSString *message) {
-    if (error) *error = DalaProtocolError(message);
+    if (error) *error = DalaProtocolError(nil, message);
     return NO;
 }
+
+static BOOL fail_kind(NSError * _Nullable * _Nullable error, NSString *kind,
+                      NSString *message) {
+    if (error) *error = DalaProtocolError(kind, message);
+    return NO;
+}
+
+@implementation DalaScalar {
+    NSString *_stringValue;
+    BOOL _boolValue;
+    int64_t _int64Value;
+    double _float64Value;
+}
+
+- (instancetype)initWithKind:(DalaScalarKind)kind
+                     string:(NSString * _Nullable)stringValue
+                       bool:(BOOL)boolValue
+                      int64:(int64_t)int64Value
+                    float64:(double)float64Value {
+    if ((self = [super init])) {
+        _kind = kind;
+        _stringValue = [stringValue copy];
+        _boolValue = boolValue;
+        _int64Value = int64Value;
+        _float64Value = float64Value;
+    }
+    return self;
+}
+
++ (instancetype)scalarWithString:(NSString *)value {
+    return [[self alloc] initWithKind:DalaScalarKindString
+                               string:value
+                                 bool:NO
+                                int64:0
+                              float64:0.0];
+}
+
++ (instancetype)scalarWithBool:(BOOL)value {
+    return [[self alloc] initWithKind:DalaScalarKindBool
+                               string:nil
+                                 bool:value
+                                int64:0
+                              float64:0.0];
+}
+
++ (instancetype)scalarWithInt64:(int64_t)value {
+    return [[self alloc] initWithKind:DalaScalarKindInt64
+                               string:nil
+                                 bool:NO
+                                int64:value
+                              float64:0.0];
+}
+
++ (nullable instancetype)scalarWithFloat64:(double)value {
+    if (!isfinite(value)) return nil;
+    if (value == 0.0) value = 0.0;
+    return [[self alloc] initWithKind:DalaScalarKindFloat64
+                               string:nil
+                                 bool:NO
+                                int64:0
+                              float64:value];
+}
+
+- (uint8_t)marker {
+    return (uint8_t)self.kind;
+}
+
+- (NSString *)kindName {
+    switch (self.kind) {
+        case DalaScalarKindString: return @"string";
+        case DalaScalarKindBool: return @"bool";
+        case DalaScalarKindInt64: return @"int64";
+        case DalaScalarKindFloat64: return @"float64";
+    }
+    return @"unknown";
+}
+
+- (BOOL)isString { return self.kind == DalaScalarKindString; }
+- (BOOL)isBool { return self.kind == DalaScalarKindBool; }
+- (BOOL)isInt64 { return self.kind == DalaScalarKindInt64; }
+- (BOOL)isFloat64 { return self.kind == DalaScalarKindFloat64; }
+
+- (nullable NSString *)asString {
+    return self.kind == DalaScalarKindString ? _stringValue : nil;
+}
+
+- (BOOL)asBoolWithDefault:(BOOL)fallback {
+    return self.kind == DalaScalarKindBool ? _boolValue : fallback;
+}
+
+- (int64_t)asInt64WithDefault:(int64_t)fallback {
+    return self.kind == DalaScalarKindInt64 ? _int64Value : fallback;
+}
+
+- (double)asDoubleWithDefault:(double)fallback {
+    if (self.kind == DalaScalarKindFloat64) return _float64Value;
+    if (self.kind == DalaScalarKindInt64) return (double)_int64Value;
+    return fallback;
+}
+
+- (id)copyWithZone:(NSZone * _Nullable)zone {
+    (void)zone;
+    return self;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[DalaScalar class]]) return NO;
+    DalaScalar *other = (DalaScalar *)object;
+    if (self.kind != other.kind) return NO;
+    switch (self.kind) {
+        case DalaScalarKindString:
+            return self->_stringValue == other->_stringValue ||
+                [self->_stringValue isEqualToString:other->_stringValue];
+        case DalaScalarKindBool:
+            return self->_boolValue == other->_boolValue;
+        case DalaScalarKindInt64:
+            return self->_int64Value == other->_int64Value;
+        case DalaScalarKindFloat64:
+            return self->_float64Value == other->_float64Value;
+    }
+    return NO;
+}
+
+- (NSUInteger)hash {
+    switch (self.kind) {
+        case DalaScalarKindString:
+            return [self->_stringValue hash] ^ (NSUInteger)self.kind;
+        case DalaScalarKindBool:
+            return (self->_boolValue ? 1231 : 1237) ^ (NSUInteger)self.kind;
+        case DalaScalarKindInt64:
+            return (NSUInteger)self->_int64Value ^ (NSUInteger)self.kind;
+        case DalaScalarKindFloat64:
+            return [@(self->_float64Value) hash] ^ (NSUInteger)self.kind;
+    }
+    return (NSUInteger)self.kind;
+}
+
+- (NSString *)description {
+    switch (self.kind) {
+        case DalaScalarKindString: return self->_stringValue ?: @"";
+        case DalaScalarKindBool: return self->_boolValue ? @"true" : @"false";
+        case DalaScalarKindInt64: return [NSString stringWithFormat:@"%lld", self->_int64Value];
+        case DalaScalarKindFloat64: return [NSString stringWithFormat:@"%g", self->_float64Value];
+    }
+    return @"";
+}
+
+@end
 
 // ── Bounds-checked little-endian readers ──────────────────────────────
 
@@ -51,6 +205,7 @@ static BOOL read_u32(const uint8_t *bytes, NSUInteger length, NSUInteger *i,
     return YES;
 }
 
+
 static BOOL read_u64(const uint8_t *bytes, NSUInteger length, NSUInteger *i,
                      uint64_t *out) {
     const uint8_t *p = NULL;
@@ -60,22 +215,6 @@ static BOOL read_u64(const uint8_t *bytes, NSUInteger length, NSUInteger *i,
         value = (value << 8) | p[k];
     }
     *out = value;
-    return YES;
-}
-
-static BOOL read_i32(const uint8_t *bytes, NSUInteger length, NSUInteger *i,
-                     int32_t *out) {
-    uint32_t raw = 0;
-    if (!read_u32(bytes, length, i, &raw)) return NO;
-    *out = (int32_t)raw;
-    return YES;
-}
-
-static BOOL read_f32(const uint8_t *bytes, NSUInteger length, NSUInteger *i,
-                     float *out) {
-    uint32_t raw = 0;
-    if (!read_u32(bytes, length, i, &raw)) return NO;
-    memcpy(out, &raw, sizeof(float));
     return YES;
 }
 
@@ -138,6 +277,68 @@ static BOOL parse_header(const uint8_t *bytes, NSUInteger length, NSUInteger *i,
 
 // ── Property decoding ────────────────────────────────────────────────
 
+static DalaScalar * _Nullable decode_scalar(const uint8_t *payload, NSUInteger len,
+                                            NSError * _Nullable * _Nullable error) {
+    if (len == 0) {
+        fail_kind(error, @"invalid_scalar_marker", @"missing scalar marker for tag 25");
+        return nil;
+    }
+    uint8_t marker = payload[0];
+    switch (marker) {
+        case DALA_SCALAR_MARKER_STRING: {
+            NSData *data = [NSData dataWithBytes:payload + 1 length:len - 1];
+            NSString *value = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+            if (!value) {
+                fail_kind(error, @"invalid_utf8", @"invalid UTF-8 scalar string for tag 25");
+                return nil;
+            }
+            return [DalaScalar scalarWithString:value];
+        }
+        case DALA_SCALAR_MARKER_BOOL: {
+            if (len != 2) {
+                fail_kind(error, @"invalid_scalar_width",
+                          [NSString stringWithFormat:@"invalid scalar bool width %lu for tag 25",
+                           (unsigned long)(len - 1)]);
+                return nil;
+            }
+            if (payload[1] > 1) {
+                fail_kind(error, @"invalid_scalar_bool",
+                          [NSString stringWithFormat:@"invalid scalar bool byte %u for tag 25",
+                           payload[1]]);
+                return nil;
+            }
+            return [DalaScalar scalarWithBool:payload[1] == 1];
+        }
+        case DALA_SCALAR_MARKER_INT64:
+        case DALA_SCALAR_MARKER_FLOAT64: {
+            if (len != 9) {
+                fail_kind(error, @"invalid_scalar_width",
+                          [NSString stringWithFormat:@"invalid scalar width %lu for tag 25",
+                           (unsigned long)(len - 1)]);
+                return nil;
+            }
+            uint64_t raw = 0;
+            for (int k = 7; k >= 0; k--) {
+                raw = (raw << 8) | payload[1 + k];
+            }
+            if (marker == DALA_SCALAR_MARKER_INT64) {
+                return [DalaScalar scalarWithInt64:(int64_t)raw];
+            }
+            double value = 0.0;
+            memcpy(&value, &raw, sizeof(value));
+            if (!isfinite(value)) {
+                fail_kind(error, @"non_finite_float", @"non-finite float64 scalar for tag 25");
+                return nil;
+            }
+            return [DalaScalar scalarWithFloat64:value];
+        }
+        default:
+            fail_kind(error, @"invalid_scalar_marker",
+                      [NSString stringWithFormat:@"invalid scalar marker %u for tag 25", marker]);
+            return nil;
+    }
+}
+
 static BOOL decode_props(const uint8_t *bytes, NSUInteger length, NSUInteger *i,
                          NSDictionary<NSNumber *, NSString *> *strings,
                          NSMutableDictionary **outProps,
@@ -193,10 +394,13 @@ static BOOL decode_props(const uint8_t *bytes, NSUInteger length, NSUInteger *i,
         if (tag == DALA_FIELD_TEXT || tag == DALA_FIELD_TITLE ||
             tag == DALA_FIELD_COLOR || tag == DALA_FIELD_BACKGROUND ||
             tag == DALA_FIELD_LABEL || tag == DALA_FIELD_URL ||
-            tag == DALA_FIELD_PLACEHOLDER || tag == DALA_FIELD_VALUE) {
+            tag == DALA_FIELD_PLACEHOLDER) {
             NSData *data = [NSData dataWithBytes:payload length:len];
             value = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-            if (!value) return fail(error, @"invalid UTF-8 property");
+            if (!value) return fail_kind(error, @"invalid_utf8", @"invalid UTF-8 property");
+        } else if (tag == DALA_FIELD_VALUE) {
+            value = decode_scalar(payload, len, error);
+            if (!value) return NO;
         } else if (tag == DALA_FIELD_WIDTH || tag == DALA_FIELD_HEIGHT ||
                    tag == DALA_FIELD_PADDING || tag == DALA_FIELD_FLEX_GROW ||
                    tag == DALA_FIELD_THICKNESS || tag == DALA_FIELD_FIXED_SIZE) {

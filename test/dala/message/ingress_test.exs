@@ -48,7 +48,8 @@ defmodule Dala.Message.IngressTest do
       {{:location, :error, :denied}, :location, :error, :denied},
       {{:motion, %{ax: 0.1}}, :motion, :update, %{ax: 0.1}},
       {{:biometric, :success}, :biometric, :success, nil},
-      {{:nfc, :tag, %{tech: "Ndef"}}, :nfc, :tag, %{tech: "Ndef"}},
+      {{:nfc, :tag, %{tech: "Ndef", raw: "https://example.com"}}, :nfc, :tag,
+       %{tech: "Ndef", raw: "https://example.com", parsed: Dala.Ui.Scan.parse("https://example.com")}},
       {{:webview, :message, %{"event" => "tap"}}, :webview, :message, %{"event" => "tap"}},
       {{:alert, :confirmed_delete}, :alert, :confirmed_delete, nil},
       {{:notification, %{id: "n1"}}, :notifications, :received, %{id: "n1"}},
@@ -56,7 +57,10 @@ defmodule Dala.Message.IngressTest do
       {{:settings, :changed, {"theme", "dark"}}, :settings, :changed, {"theme", "dark"}},
       {{:linking, :url, "https://example.com"}, :linking, :url, "https://example.com"},
       {{:bluetooth, :state_changed, :powered_on}, :bluetooth, :state_changed, :powered_on},
+      {{:bluetooth, :operation_error, %{id: "dev", operation: "read", error: "timeout"}}, :bluetooth,
+       :operation_error, %{id: "dev", operation: "read", error: "timeout"}},
       {{:wifi, :state_changed, %{connected: true}}, :wifi, :state_changed, %{connected: true}},
+      {{:wifi, :scan_error, %{error: "unsupported"}}, :wifi, :scan_error, %{error: "unsupported"}},
       {{:clipboard, :ok, "text"}, :clipboard, :ok, "text"},
       {{:clipboard, :empty}, :clipboard, :empty, nil}
     ]
@@ -125,5 +129,34 @@ defmodule Dala.Message.IngressTest do
     legacy = {:permission, :camera, :granted}
     assert Ingress.legacy_message(legacy) == legacy
     assert {:unknown, :unknown, []} = Ingress.legacy_message({:dala_file_result, nil, nil, "[]"})
+  end
+
+  test "enriches NFC tag events with parsed scan data" do
+    legacy = {:nfc, :tag, %{tech: "Ndef", raw: "tel:+1234567890"}}
+
+    assert {:ok, {:nfc, :tag, payload}, %Message{} = msg} = Ingress.normalize(legacy)
+    assert payload.tech == "Ndef"
+    assert payload.raw == "tel:+1234567890"
+    assert payload.parsed.type == :phone
+    assert payload.parsed.value == %{number: "+1234567890"}
+    assert msg.channel == {:platform, :nfc}
+    assert msg.event == :tag
+  end
+
+  test "normalizes native service error events" do
+    assert {:ok, msg} = Ingress.classify({:nfc, :error, %{reason: "cancelled"}})
+    assert msg.channel == {:platform, :nfc}
+    assert msg.event == :error
+    assert msg.payload == %{reason: "cancelled"}
+
+    assert {:ok, msg} = Ingress.classify({:wifi, :scan_error, %{error: "unsupported"}})
+    assert msg.channel == {:platform, :wifi}
+    assert msg.event == :scan_error
+  end
+
+  test "unknown or malformed messages pass through safely" do
+    assert :passthrough = Ingress.classify({:unknown_subsystem, :wat, %{}})
+    assert :passthrough = Ingress.classify("nope")
+    assert :passthrough = Ingress.normalize({:mystery, 1, 2, 3})
   end
 end

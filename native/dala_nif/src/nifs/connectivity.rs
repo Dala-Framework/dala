@@ -3,7 +3,7 @@
 
 use crate::common::*;
 use crate::{atom, ok};
-use rustler::{Binary, Env, NifResult, Term};
+use rustler::{Binary, Encoder, Env, NifResult, Term};
 
 #[rustler::nif(schedule = "DirtyCpu")]
 fn bluetooth_state<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
@@ -207,8 +207,10 @@ fn wifi_current_network<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
 
 #[rustler::nif(schedule = "DirtyCpu")]
 fn wifi_scan<'a>(env: Env<'a>) -> NifResult<Term<'a>> {
-    platform_wifi_scan();
-    ok(env)
+    match platform_wifi_scan() {
+        Ok(()) => ok(env),
+        Err(reason) => Ok((atom(env, "error"), atom(env, reason)).encode(env)),
+    }
 }
 
 #[rustler::nif(schedule = "DirtyCpu")]

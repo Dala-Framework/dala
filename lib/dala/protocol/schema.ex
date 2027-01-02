@@ -37,6 +37,7 @@ defmodule Dala.Protocol.Schema do
     validate_header!(schema)
     validate_kinds!(schema)
     validate_property_tags!(schema)
+    validate_scalar_markers!(schema)
     validate_event_kinds!(schema)
     validate_event_encoding!(schema)
     validate_limits!(schema)
@@ -90,7 +91,7 @@ defmodule Dala.Protocol.Schema do
       raise "duplicate property names or aliases"
     end
 
-    valid_types = ~w(string f32 i32 u16 u64 bool enum8 json)
+    valid_types = ~w(string f32 i32 u16 u64 bool enum8 json scalar)
 
     Enum.each(tags, fn tag ->
       unless tag["type"] in valid_types do
@@ -101,6 +102,27 @@ defmodule Dala.Protocol.Schema do
         raise "enum8 tag #{tag["tag"]} missing values"
       end
     end)
+  end
+
+  defp validate_scalar_markers!(schema) do
+    markers = schema["scalar_markers"] || raise "schema missing scalar_markers"
+    names = ~w(string bool int64 float64)
+
+    if MapSet.new(Map.keys(markers)) != MapSet.new(names) do
+      raise "scalar_markers must define exactly #{Enum.join(names, ", ")}"
+    end
+
+    values = Enum.map(names, fn name -> Map.fetch!(markers, name) end)
+
+    Enum.each(Enum.zip(names, values), fn {name, value} ->
+      unless is_integer(value) and value >= 1 and value <= 255 do
+        raise "scalar marker #{name} must be a non-zero u8"
+      end
+    end)
+
+    if length(Enum.uniq(values)) != length(values) do
+      raise "scalar markers must be unique"
+    end
   end
 
   defp validate_event_kinds!(schema) do
@@ -157,6 +179,9 @@ defmodule Dala.Protocol.Schema do
 
   @spec property_types(t()) :: %{non_neg_integer() => String.t()}
   def property_types(schema), do: Map.new(schema["property_tags"], &{&1["tag"], &1["type"]})
+
+  @spec scalar_markers(t()) :: %{String.t() => non_neg_integer()}
+  def scalar_markers(schema), do: schema["scalar_markers"]
 
   @spec property_by_tag(t()) :: %{non_neg_integer() => map()}
   def property_by_tag(schema), do: Map.new(schema["property_tags"], &{&1["tag"], &1})

@@ -24,10 +24,20 @@ if (localPropsFile.exists()) localProps.load(localPropsFile.newDataInputStream()
 
 def dalaOtpRelease     = localProps.getProperty('dala.otp_release',      System.getenv('DALA_ANDROID_OTP_RELEASE')      ?: '')
 def dalaOtpReleaseArm32 = localProps.getProperty('dala.otp_release_arm32', System.getenv('DALA_ANDROID_OTP_RELEASE_ARM32') ?: dalaOtpRelease)
+def dalaOtpReleaseX86_64 = localProps.getProperty('dala.otp_release_x86_64', System.getenv('DALA_ANDROID_OTP_RELEASE_X86_64') ?: '')
+def dalaOtpReleaseX86   = localProps.getProperty('dala.otp_release_x86',    System.getenv('DALA_ANDROID_OTP_RELEASE_X86')    ?: '')
 def dalaDir             = localProps.getProperty('dala.dala_dir',           System.getenv('DALA_DIR')                       ?: '')
 
-// Auto-detect ERTS version from the OTP release directory (arm64 is canonical).
-def ertsVsn = new File(dalaOtpRelease).listFiles()
+def dalaAndroidAbis = (localProps.getProperty('dala.android_abis', System.getenv('DALA_ANDROID_ABIS') ?: 'arm64-v8a')
+    .split(/[ ,]+/)
+    .findAll { it?.trim() })
+if (dalaAndroidAbis.isEmpty()) {
+    dalaAndroidAbis = ['arm64-v8a']
+}
+
+// Auto-detect ERTS version from the first available OTP release directory.
+def ertsSource = [dalaOtpRelease, dalaOtpReleaseArm32, dalaOtpReleaseX86_64, dalaOtpReleaseX86].find { it && new File(it).exists() } ?: dalaOtpRelease
+def ertsVsn = new File(ertsSource).listFiles()
     ?.find { it.name.startsWith('erts-') }?.name ?: 'erts-16.3'
 
 android {
@@ -41,13 +51,15 @@ android {
         versionCode 1
         versionName "1.0"
 
-        ndk { abiFilters 'arm64-v8a' }
+        ndk { abiFilters(*dalaAndroidAbis) }
 
         externalNativeBuild {
             cmake {
                 arguments "-DANDROID_STL=c++_static",
                           "-DOTP_RELEASE=${dalaOtpRelease}",
                           "-DOTP_RELEASE_ARM32=${dalaOtpReleaseArm32}",
+                          "-DOTP_RELEASE_X86_64=${dalaOtpReleaseX86_64}",
+                          "-DOTP_RELEASE_X86=${dalaOtpReleaseX86}",
                           "-DERTS_VSN=${ertsVsn}",
                           "-DDALA_DIR=${dalaDir}"
             }

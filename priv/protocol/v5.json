@@ -442,7 +442,7 @@
       "aliases": [
         "selected_value"
       ],
-      "type": "string"
+      "type": "scalar"
     },
     {
       "tag": 26,
@@ -493,6 +493,12 @@
     "count_type": "u16",
     "entry": "[u8 tag][u16 byte_len][payload]",
     "payload_type_source": "property_tags"
+  },
+  "scalar_markers": {
+    "string": 1,
+    "bool": 2,
+    "int64": 3,
+    "float64": 4
   },
   "field_mask": {
     "width_bits": 64,

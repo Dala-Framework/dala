@@ -99,59 +99,10 @@ extension View {
     }
 }
 
-// Allow DalaNode to be used as ForEach identity (NSObject provides hash/isEqual).
+// Allow DalaNode to be used as ForEach identity using the stable protocol node ID.
+// NSObject's inherited Equatable conformance delegates to DalaNode's -isEqual:.
 extension DalaNode: Identifiable {
-    public var id: ObjectIdentifier { ObjectIdentifier(self) }
-}
-
-// Equatable conformance for SwiftUI diffing optimization.
-// SwiftUI uses Equatable to skip re-rendering unchanged subtrees.
-// We compare the properties that actually affect rendering.
-extension DalaNode: Equatable {
-    public static func == (lhs: DalaNode, rhs: DalaNode) -> Bool {
-        // Fast path: same object
-        if lhs === rhs { return true }
-        // Compare identity and core rendering properties
-        guard lhs.nodeType == rhs.nodeType,
-              lhs.nodeId == rhs.nodeId,
-              lhs.text == rhs.text,
-              lhs.textSize == rhs.textSize,
-              lhs.textColor == rhs.textColor,
-              lhs.backgroundColor == rhs.backgroundColor,
-              lhs.cornerRadius == rhs.cornerRadius,
-              lhs.borderWidth == rhs.borderWidth,
-              lhs.borderColor == rhs.borderColor,
-              lhs.paddingTop == rhs.paddingTop,
-              lhs.paddingBottom == rhs.paddingBottom,
-              lhs.paddingLeft == rhs.paddingLeft,
-              lhs.paddingRight == rhs.paddingRight,
-              lhs.fillWidth == rhs.fillWidth,
-              lhs.fixedWidth == rhs.fixedWidth,
-              lhs.fixedHeight == rhs.fixedHeight,
-              lhs.iconName == rhs.iconName,
-              lhs.src == rhs.src,
-              lhs.placeholder == rhs.placeholder,
-              lhs.value == rhs.value,
-              lhs.thickness == rhs.thickness,
-              lhs.axis == rhs.axis,
-              lhs.showIndicator == rhs.showIndicator,
-              lhs.letterSpacing == rhs.letterSpacing,
-              lhs.videoAutoplay == rhs.videoAutoplay,
-              lhs.videoLoop == rhs.videoLoop,
-              lhs.videoControls == rhs.videoControls,
-              lhs.cameraFacing == rhs.cameraFacing,
-              (lhs.onTap != nil) == (rhs.onTap != nil) else {
-            return false
-        }
-        // Compare children count (fast check before recursive comparison)
-        if lhs.childNodes.count != rhs.childNodes.count { return false }
-        // For performance, only compare child IDs (not full equality)
-        // Full equality would cause O(n²) comparisons in deep trees
-        for (lhsChild, rhsChild) in zip(lhs.childNodes, rhs.childNodes) {
-            if lhsChild.nodeId != rhsChild.nodeId { return false }
-        }
-        return true
-    }
+    public var id: String { nodeId }
 }
 
 // Logical icon name → SF Symbol. Logical names are platform-agnostic so the
@@ -288,6 +239,24 @@ extension DalaNode {
 
 // ── Recursive node renderer ────────────────────────────────────────────────
 
+/// Safe renderer for node kinds this client does not explicitly support.
+private struct DalaUnknownNodeView: View {
+    let node: DalaNode
+
+    var body: some View {
+        VStack(alignment: node.swiftUIHorizontalAlignment, spacing: node.gap) {
+            ForEach(node.childNodes) { child in
+                DalaNodeView(node: child)
+            }
+        }
+        .frame(maxWidth: node.fillWidth ? .infinity : nil, alignment: node.swiftUIAlignment)
+        .padding(node.paddingEdgeInsets)
+        .background(node.backgroundColor.map { Color($0) } ?? Color.clear)
+        .clipShape(RoundedRectangle(cornerRadius: node.cornerRadius))
+        .ifLet(node.accessibilityId) { view, id in view.accessibilityIdentifier(id) }
+    }
+}
+
 struct DalaNodeView: View, Equatable {
     let node: DalaNode
 
@@ -311,7 +280,10 @@ struct DalaNodeView: View, Equatable {
                 .background(node.backgroundColor.map { Color($0) } ?? Color.clear)
                 .clipShape(RoundedRectangle(cornerRadius: node.cornerRadius))
                 .ifLet(node.onTap) { view, tap in
-                    view.contentShape(Rectangle()).onTapGesture { tap() }
+                    view.contentShape(Rectangle()).onTapGesture {
+                        guard !node.disabled else { return }
+                        tap()
+                    }
                 }
                 .dalaGestures(node)
                 // Use drawingGroup for columns with many children to improve performance
@@ -329,7 +301,10 @@ struct DalaNodeView: View, Equatable {
                 .background(node.backgroundColor.map { Color($0) } ?? Color.clear)
                 .clipShape(RoundedRectangle(cornerRadius: node.cornerRadius))
                 .ifLet(node.onTap) { view, tap in
-                    view.contentShape(Rectangle()).onTapGesture { tap() }
+                    view.contentShape(Rectangle()).onTapGesture {
+                        guard !node.disabled else { return }
+                        tap()
+                    }
                 }
                 .dalaGestures(node)
                 // Use drawingGroup for rows with many children
@@ -360,7 +335,10 @@ struct DalaNodeView: View, Equatable {
                         .allowsHitTesting(false)
                 )
                 .ifLet(node.onTap) { view, tap in
-                    view.contentShape(Rectangle()).onTapGesture { tap() }
+                    view.contentShape(Rectangle()).onTapGesture {
+                        guard !node.disabled else { return }
+                        tap()
+                    }
                 }
                 .dalaGestures(node)
                 // Use drawingGroup for boxes with many children
@@ -400,13 +378,14 @@ struct DalaNodeView: View, Equatable {
                     .dalaGestures(node)
 
             case .button:
-                Button(action: { node.onTap?() }) {
+                Button(action: { guard !node.disabled else { return }; node.onTap?() }) {
                     Text(node.text ?? "")
                         .font(node.resolvedFont)
                         .foregroundColor(node.textColor.map { Color($0) } ?? Color.primary)
                         .lineLimit(1)
                         .frame(maxWidth: node.fillWidth ? .infinity : nil)
                 }
+                .disabled(node.disabled)
                 .padding(node.paddingEdgeInsets)
                 .background(node.backgroundColor.map { Color($0) } ?? Color.clear)
                 .clipShape(RoundedRectangle(cornerRadius: node.cornerRadius))
@@ -577,7 +556,10 @@ struct DalaNodeView: View, Equatable {
                 .background(node.backgroundColor.map { Color($0) } ?? Color.clear)
                 .clipShape(RoundedRectangle(cornerRadius: node.cornerRadius))
                 .ifLet(node.onTap) { view, tap in
-                    view.contentShape(Rectangle()).onTapGesture { tap() }
+                    view.contentShape(Rectangle()).onTapGesture {
+                        guard !node.disabled else { return }
+                        tap()
+                    }
                 }
                 .ifLet(node.accessibilityId) { view, id in view.accessibilityIdentifier(id) }
 
@@ -592,7 +574,10 @@ struct DalaNodeView: View, Equatable {
                 .background(node.backgroundColor.map { Color($0) } ?? Color.clear)
                 .clipShape(RoundedRectangle(cornerRadius: node.cornerRadius))
                 .ifLet(node.onTap) { view, tap in
-                    view.contentShape(Rectangle()).onTapGesture { tap() }
+                    view.contentShape(Rectangle()).onTapGesture {
+                        guard !node.disabled else { return }
+                        tap()
+                    }
                 }
                 .ifLet(node.accessibilityId) { view, id in view.accessibilityIdentifier(id) }
 
@@ -617,7 +602,10 @@ struct DalaNodeView: View, Equatable {
                 .background(node.backgroundColor.map { Color($0) } ?? Color(UIColor.secondarySystemBackground))
                 .clipShape(RoundedRectangle(cornerRadius: node.cornerRadius > 0 ? node.cornerRadius : 12))
                 .ifLet(node.onTap) { view, tap in
-                    view.contentShape(Rectangle()).onTapGesture { tap() }
+                    view.contentShape(Rectangle()).onTapGesture {
+                        guard !node.disabled else { return }
+                        tap()
+                    }
                 }
                 .ifLet(node.accessibilityId) { view, id in view.accessibilityIdentifier(id) }
 
@@ -646,7 +634,10 @@ struct DalaNodeView: View, Equatable {
                 .background(node.backgroundColor.map { Color($0) } ?? Color(UIColor.systemGray5))
                 .clipShape(Capsule())
                 .ifLet(node.onTap) { view, tap in
-                    view.contentShape(Rectangle()).onTapGesture { tap() }
+                    view.contentShape(Rectangle()).onTapGesture {
+                        guard !node.disabled else { return }
+                        tap()
+                    }
                 }
                 .ifLet(node.accessibilityId) { view, id in view.accessibilityIdentifier(id) }
 
@@ -657,11 +648,12 @@ struct DalaNodeView: View, Equatable {
                         .foregroundColor(.white)
                     Spacer()
                     if let action = node.iconName {
-                        Button(action: { node.onTap?() }) {
+                        Button(action: { guard !node.disabled else { return }; node.onTap?() }) {
                             Text(action)
                                 .font(.system(size: 14, weight: .bold))
                                 .foregroundColor(Color.yellow)
                         }
+                        .disabled(node.disabled)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -672,7 +664,7 @@ struct DalaNodeView: View, Equatable {
                 .ifLet(node.accessibilityId) { view, id in view.accessibilityIdentifier(id) }
 
             case .fab:
-                Button(action: { node.onTap?() }) {
+                Button(action: { guard !node.disabled else { return }; node.onTap?() }) {
                     if let icon = node.iconName {
                         Image(systemName: sfSymbolName(icon))
                             .font(.system(size: 24))
@@ -683,6 +675,7 @@ struct DalaNodeView: View, Equatable {
                             .foregroundColor(.white)
                     }
                 }
+                .disabled(node.disabled)
                 .frame(width: 56, height: 56)
                 .background(node.backgroundColor.map { Color($0) } ?? Color.accentColor)
                 .clipShape(Circle())
@@ -710,13 +703,21 @@ struct DalaNodeView: View, Equatable {
             case .segmentedButton:
                 HStack(spacing: 0) {
                     ForEach(Array(node.childNodes.enumerated()), id: \.offset) { index, child in
-                        Button(action: { child.onTap?() }) {
+                        Button(action: {
+                            guard !node.disabled, !child.disabled else { return }
+                            if let onSelect = child.onSelect {
+                                onSelect()
+                            } else if let onTap = child.onTap {
+                                onTap()
+                            }
+                        }) {
                             Text(child.text ?? "")
                                 .font(.system(size: 14, weight: .medium))
                                 .foregroundColor(child.checked ? .white : .primary)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
                         }
+                        .disabled(node.disabled || child.disabled)
                         .frame(maxWidth: .infinity)
                         .background(child.checked ? Color.accentColor : Color.clear)
                         if index < node.childNodes.count - 1 {
@@ -753,10 +754,11 @@ struct DalaNodeView: View, Equatable {
             case .navBar:
                 HStack(spacing: 12) {
                     if let backIcon = node.iconName {
-                        Button(action: { node.onTap?() }) {
+                        Button(action: { guard !node.disabled else { return }; node.onTap?() }) {
                             Image(systemName: sfSymbolName(backIcon))
                                 .font(.system(size: 18, weight: .medium))
                         }
+                        .disabled(node.disabled)
                     }
                     Text(node.text ?? "")
                         .font(.system(size: 17, weight: .semibold))
@@ -918,14 +920,17 @@ struct DalaNodeView: View, Equatable {
                 .ifLet(node.accessibilityId) { view, id in view.accessibilityIdentifier(id) }
 
             case .dropdownSelect:
-                let options = (node.dropdownOptions as? [[String: Any]]) ?? []
+                let options = DalaNode.normalizedDropdownOptions(node.dropdownOptions)
                 Picker(node.placeholder ?? node.text ?? "", selection: Binding(
-                    get: { node.selectedValue ?? "" },
-                    set: { newValue in node.onChangeStr?(newValue) }
+                    get: { node.resolvedSelectedValue() },
+                    set: { newValue in
+                        guard !node.disabled, newValue != node.resolvedSelectedValue() else { return }
+                        node.onChangeStr?(newValue)
+                    }
                 )) {
                     ForEach(Array(options.enumerated()), id: \.offset) { _, item in
-                        let value = (item["value"] as? String) ?? (item["label"] as? String) ?? ""
-                        let label = (item["label"] as? String) ?? value
+                        let value = item["value"] ?? ""
+                        let label = item["label"] ?? value
                         Text(label).tag(value)
                     }
                 }
@@ -936,13 +941,17 @@ struct DalaNodeView: View, Equatable {
             case .pager:
                 TabView(selection: Binding(
                     get: { Int(node.selectedPage) },
-                    set: { newValue in node.onChangeFloat?(Double(newValue)) }
+                    set: { newValue in
+                        guard !node.disabled, newValue != Int(node.selectedPage) else { return }
+                        node.onChangeFloat?(Double(newValue))
+                    }
                 )) {
                     ForEach(Array(node.childNodes.enumerated()), id: \.offset) { index, child in
                         DalaNodeView(node: child).tag(index)
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: node.showIndicator ? .always : .never))
+                .disabled(node.disabled)
                 .ifLet(node.accessibilityId) { view, id in view.accessibilityIdentifier(id) }
 
             case .swipeActions:
@@ -983,6 +992,12 @@ struct DalaNodeView: View, Equatable {
                     DalaNodeView(node: child)
                 }
                 .ifLet(node.accessibilityId) { view, id in view.accessibilityIdentifier(id) }
+
+            case .unknown:
+                DalaUnknownNodeView(node: node)
+
+            @unknown default:
+                DalaUnknownNodeView(node: node)
             }
         }
     }
@@ -1291,15 +1306,19 @@ private struct DalaTextField: View {
             .focused($isFocused)
             .keyboardType(keyboardType)
             .submitLabel(submitLabel)
+            .disabled(node.disabled)
             .onSubmit {
+                guard !node.disabled else { return }
                 node.onSubmit?()
                 // dismiss for terminal actions; "next" intentionally keeps keyboard open
                 if node.returnKeyStr != "next" { isFocused = false }
             }
             .onChange(of: text) { _, newValue in
+                guard !node.disabled, newValue != node.text else { return }
                 node.onChangeStr?(newValue)
             }
             .onChange(of: isFocused) { _, focused in
+                guard !node.disabled else { return }
                 if focused { node.onFocus?() } else { node.onBlur?() }
             }
             // Sync from parent when the `value:` prop changes externally —
@@ -1343,8 +1362,13 @@ private struct DalaToggle: View {
     var body: some View {
         let label = node.text ?? ""
         Toggle(label, isOn: $isOn)
+            .disabled(node.disabled)
             .onChange(of: isOn) { _, newValue in
+                guard !node.disabled, newValue != node.checked else { return }
                 node.onChangeBool?(newValue)
+            }
+            .onChange(of: node.checked) { _, newValue in
+                if isOn != newValue { isOn = newValue }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1356,14 +1380,27 @@ private struct DalaSlider: View {
 
     init(node: DalaNode) {
         self.node = node
-        let initial = node.value.isNaN ? node.minValue : node.value
-        _value = State(initialValue: initial)
+        _value = State(initialValue: node.resolvedSliderValue())
     }
 
     var body: some View {
         Slider(value: $value, in: node.minValue...node.maxValue)
+            .disabled(node.disabled)
             .onChange(of: value) { _, newValue in
+                guard !node.disabled, newValue != node.resolvedSliderValue() else { return }
                 node.onChangeFloat?(newValue)
+            }
+            .onChange(of: node.value) { _, _ in
+                let resolved = node.resolvedSliderValue()
+                if value != resolved { value = resolved }
+            }
+            .onChange(of: node.minValue) { _, _ in
+                let resolved = node.resolvedSliderValue()
+                if value != resolved { value = resolved }
+            }
+            .onChange(of: node.maxValue) { _, _ in
+                let resolved = node.resolvedSliderValue()
+                if value != resolved { value = resolved }
             }
             .tint(node.color.map { Color($0) } ?? Color.accentColor)
             .frame(maxWidth: .infinity)
@@ -1422,11 +1459,20 @@ private struct DalaDatePicker: View {
 
     init(node: DalaNode) {
         self.node = node
-        if let timeInterval = node.value as? Double, timeInterval > 0 {
+        let timeInterval = node.resolvedNumericValue()
+        if timeInterval.isFinite && timeInterval > 0 {
             _date = State(initialValue: Date(timeIntervalSince1970: timeInterval))
         } else {
             _date = State(initialValue: Date())
         }
+    }
+
+    private var resolvedDate: Date {
+        let timeInterval = node.resolvedNumericValue()
+        if timeInterval.isFinite && timeInterval > 0 {
+            return Date(timeIntervalSince1970: timeInterval)
+        }
+        return date
     }
 
     var body: some View {
@@ -1436,8 +1482,19 @@ private struct DalaDatePicker: View {
             displayedComponents: [.date]
         )
         .datePickerStyle(.compact)
+        .disabled(node.disabled)
         .onChange(of: date) { _, newValue in
-            node.onChangeFloat?(newValue.timeIntervalSince1970)
+            guard !node.disabled else { return }
+            let next = newValue.timeIntervalSince1970
+            let current = node.resolvedNumericValue()
+            if current.isFinite && abs(next - current) < 0.001 { return }
+            node.onChangeFloat?(next)
+        }
+        .onChange(of: node.value) { _, _ in
+            let next = resolvedDate
+            if abs(date.timeIntervalSince1970 - next.timeIntervalSince1970) >= 0.001 {
+                date = next
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1451,11 +1508,20 @@ private struct DalaTimePicker: View {
 
     init(node: DalaNode) {
         self.node = node
-        if let timeInterval = node.value as? Double, timeInterval > 0 {
+        let timeInterval = node.resolvedNumericValue()
+        if timeInterval.isFinite && timeInterval > 0 {
             _date = State(initialValue: Date(timeIntervalSince1970: timeInterval))
         } else {
             _date = State(initialValue: Date())
         }
+    }
+
+    private var resolvedDate: Date {
+        let timeInterval = node.resolvedNumericValue()
+        if timeInterval.isFinite && timeInterval > 0 {
+            return Date(timeIntervalSince1970: timeInterval)
+        }
+        return date
     }
 
     var body: some View {
@@ -1465,8 +1531,19 @@ private struct DalaTimePicker: View {
             displayedComponents: [.hourAndMinute]
         )
         .datePickerStyle(.compact)
+        .disabled(node.disabled)
         .onChange(of: date) { _, newValue in
-            node.onChangeFloat?(newValue.timeIntervalSince1970)
+            guard !node.disabled else { return }
+            let next = newValue.timeIntervalSince1970
+            let current = node.resolvedNumericValue()
+            if current.isFinite && abs(next - current) < 0.001 { return }
+            node.onChangeFloat?(next)
+        }
+        .onChange(of: node.value) { _, _ in
+            let next = resolvedDate
+            if abs(date.timeIntervalSince1970 - next.timeIntervalSince1970) >= 0.001 {
+                date = next
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1491,9 +1568,18 @@ private struct DalaSearchBar: View {
             TextField(node.placeholder ?? "Search", text: $text)
                 .focused($isFocused)
                 .submitLabel(.search)
-                .onSubmit { node.onSubmit?() }
+                .disabled(node.disabled)
+                .onSubmit {
+                    guard !node.disabled else { return }
+                    node.onSubmit?()
+                }
                 .onChange(of: text) { _, newValue in
+                    guard !node.disabled, newValue != (node.text ?? "") else { return }
                     node.onChangeStr?(newValue)
+                }
+                .onChange(of: node.text) { _, newValue in
+                    let next = newValue ?? ""
+                    if !isFocused && text != next { text = next }
                 }
         }
         .padding(.horizontal, 10)
@@ -1517,8 +1603,10 @@ private struct DalaCheckbox: View {
 
     var body: some View {
         Button(action: {
-            isChecked.toggle()
-            node.onChangeBool?(isChecked)
+            guard !node.disabled else { return }
+            let next = !isChecked
+            isChecked = next
+            node.onChangeBool?(next)
         }) {
             HStack(alignment: .center, spacing: 8) {
                 Image(systemName: isChecked ? "checkmark.square.fill" : "square")
@@ -1526,10 +1614,14 @@ private struct DalaCheckbox: View {
                     .foregroundColor(isChecked ? .accentColor : .secondary)
                 if let label = node.text, !label.isEmpty {
                     Text(label)
-                        .foregroundColor(.primary)
+                        .foregroundColor(node.disabled ? .secondary : .primary)
                 }
                 Spacer()
             }
+        }
+        .disabled(node.disabled)
+        .onChange(of: node.checked) { _, newValue in
+            if isChecked != newValue { isChecked = newValue }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1548,6 +1640,7 @@ private struct DalaRadio: View {
 
     var body: some View {
         Button(action: {
+            guard !node.disabled, !isSelected else { return }
             isSelected = true
             node.onChangeBool?(true)
         }) {
@@ -1557,10 +1650,14 @@ private struct DalaRadio: View {
                     .foregroundColor(isSelected ? .accentColor : .secondary)
                 if let label = node.text, !label.isEmpty {
                     Text(label)
-                        .foregroundColor(.primary)
+                        .foregroundColor(node.disabled ? .secondary : .primary)
                 }
                 Spacer()
             }
+        }
+        .disabled(node.disabled)
+        .onChange(of: node.checked) { _, newValue in
+            if isSelected != newValue { isSelected = newValue }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

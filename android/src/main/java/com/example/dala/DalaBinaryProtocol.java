@@ -22,8 +22,183 @@ public final class DalaBinaryProtocol {
     private DalaBinaryProtocol() {}
 
     public static final class ProtocolException extends Exception {
+        private static final long serialVersionUID = 1L;
+        private final String errorKind;
+
         public ProtocolException(String message) {
+            this(null, message);
+        }
+
+        public ProtocolException(String errorKind, String message) {
             super(message);
+            this.errorKind = errorKind;
+        }
+
+        /** Structured error kind used by vector expectations, or null for generic errors. */
+        public String errorKind() {
+            return errorKind;
+        }
+    }
+
+    /** Immutable typed value for property tag 25 (`value` / `selected_value`). */
+    public static final class ScalarValue {
+        public enum Kind {
+            STRING("string"),
+            BOOL("bool"),
+            INT64("int64"),
+            FLOAT64("float64");
+
+            private final String wireName;
+
+            Kind(String wireName) {
+                this.wireName = wireName;
+            }
+
+            public String wireName() {
+                return wireName;
+            }
+        }
+
+        private final Kind kind;
+        private final String stringValue;
+        private final boolean boolValue;
+        private final long int64Value;
+        private final double float64Value;
+
+        private ScalarValue(Kind kind, String stringValue, boolean boolValue,
+                            long int64Value, double float64Value) {
+            this.kind = kind;
+            this.stringValue = stringValue;
+            this.boolValue = boolValue;
+            this.int64Value = int64Value;
+            this.float64Value = float64Value;
+        }
+
+        public static ScalarValue ofString(String value) {
+            if (value == null) throw new IllegalArgumentException("scalar string is null");
+            return new ScalarValue(Kind.STRING, value, false, 0L, 0.0);
+        }
+
+        public static ScalarValue ofBool(boolean value) {
+            return new ScalarValue(Kind.BOOL, null, value, 0L, 0.0);
+        }
+
+        public static ScalarValue ofInt64(long value) {
+            return new ScalarValue(Kind.INT64, null, false, value, 0.0);
+        }
+
+        public static ScalarValue ofFloat64(double value) {
+            if (Double.isNaN(value) || Double.isInfinite(value)) {
+                throw new IllegalArgumentException("scalar float must be finite");
+            }
+            return new ScalarValue(Kind.FLOAT64, null, false, 0L, value);
+        }
+
+        public Kind kind() {
+            return kind;
+        }
+
+        public String kindName() {
+            return kind.wireName();
+        }
+
+        public boolean isString() {
+            return kind == Kind.STRING;
+        }
+
+        public boolean isBool() {
+            return kind == Kind.BOOL;
+        }
+
+        public boolean isInt64() {
+            return kind == Kind.INT64;
+        }
+
+        public boolean isFloat64() {
+            return kind == Kind.FLOAT64;
+        }
+
+        public String asString() {
+            if (kind != Kind.STRING) {
+                throw new IllegalStateException("scalar is " + kind.wireName() + ", not string");
+            }
+            return stringValue;
+        }
+
+        public boolean asBool() {
+            if (kind != Kind.BOOL) {
+                throw new IllegalStateException("scalar is " + kind.wireName() + ", not bool");
+            }
+            return boolValue;
+        }
+
+        public long asInt64() {
+            if (kind != Kind.INT64) {
+                throw new IllegalStateException("scalar is " + kind.wireName() + ", not int64");
+            }
+            return int64Value;
+        }
+
+        public double asFloat64() {
+            if (kind != Kind.FLOAT64) {
+                throw new IllegalStateException("scalar is " + kind.wireName() + ", not float64");
+            }
+            return float64Value;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof ScalarValue)) return false;
+            ScalarValue that = (ScalarValue) other;
+            if (kind != that.kind) return false;
+            switch (kind) {
+                case STRING:
+                    return stringValue.equals(that.stringValue);
+                case BOOL:
+                    return boolValue == that.boolValue;
+                case INT64:
+                    return int64Value == that.int64Value;
+                case FLOAT64:
+                    return Double.doubleToLongBits(float64Value)
+                            == Double.doubleToLongBits(that.float64Value);
+                default:
+                    return false;
+            }
+        }
+
+        @Override
+        public int hashCode() {
+            int result = kind.hashCode();
+            switch (kind) {
+                case STRING:
+                    return 31 * result + stringValue.hashCode();
+                case BOOL:
+                    return 31 * result + (boolValue ? 1231 : 1237);
+                case INT64:
+                    return 31 * result + (int) (int64Value ^ (int64Value >>> 32));
+                case FLOAT64:
+                    long bits = Double.doubleToLongBits(float64Value);
+                    return 31 * result + (int) (bits ^ (bits >>> 32));
+                default:
+                    return result;
+            }
+        }
+
+        @Override
+        public String toString() {
+            switch (kind) {
+                case STRING:
+                    return stringValue;
+                case BOOL:
+                    return Boolean.toString(boolValue);
+                case INT64:
+                    return Long.toString(int64Value);
+                case FLOAT64:
+                    return Double.toString(float64Value);
+                default:
+                    return kind.wireName();
+            }
         }
     }
 
@@ -147,8 +322,68 @@ public final class DalaBinaryProtocol {
         try {
             return decoder.decode(ByteBuffer.wrap(bytes)).toString();
         } catch (CharacterCodingException e) {
-            throw new ProtocolException("invalid UTF-8 payload");
+            throw new ProtocolException("invalid_utf8", "invalid UTF-8 payload");
         }
+    }
+
+    private static ScalarValue parseScalar(int tag, byte[] payload) throws ProtocolException {
+        if (payload.length == 0) {
+            throw new ProtocolException("invalid_scalar_marker",
+                    "missing scalar marker for property tag " + tag);
+        }
+        int marker = payload[0] & 0xFF;
+        switch (marker) {
+            case DalaProtocol.SCALAR_MARKER_STRING:
+                return ScalarValue.ofString(utf8(slice(payload, 1, payload.length)));
+            case DalaProtocol.SCALAR_MARKER_BOOL:
+                if (payload.length != 2) {
+                    throw new ProtocolException("invalid_scalar_width",
+                            "invalid scalar bool width " + (payload.length - 1)
+                                    + " for property tag " + tag);
+                }
+                int boolByte = payload[1] & 0xFF;
+                if (boolByte > 1) {
+                    throw new ProtocolException("invalid_scalar_bool",
+                            "invalid scalar bool byte " + boolByte + " for property tag " + tag);
+                }
+                return ScalarValue.ofBool(boolByte == 1);
+            case DalaProtocol.SCALAR_MARKER_INT64:
+                if (payload.length != 9) {
+                    throw new ProtocolException("invalid_scalar_width",
+                            "invalid scalar int64 width " + (payload.length - 1)
+                                    + " for property tag " + tag);
+                }
+                return ScalarValue.ofInt64(readLittleInt64(payload, 1));
+            case DalaProtocol.SCALAR_MARKER_FLOAT64:
+                if (payload.length != 9) {
+                    throw new ProtocolException("invalid_scalar_width",
+                            "invalid scalar float64 width " + (payload.length - 1)
+                                    + " for property tag " + tag);
+                }
+                double floatValue = Double.longBitsToDouble(readLittleInt64(payload, 1));
+                if (Double.isNaN(floatValue) || Double.isInfinite(floatValue)) {
+                    throw new ProtocolException("non_finite_float",
+                            "non-finite float scalar for property tag " + tag);
+                }
+                return ScalarValue.ofFloat64(floatValue);
+            default:
+                throw new ProtocolException("invalid_scalar_marker",
+                        "invalid scalar marker " + marker + " for property tag " + tag);
+        }
+    }
+
+    private static byte[] slice(byte[] data, int start, int end) {
+        byte[] out = new byte[end - start];
+        System.arraycopy(data, start, out, 0, out.length);
+        return out;
+    }
+
+    private static long readLittleInt64(byte[] data, int offset) {
+        long value = 0L;
+        for (int i = 7; i >= 0; i--) {
+            value = (value << 8) | (data[offset + i] & 0xFFL);
+        }
+        return value;
     }
 
     private static void checkTagNotDuplicate(DecodedProps out, int canonicalTag) throws ProtocolException {
@@ -234,8 +469,10 @@ public final class DalaBinaryProtocol {
                 case DalaProtocol.FIELD_LABEL:
                 case DalaProtocol.FIELD_URL:
                 case DalaProtocol.FIELD_PLACEHOLDER:
-                case DalaProtocol.FIELD_VALUE:
                     value = utf8(payload);
+                    break;
+                case DalaProtocol.FIELD_VALUE:
+                    value = parseScalar(tag, payload);
                     break;
                 case DalaProtocol.FIELD_WIDTH:
                 case DalaProtocol.FIELD_HEIGHT:

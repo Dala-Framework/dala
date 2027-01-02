@@ -5,6 +5,25 @@ All notable changes to Dala are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.21.0]
+
+### Added
+
+- **Protocol v5 typed scalar values** — `value`/`selected_value` (tag 25) now round-trip typed scalars (string, bool, int64, float64) across the Elixir encoder, Rust decoder/retained tree, Android/iOS decoders, and patch application, with golden vectors and malformed-scalar coverage.
+- **Native platform service hardening** — Android/iOS WiFi, Bluetooth LE, Motion, and NFC bridges now use typed state helpers/parsers, route callbacks through the Rust callback encoder, and handle lifecycle/error cases more safely (deterministic scan/connection state, safe payload parsing/escaping, interval-based motion samples, NDEF parsing/fallbacks).
+- **Embedded BEAM launcher hardening** — iOS/Android launcher startup planning/state modules validate argv/env/runtime paths, coordinate idempotent startup, and surface actionable startup diagnostics.
+- **Host-native verification harnesses** — added/expanded JVM, Objective-C/Swift, and Rust host harnesses and scripts for protocol vectors, platform state helpers, launcher planning, and native compile checks; device verification runbook/matrix updated for native-runtime verification.
+
+### Changed
+
+- **Native build scripts are target/environment-aware** — iOS/Android Rust build helpers and example/project build wiring select requested simulator/device/emulator targets and ABIs, resolve host/toolchain paths, verify expected outputs, and fail with actionable diagnostics for missing prerequisites or unknown selectors.
+- **iOS/Android UI render parity** — SwiftUI/Compose renderers and node/model decoding handle typed widget values and prop/state/event updates more consistently across the component catalog.
+
+### Fixed
+
+- **NFC ingress normalization** — Elixir message ingress normalizes NFC tag payloads and preserves documented native platform event shapes safely.
+- **Renderer encode errors** — binary protocol encoding reports structured property-encoding errors (`Dala.Ui.Renderer.EncodeError`).
+
 ## [0.20.0]
 
 ### Changed
@@ -515,7 +534,18 @@ Maintenance release (see git history).
 - Event system (`Dala.Event.*`), platform APIs (background, linking, settings,
   state), storage/blob/files, WebView interact API, motion sensors, NFC.
 
-[Unreleased]: https://github.com/manhvu/dala/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/manhvu/dala/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/manhvu/dala/compare/v0.20.0...v0.21.0
+[0.20.0]: https://github.com/manhvu/dala/compare/v0.19.2...v0.20.0
+[0.19.2]: https://github.com/manhvu/dala/compare/v0.19.1...v0.19.2
+[0.19.1]: https://github.com/manhvu/dala/compare/v0.19.0...v0.19.1
+[0.19.0]: https://github.com/manhvu/dala/compare/v0.18.0...v0.19.0
+[0.18.0]: https://github.com/manhvu/dala/compare/v0.17.1...v0.18.0
+[0.17.1]: https://github.com/manhvu/dala/compare/v0.17.0...v0.17.1
+[0.17.0]: https://github.com/manhvu/dala/compare/v0.16.0...v0.17.0
+[0.16.0]: https://github.com/manhvu/dala/compare/v0.15.1...v0.16.0
+[0.15.1]: https://github.com/manhvu/dala/compare/v0.15.0...v0.15.1
+[0.15.0]: https://github.com/manhvu/dala/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/manhvu/dala/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/manhvu/dala/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/manhvu/dala/compare/v0.12.0...v0.12.1

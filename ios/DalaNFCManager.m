@@ -54,20 +54,35 @@
     for (NFCNDEFMessage *message in messages) {
         for (NFCNDEFPayload *record in message.records) {
             NSString *type = [[NSString alloc] initWithData:record.type encoding:NSUTF8StringEncoding] ?: @"";
-            NSString *payload = [[NSString alloc] initWithData:record.payload encoding:NSUTF8StringEncoding] ?: @"";
-            const char *tech = [type UTF8String];
-            const char *data = [payload UTF8String];
+            NSData *payloadData = record.payload ?: [NSData data];
+            NSString *payload = [[NSString alloc] initWithData:payloadData encoding:NSUTF8StringEncoding];
+            if (!payload) {
+                // Hex fallback for non-UTF8 payloads.
+                const unsigned char *bytes = (const unsigned char *)payloadData.bytes;
+                NSMutableString *hex = [NSMutableString stringWithCapacity:payloadData.length * 2];
+                for (NSUInteger i = 0; i < payloadData.length; i++) {
+                    [hex appendFormat:@"%02x", bytes[i]];
+                }
+                payload = hex;
+            }
+            const char *tech = [type UTF8String] ?: "";
+            const char *data = [payload UTF8String] ?: "";
             self.nfcCallback(tech, data, NULL);
         }
     }
+    // Reset session state after a read; a new scan can start cleanly.
+    self.session = nil;
 }
 
 - (void)readerSession:(NFCNDEFReaderSession *)session didInvalidateWithError:(NSError *)error {
     self.session = nil;
-    if (self.nfcCallback) {
-        const char *errStr = [error.localizedDescription UTF8String];
-        self.nfcCallback("", "", errStr);
+    if (!self.nfcCallback) return;
+    // User cancellation is normal completion, not an error.
+    if (error.domain == NFCErrorDomain && error.code == NFCReaderSessionInvalidationErrorUserCanceled) {
+        return;
     }
+    const char *errStr = [error.localizedDescription UTF8String] ?: "nfc_error";
+    self.nfcCallback("", "", errStr);
 }
 
 @end

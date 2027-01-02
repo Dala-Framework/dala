@@ -23,3 +23,14 @@ The Compose renderer sources live under
 `DalaUiState.kt`) and use protocol v5 retained trees published through
 `DalaBridge.setUiListener` / `DalaUiPipeline`. The Android library module is
 configured for Kotlin + Jetpack Compose in `android/src/main/build.gradle`.
+
+
+## Host verification
+
+Run all host-verifiable Android/iOS/Rust/Elixir checks (no device/hardware):
+
+```bash
+bash scripts/run_host_verification.sh
+```
+
+Android JVM harnesses compile with `javac -Xlint:all -Werror` and are run by `bash android/tests/run_protocol_harness.sh`.

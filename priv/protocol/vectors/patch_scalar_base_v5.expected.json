@@ -1,0 +1,77 @@
+{
+  "generation": 7,
+  "message": "full_tree",
+  "nodes": [
+    {
+      "children": [],
+      "events": [],
+      "id": 6635524796813904601,
+      "kind": "toggle",
+      "layout_hash": 786989964928655572,
+      "parent": 14836213308451390135,
+      "props": {
+        "value": false
+      },
+      "scalar_kinds": {
+        "value": "bool"
+      }
+    },
+    {
+      "children": [],
+      "events": [],
+      "id": 11666708010382813197,
+      "kind": "slider",
+      "layout_hash": 14712329717178868834,
+      "parent": 14836213308451390135,
+      "props": {
+        "value": 7
+      },
+      "scalar_kinds": {
+        "value": "int64"
+      }
+    },
+    {
+      "children": [],
+      "events": [],
+      "id": 14709097320289701055,
+      "kind": "dropdown_select",
+      "layout_hash": 3881509909873147408,
+      "parent": 14836213308451390135,
+      "props": {
+        "value": "initial"
+      },
+      "scalar_kinds": {
+        "value": "string"
+      }
+    },
+    {
+      "children": [
+        14709097320289701055,
+        6635524796813904601,
+        11666708010382813197,
+        18012731866625371595
+      ],
+      "events": [],
+      "id": 14836213308451390135,
+      "kind": "column",
+      "layout_hash": 12204877572317657501,
+      "parent": null,
+      "props": {}
+    },
+    {
+      "children": [],
+      "events": [],
+      "id": 18012731866625371595,
+      "kind": "slider",
+      "layout_hash": 14712329717178868834,
+      "parent": 14836213308451390135,
+      "props": {
+        "value": 0.0
+      },
+      "scalar_kinds": {
+        "value": "float64"
+      }
+    }
+  ],
+  "root_id": 14836213308451390135
+}
